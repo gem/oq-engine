@@ -398,6 +398,7 @@ class Eurocode8Amplification(PitilakisEtAl2018):
     DEFINED_FOR_REFERENCE_VELOCITY = 800.0
 
     def __init__(self, gmpe_name, reference_velocity=800.0, **kwargs):
+        # PitilakisEtAl2018.__init__ instantiates the wrapped GMPE
         super().__init__(gmpe_name=gmpe_name, **kwargs)
         self.rock_vs30 = reference_velocity if reference_velocity else\
             self.DEFINED_FOR_REFERENCE_VELOCITY
@@ -539,7 +540,6 @@ class SandikkayaDinsever2018(GMPE):
 
     def __init__(self, gmpe_name, reference_velocity=760., region='',
                  phi_0='', **kwargs):
-        super().__init__(**kwargs)
         if isinstance(gmpe_name, str):
             self.gsim = registry[gmpe_name](**kwargs)
         else:

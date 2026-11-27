@@ -159,6 +159,7 @@ class CanadaSHM6_StableCrust_AA13(GMPETable):
         submodel is one of: "low", "central" or "high"
         """
         fname = os.path.join(BASE_PATH_AA13, f'ENA_{submodel}_cl450.hdf5')
+        # GMPETable.__init__ reads the table
         super().__init__(fname)
 
     def compute(self, ctx: np.recarray, imts, mean, sig, tau, phi):
@@ -469,6 +470,7 @@ class CanadaSHM6_StableCrust_NGAEast(GMPETable):
         """
         fname = f'SHM6-trial_NGA-East_Model_{submodel}_AA13_sigma.vs3000.hdf5'
         gmpe_table = os.path.join(BASE_PATH_NGAE, fname)
+        # GMPETable.__init__ reads the gmpe_table file
         super().__init__(gmpe_table)
 
     def compute(self, ctx: np.recarray, imts, mean, sig, tau, phi):

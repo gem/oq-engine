@@ -80,6 +80,7 @@ class StewartEtAl2016(BooreEtAl2014):
     REQUIRES_ATTRIBUTES = {'region', 'sof'}
 
     def __init__(self, region='CAL', sof=True):
+        # BooreEtAl2014.__init__ sets region, sof and basin options
         super().__init__()  # important
         self.region = region
         self.sof = sof

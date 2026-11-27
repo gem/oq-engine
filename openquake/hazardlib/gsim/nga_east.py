@@ -769,6 +769,7 @@ class NGAEastGMPE(GMPETable):
         if not isinstance(gmpe_table, io.BytesIO):  # real path name
             gmpe_table = os.path.join(self.PATH, os.path.basename(gmpe_table))
             assert os.path.exists(gmpe_table), gmpe_table
+        # GMPETable.__init__ reads the gmpe_table file
         super().__init__(gmpe_table)
 
     def compute(self, ctx: np.recarray, imts, mean, sig, tau, phi):
@@ -939,6 +940,7 @@ class NGAEastGMPETotalSigma(NGAEastGMPE):
             standard deviation. Use a float between 0 and 1, or an empty
             string for the mean value.
         """
+        # NGAEastGMPE.__init__ sets the tau/phi models and quantiles
         super().__init__(gmpe_table, tau_model, phi_model,
                  phi_s2ss_model, tau_quantile, phi_ss_quantile,
                  phi_s2ss_quantile, site_epsilon)

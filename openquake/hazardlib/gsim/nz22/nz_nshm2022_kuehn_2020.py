@@ -223,6 +223,7 @@ class NZNSHM2022_KuehnEtAl2020SInter(KuehnEtAl2020SInter):
         sigma_mu_epsilon=0.0,
         modified_sigma=False,
     ):
+        # KuehnEtAl2020SInter.__init__ checks region and sets basin terms
         super().__init__(region=region, m_b=m_b,
                          sigma_mu_epsilon=sigma_mu_epsilon)
         self.modified_sigma = modified_sigma

@@ -634,6 +634,7 @@ class KothaEtAl2020regional(KothaEtAl2020):
         """
         Instantiate setting the dl2l and c3 terms.
         """
+        # KothaEtAl2020.__init__ sets sigma_mu_epsilon, c3 and dl2l
         super().__init__()  # important
         self.delta_l2l_epsilon = delta_l2l_epsilon
         self.delta_c3_epsilon = delta_c3_epsilon

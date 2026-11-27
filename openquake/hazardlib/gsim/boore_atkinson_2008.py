@@ -248,8 +248,7 @@ class BooreAtkinson2008BCHydro(BooreAtkinson2008):
     """
     experimental = True
 
-    def __init__(self, single_stat_sigma=False, sigma_mu_epsilon=0., **kwargs):
-        super().__init__(**kwargs)
+    def __init__(self, single_stat_sigma=False, sigma_mu_epsilon=0.):
         self.single_stat_sigma = single_stat_sigma
         self.sigma_mu_epsilon = sigma_mu_epsilon
 
