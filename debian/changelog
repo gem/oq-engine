@@ -1,3 +1,6 @@
+  [Jordan Goh]
+  * Allowed JMA intensity in scenario_damage calculations reading
+    imported ground motion fields
   [Chen-Yang Su]
   * Fixed TaperedGRMFD to apply custom c_val consistently when tapering
     occurrence rates and constructing a distribution from a moment rate
