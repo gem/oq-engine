@@ -1,4 +1,7 @@
   [Michele Simionato]
+  * Fixed a crash in the calibration of ps_grid_spacing=auto when no
+    rupture is close to the sampled sites (seen in OPA and AUS)
+  * Reduced the data sent to the calibration subtasks
   * Require literal GSIM constructor options
   * Reject None in GSIM constructor options and use empty strings as defaults
   * Split the magnitudes of the big simple and complex faults in pieces,
