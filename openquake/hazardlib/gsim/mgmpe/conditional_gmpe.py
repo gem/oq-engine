@@ -106,7 +106,7 @@ class ConditionalGMPE:
                 ("mean", "sig", "tau", "phi"), predictions[:, positions[imt]]))
         return base
 
-    def apply(self, ctx, imt, mean_stds, base):
+    def override_mean_stds(self, ctx, imt, mean_stds, base):
         """Replace the prediction for a configured IMT."""
         model = self.models.get(imt)
         if model is not None:

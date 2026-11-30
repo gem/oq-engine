@@ -319,7 +319,7 @@ class Adjustment:
     The configured adjustment also records the required site parameters.
     """
 
-    function: Callable
+    apply_imt: Callable
     site_params: tuple | Callable = ()
     rup_params: tuple = ()
     dist_params: tuple = ()
@@ -335,22 +335,23 @@ class Adjustment:
         """Prepare coefficients and bind configuration before computation."""
         if self.prepare_options is not None:
             options = self.prepare_options(**options)
-        if self.coefficients and isinstance(options[self.coefficients], dict):
-            table = _dict_to_coeffs_table(
-                options[self.coefficients], self.coefficients)
+        coefficients = options.get(self.coefficients)
+        if self.coefficients and isinstance(coefficients, dict):
+            table = _dict_to_coeffs_table(coefficients, self.coefficients)
             options = {**options, **table}
-        sites = self.site_params
-        if callable(sites):
-            sites = sites(options)
-        signature(self.function).bind(
+        # Use a callable when the required site fields depend on options,
+        # such as the periods selected for Swiss site amplification.
+        site_params = (self.site_params(options) if callable(self.site_params)
+                       else self.site_params)
+        signature(self.apply_imt).bind(
             ctx=None, imt=None, mean_stds=None, **options)
-        return replace(self, function=partial(self.function, **options),
-                       site_params=sites)
+        return replace(self, apply_imt=partial(self.apply_imt, **options),
+                       site_params=site_params)
 
     def apply(self, ctx, imts, mean_stds):
         """Update the predictions for each IMT."""
         for imt, ms in zip(imts, zip(*mean_stds)):
-            self.function(ctx, imt, ms)
+            self.apply_imt(ctx, imt, ms)
 
 
 INTER = StdDev.INTER_EVENT
@@ -505,5 +506,6 @@ class ModifiableGMPE(GMPE):
                 adjustment = Adjustment(
                     adjustment.bind_reference_pga(self.gmpe, ctx))
             elif isinstance(adjustment, ConditionalGMPE):
-                adjustment = Adjustment(partial(adjustment.apply, base=adj))
+                adjustment = Adjustment(
+                    apply_imt=partial(adjustment.override_mean_stds, base=adj))
             adjustment.apply(ctx, imts, mean_stds)
