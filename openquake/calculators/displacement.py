@@ -38,6 +38,7 @@ full realization ordinal (``trt_rlzs = [[r] for r in range(R)]``), since
 the varying dimension is the extra (PFD) realization, not a GSIM one.
 ``hcurves-rlzs`` is stored only when ``R == 1`` or ``individual_rlzs``.
 """
+import itertools
 import logging
 import operator
 import time
@@ -67,6 +68,16 @@ from openquake.calculators.getters import MapGetter, slice_dt
 F32 = numpy.float32
 F64 = numpy.float64
 U32 = numpy.uint32
+# where q is 1 (a certain exceedance, or a model that rounds 1 - q to 0 at
+# very small displacements, as Petersen et al., 2011, does at 0.1 mm where
+# 1 - q is 3.7e-18) only p(0) is left, and the rate is -log max(p(0), 1e-45),
+# finite: an infinite rate makes the std curve NaN and lets a realization of
+# any weight make the mean certain. Where the rate at the largest q below 1
+# is larger (three or more certain occurrences), that rate is used, so that
+# the rate never decreases as q grows. Both are approximations: a rounded q
+# has lost 1 - q
+LOG_MIN_PNE = numpy.log(1E-45)
+Q_MAX = numpy.nextafter(1., 0.)  # the largest q below 1
 GZIP = 'gzip'
 get_weight = operator.attrgetter('weight')
 
@@ -336,23 +347,34 @@ def explicit_rates(probs, q):
     :param q: probabilities that one occurrence exceeds the levels
     :returns: -log P(no exceedance) in the investigation time, as in
         tom.get_pnes, with the probabilities normalized (they may have been
-        stored in single precision). Both the probability of exceedance,
-        sum_k p(k) (1 - (1 - q)^k), and the probability of no exceedance,
-        sum_k p(k) (1 - q)^k, are computed directly and the smaller one is
-        used, so that the result is exactly 0 where q = 0 and accurate in
-        both tails; it is capped at -log(1e-45), as in to_rates
+        stored in single precision). Where the probability of exceedance,
+        sum_k p(k) (1 - (1 - q)^k), is small it is computed directly, so
+        that the result is exactly 0 where q = 0; elsewhere log P(no
+        exceedance) = log sum_k p(k) (1 - q)^k is computed in log space,
+        exact however small. Where q is 1 the rate is finite (see
+        LOG_MIN_PNE)
     """
-    probs = numpy.asarray(probs, float)
-    probs = probs / probs.sum()
-    with numpy.errstate(divide='ignore'):
-        log_q0 = numpy.log1p(-q)  # log(1 - q), -inf where q = 1
-    poe = numpy.zeros_like(q)
-    pne = numpy.full_like(q, probs[0])
-    for k, prob in enumerate(probs[1:], 1):
-        poe -= prob * numpy.expm1(k * log_q0)
-        pne += prob * numpy.exp(k * log_q0)
-    return numpy.where(poe < .5, -numpy.log1p(-numpy.minimum(poe, .5)),
-                       -numpy.log(numpy.maximum(pne, 1E-45)))
+    with numpy.errstate(under='ignore'):  # the far tail underflows
+        probs = numpy.asarray(probs, float)
+        probs = probs / probs.sum()
+        # log(1 - q), with q = 1 taken as the largest q below 1
+        log_q0 = numpy.log1p(-numpy.minimum(q, Q_MAX))
+        with numpy.errstate(divide='ignore'):  # log(0) = -inf, intended
+            log_p0 = numpy.log(probs[0])
+        log_pne = numpy.full_like(q, log_p0)
+        poe = numpy.zeros_like(q)
+        poe1 = 0.  # the probability of exceedance where q = 1
+        for k in numpy.flatnonzero(probs[1:]) + 1:  # no zero-mass terms
+            poe -= probs[k] * numpy.expm1(k * log_q0)
+            poe1 += probs[k]
+            log_pne = numpy.logaddexp(
+                log_pne, numpy.log(probs[k]) + k * log_q0)
+        rates = numpy.where(
+            poe < .5, -numpy.log1p(-numpy.minimum(poe, .5)), -log_pne)
+        # q = 1 as before, unless the rate at the largest q below 1 is larger
+        rate1 = (-numpy.log1p(-poe1) if poe1 < .5
+                 else -max(log_p0, LOG_MIN_PNE))
+        return numpy.where(q >= 1, numpy.maximum(rates, rate1), rates)
 
 
 def has_probs(ctx):
@@ -460,13 +482,19 @@ def displacement(srcs, cmaker, sitecol, pfd_lt, rlzs_by_ts, bset_values,
         basename = valid.basename(src)
         # the ID of the source in the logic trees, for applyToSources
         srcid = logical_id(src.source_id)
-        style = style_from_rake(getattr(src, 'rake', 0.0))
         ctxs = get_surface_ctxs(src, cmaker, sitecol, tolerance)
+        # the faulting style of each rupture, from its own rake (the
+        # ruptures of a multi-fault source have different rakes)
+        by_style = {}
+        for ctx in ctxs:
+            by_style.setdefault(style_from_rake(ctx.rake[0]), []).append(ctx)
         if ctxs:
             # the key of mean_rates_by_src, as in csm.get_basenames()
             src_rate = src_rates.setdefault(
                 source_basename(src.source_id), numpy.zeros((N, M, L1), F64))
-            for rlz in rlzs:
+            tom = getattr(src, 'temporal_occurrence_model', None)
+            for rlz, (style, sctxs) in itertools.product(
+                    rlzs, by_style.items()):
                 k = col[rlz.ordinal]
                 selections = pfd_lt.selections_for(
                     rlz.extra_rlz.lt_path, srcid, style)
@@ -477,9 +505,8 @@ def displacement(srcs, cmaker, sitecol, pfd_lt, rlzs_by_ts, bset_values,
                     # holds the rates over the investigation time, so
                     # that the curves are probabilities of exceedance
                     # in that time; mean_rates_by_src stays annual
-                    rate = get_rates(ctxs, N, adapters, levels, oq, r_sigma,
-                                     getattr(src, 'temporal_occurrence_model',
-                                             None))
+                    rate = get_rates(sctxs, N, adapters, levels, oq, r_sigma,
+                                     tom)
                     rmap.array[:, m*L1:(m+1)*L1, k] += rate
                     src_rate[:, m, :] += rlz.weight[-1] * rate / itime
         source_data['src_id'].append(basename)
@@ -528,6 +555,10 @@ class DisplacementCalculator(base.HazardCalculator):
         check_inferred_rates(self.csm)
         check_independent(self.csm)
         cmakers = self.csm.get_cmakers()
+        for cmaker in cmakers:
+            # one rupture per context: the task reads the rake, rate and
+            # probabilities of occurrence of a context from its first row
+            cmaker.collapse_precision = 0
         # only the reference-line methods the PFD models actually declare
         set_pfd_methods(cmakers, pfd_methods(pfd_lt))
         for branch_id, class_name, pinned in pinned_geometry(pfd_lt):
@@ -611,8 +642,10 @@ class DisplacementCalculator(base.HazardCalculator):
         # and fine for the current use cases; for very large N x R it would
         # materialize the full (N, L, R) array in memory.
         getter = MapGetter([self.datastore.filename], 0, trt_rlzs, sids, R, oq)
-        wget = self.full_lt.gsim_lt.wget
-        wget.weights = self.datastore['weights'][:].reshape(-1, 1)
+        # in double precision, as in the classical calculator: the float32
+        # copy in the datastore moves the knots of the quantiles
+        weights = numpy.array(
+            [rlz.weight[-1] for rlz in self.full_lt.get_realizations()])
         hstats = oq.hazard_stats()
         if store_rlzs:
             hcurves_rlzs = numpy.zeros((N, R, M, L1), F32)
@@ -625,7 +658,6 @@ class DisplacementCalculator(base.HazardCalculator):
         # rates over the investigation time; since gid == rlz the third
         # axis of the array is the realization axis
         array = getter.init()
-        weights = wget.weights[:, -1]
         for idx, sid in enumerate(sids):
             rates = array[getter.sid2idx[sid]].astype(F64)  # shape (L, R)
             hcurve = to_probs(rates)  # probabilities in the investigation time

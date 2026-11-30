@@ -57,6 +57,14 @@ the classical calculator, :math:`-\ln \sum_k p(k)\,(1 - q)^k` to the rate
 over the investigation time, where :math:`q` is the probability that one
 occurrence exceeds the displacement (the :math:`p(k)` are normalized to
 sum to 1; for a negative binomial TOM the series is summed exactly).
+Where :math:`q` is 1 (a certain exceedance, or a model that rounds
+:math:`1 - q` to 0 at very small displacements), only :math:`p(0)` is
+left and the rate is :math:`-\ln \max(p(0), 10^{-45})`, so that it stays
+finite (103.6 where the occurrence is certain). Where the rate at the
+largest :math:`q` below 1 is larger (three or more certain occurrences),
+that rate is used instead, so that the curve never decreases toward
+smaller displacements. Both are approximations, since a rounded :math:`q`
+has lost :math:`1 - q`.
 With ``infer_occur_rates = true`` the rate of a multi-fault rupture is
 :math:`-\ln p(0) / T`: the probabilities of a source model refer to its
 investigation time, which must be the one of the job. A floating source
@@ -66,8 +74,10 @@ as well: the engine logs a warning with the discarded rate.
 
 The faulting style (normal, reverse or strike-slip) of each
 rupture is derived from its rake: normal for -150 <= rake <= -30,
-reverse for 30 <= rake <= 150, strike-slip otherwise, and it is used
-to select the models that apply to the source.
+reverse for 30 <= rake <= 150, strike-slip otherwise, and it selects
+the branch sets with ``applyToStyle`` that apply to the rupture (the
+ruptures of a multi-fault source can have different styles); another
+value of ``applyToStyle`` is an error.
 
 The PFD models are epistemic-regression models ported from the
 `oq-pfdha <https://github.com/gem/oq-pfdha>`_ toolkit; the engine calls

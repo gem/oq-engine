@@ -53,6 +53,8 @@ CALC_R_SIGMA_SLOT = "calc_r_sigma"
 R_SIGMA_KM_KEY = "r_sigma_km"
 PFD_UNCERTAINTY_TYPES = frozenset(PFD_SLOTS_BY_UTYPE) | frozenset(
     CALC_SLOTS_BY_UTYPE)
+# the values of applyToStyle, as given by pfd.adapter.style_from_rake
+FAULTING_STYLES = ('normal', 'reverse', 'strike-slip')
 
 
 def _noop(utype, source, value):
@@ -188,6 +190,14 @@ class PFDLogicTree(lt.ExtraLogicTree):
                         'unknown PFD uncertaintyType %r; expected one of %s'
                         % (utype, sorted(PFD_UNCERTAINTY_TYPES)))
                 filters = lt.parse_filters(branchset.attrib)
+                style = filters.get('applyToStyle')
+                if style is not None and style not in FAULTING_STYLES:
+                    # a misspelled style would match no rupture and leave
+                    # the ruptures of that style without these models
+                    raise lt.LogicTreeError(
+                        branchset, self.filename,
+                        'unknown applyToStyle %r; expected one of %s'
+                        % (style, ', '.join(FAULTING_STYLES)))
                 bset = lt.BranchSet(utype, filters, ordinal=len(branchsets))
                 bset.id = branchset.get('branchSetID', '')
                 # the attributes are stored in the datastore, see __toh5__
