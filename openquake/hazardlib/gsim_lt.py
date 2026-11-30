@@ -17,6 +17,7 @@
 # along with OpenQuake.  If not, see <http://www.gnu.org/licenses/>.
 
 import os
+import re
 import ast
 import copy
 import json
@@ -28,6 +29,7 @@ import tempfile
 import itertools
 from dataclasses import dataclass
 from collections import defaultdict
+from urllib.parse import quote_plus, unquote_plus
 import toml
 import numpy
 
@@ -195,30 +197,56 @@ class IMTWeigher:
         return weights[:, i]
 
 
-def write_data_files(data):
-    """
-    Write the data files of a saved logic tree, given as a dictionary
-    {(key, name): content}, in a directory named after their content, so
-    that the same files always go to the same path and are written only once.
-    The directory is <custom_tmp>/<username>/<digest>, where custom_tmp
-    defaults to the system temporary directory, so that users of a shared
-    server do not write into the same directories.
+# the content of a data file, given as bytes, as an attribute value or as
+# a HDF5 dataset, which is read only here
+def _tobytes(data):
+    if isinstance(data, bytes):
+        return data
+    if hasattr(data, 'shape'):  # HDF5 dataset
+        data = data[()]
+    return data.tobytes() if hasattr(data, 'tobytes') else bytes(data)
 
-    :returns: the absolute path of the directory
+
+def get_digest(files):
+    """
+    :param files: a dictionary {relative path: bytes}
+    :returns: the SHA256 hex digest of the names and contents of the files
     """
     digest = hashlib.sha256()
-    for key, name in sorted(data):
-        digest.update(f'{name}\0'.encode() + data[key, name])
+    for name in sorted(files):
+        digest.update(f'{name}\0'.encode() + files[name])
+    return digest.hexdigest()
+
+
+def write_data_files(files, digest=None):
+    """
+    Write the data files of a saved logic tree in the directory
+    <custom_tmp>/<username>/<digest>, where custom_tmp defaults to the
+    system temporary directory, so that the same files always go to the
+    same path and users of a shared server do not write into the same
+    directories. Files already there are not written again, so their
+    datasets are not even read.
+
+    :param files: a dictionary {relative path: bytes or HDF5 dataset}
+    :param digest: the digest of the files, computed if not given
+    :returns: the absolute path of the directory
+    """
+    if digest is None:
+        files = {name: _tobytes(data) for name, data in files.items()}
+        digest = get_digest(files)
+    elif not re.fullmatch('[0-9a-f]{64}', digest):
+        raise ValueError(f'Invalid digest of the data files: {digest!r}')
     base = config.directory.custom_tmp or tempfile.gettempdir()
-    dirname = os.path.abspath(
-        os.path.join(base, getpass.getuser(), digest.hexdigest()))
-    for key, name in data:
-        fname = os.path.join(dirname, name)
+    dirname = os.path.abspath(os.path.join(base, getpass.getuser(), digest))
+    for name, data in files.items():
+        fname = os.path.normpath(os.path.join(dirname, name))
+        if not fname.startswith(dirname + os.sep):
+            raise ValueError(f'The data file {name} is outside {dirname}')
         if not os.path.exists(fname):
             os.makedirs(os.path.dirname(fname), exist_ok=True)
             tmp = f'{fname}.{os.getpid()}'  # avoid clashes between processes
             with open(tmp, 'wb') as f:
-                f.write(data[key, name])
+                f.write(_tobytes(data))
             os.replace(tmp, fname)
     return dirname
 
@@ -428,38 +456,59 @@ class GsimLogicTree(lt.AbstractLogicTree):
         branches = [(b.trt, b.id, repr(b.gsim)) +
                     tuple(b.weight[weight] for weight in sorted(weights))
                     for b in self.branches if b.effective]
-        dic = {'bsetdict': json.dumps(self.bsetdict)}
+        dic = {'branches': numpy.array(branches, dt)}
+        attrs = {'bsetdict': json.dumps(self.bsetdict)}
         if hasattr(self, 'filename'):
             # missing in EventBasedRiskTestCase case_1f
-            dic['filename'] = self.filename
-            for gsims in self.values.values():
-                for gsim in gsims:
-                    kw = toml.loads(gsim._toml)[gsim.__class__.__name__]
-                    # i.e. kw = {'gmpe_table': 'Wcrust_low_rhypo.hdf5'}
-                    # The serialized paths are relative to the logic tree.
-                    for k, v in kw.items():
-                        # Optional files such as volc_arc_file can be empty.
-                        if v and k.endswith(('_file', '_table')):
-                            # store the data files as attributes
-                            with open(gsim.kwargs[k], 'rb') as f:
-                                dic[f'{k}:{v}'] = f.read()
-        return numpy.array(branches, dt), dic
+            attrs['filename'] = self.filename
+            files = self._read_data_files()
+            if files:
+                # store the data files as datasets; the names are quoted
+                # since they can contain slashes
+                dic['files'] = {quote_plus(name): data
+                                for name, data in files.items()}
+                attrs['files_digest'] = get_digest(files)
+        return dic, attrs
 
-    def __fromh5__(self, array, dic):
-        # Here is a smart trick to retrieve the data files from the
-        # dictionary of attributes and store them in a directory named after
-        # their content, so that file-dependent GMPEs can be instantiated even
-        # if the datastore is moved to a different machine.
-        # NB: the approach may break on macOS for large files since there is
-        # a limit on the attribute size (unknown at the moment)
-        data = {tuple(k.split(':')): v for k, v in dic.items() if ':' in k}
-        if data:
-            # i.e. {('gmpe_table', 'Wcrust.hdf5'): bytes} in scenario/case_35
-            dirname = write_data_files(data)
+    # read the data files of the GSIMs as a dictionary {name: bytes}, where
+    # the names are the paths relative to the logic tree, as serialized
+    def _read_data_files(self):
+        files = {}
+        for gsims in self.values.values():
+            for gsim in gsims:
+                kw = toml.loads(gsim._toml)[gsim.__class__.__name__]
+                # i.e. kw = {'gmpe_table': 'Wcrust_low_rhypo.hdf5'}
+                for k, v in kw.items():
+                    # Optional files such as volc_arc_file can be empty.
+                    if v and k.endswith(('_file', '_table')):
+                        with open(gsim.kwargs[k], 'rb') as f:
+                            data = f.read()
+                        if files.setdefault(v, data) != data:
+                            raise ValueError(
+                                f'There are different data files named {v}')
+        return files
+
+    def __fromh5__(self, dic, attrs):
+        # The data files are written on disk in a directory named after
+        # their content, so that file-dependent GSIMs can be instantiated
+        # even if the datastore is moved to a different machine
+        if isinstance(dic, dict):  # files stored as datasets
+            array = dic['branches'][()]
+            files = {unquote_plus(k): v
+                     for k, v in dic.get('files', {}).items()}
+            digest = attrs.get('files_digest')
+        else:  # old datastores, with the files stored as attributes
+            # i.e. {'gmpe_table:Wcrust.hdf5': bytes} in scenario/case_35
+            array = dic
+            files = {k.split(':', 1)[1]: v
+                     for k, v in attrs.items() if ':' in k}
+            digest = None
+        if files:
+            dirname = write_data_files(files, digest)
         else:
-            dirname = os.path.dirname(dic['filename'])
-        self.bsetdict = json.loads(dic['bsetdict'])
-        self.filename = dic['filename']
+            dirname = os.path.dirname(attrs['filename'])
+        self.bsetdict = json.loads(attrs['bsetdict'])
+        self.filename = attrs['filename']
         self.branches = []
         self.shortener = {}
         for bsno, branches in enumerate(group_array(array, 'trt').values()):

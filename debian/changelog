@@ -1,4 +1,5 @@
   [Michele Simionato]
+  * Internal: the data files of the GSIMs are stored as datasets
   * Share ground-motion computations across compatible GSIM logic-tree branches
   * Reduced the data sent to the calibration subtasks
   * Require literal GSIM constructor options
