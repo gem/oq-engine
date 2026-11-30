@@ -802,6 +802,11 @@ def calc_log(request, calc_id, start, stop):
     """
     Get a slice of the calculation log as a JSON list of rows
     """
+    job = logs.dbcmd('get_job', int(calc_id))
+    if job is None:
+        return HttpResponseNotFound()
+    if not utils.user_has_permission(request, job.user_name, job.status):
+        return HttpResponseForbidden()
     start = start or 0
     stop = stop or 0
     try:
@@ -817,6 +822,11 @@ def calc_log_size(request, calc_id):
     """
     Get the current number of lines in the log
     """
+    job = logs.dbcmd('get_job', int(calc_id))
+    if job is None:
+        return HttpResponseNotFound()
+    if not utils.user_has_permission(request, job.user_name, job.status):
+        return HttpResponseForbidden()
     try:
         response_data = logs.dbcmd('get_log_size', calc_id)
     except dbapi.NotFound:
@@ -1585,6 +1595,11 @@ def calc_traceback(request, calc_id):
     """
     Get the traceback as a list of lines for a given ``calc_id``.
     """
+    job = logs.dbcmd('get_job', int(calc_id))
+    if job is None:
+        return HttpResponseNotFound()
+    if not utils.user_has_permission(request, job.user_name, job.status):
+        return HttpResponseForbidden()
     # If the specified calculation doesn't exist throw back a 404.
     try:
         response_data = logs.dbcmd('get_traceback', calc_id)
@@ -1885,9 +1900,11 @@ def web_engine(request, **kwargs):
 @require_http_methods(['GET'])
 def web_engine_get_outputs(request, calc_id, **kwargs):
     application_mode = settings.APPLICATION_MODE
-    job = logs.dbcmd('get_job', calc_id)
+    job = logs.dbcmd('get_job', int(calc_id))
     if job is None:
         return HttpResponseNotFound()
+    if not utils.user_has_permission(request, job.user_name, job.status):
+        return HttpResponseForbidden()
     size_mb = '?' if job.size_mb is None else '%.2f' % job.size_mb
     kwargs = dict(calc_id=calc_id, size_mb=size_mb)
     pngs = dict(hmaps=False)
@@ -2019,7 +2036,11 @@ def get_aelo_notes_and_warnings(ds):
 @cross_domain_ajax
 @require_http_methods(['GET'])
 def web_engine_get_outputs_aelo(request, calc_id, **kwargs):
-    job = logs.dbcmd('get_job', calc_id)
+    job = logs.dbcmd('get_job', int(calc_id))
+    if job is None:
+        return HttpResponseNotFound()
+    if not utils.user_has_permission(request, job.user_name, job.status):
+        return HttpResponseForbidden()
     size_mb = '?' if job.size_mb is None else '%.2f' % job.size_mb
     asce07 = asce41 = None
     asce07_with_units = {}

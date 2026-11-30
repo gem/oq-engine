@@ -27,12 +27,16 @@ import unittest
 import secrets
 import csv
 import logging
+from unittest.mock import patch
 
 import django
 from django.apps import apps
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group
 from django.test import Client, override_settings
 from django.conf import settings
+from django.db import connection
+from openquake.commonlib import dbapi
 from openquake.baselib import config
 from openquake.calculators.base import get_aelo_version
 from openquake.commonlib.oqvalidation import OqParam, ASCE_VERSIONS
@@ -45,6 +49,121 @@ try:
     User = get_user_model()
 except RuntimeError:
     raise unittest.SkipTest('Use Django to run such tests')
+
+
+class _AeloJobTestCase(django.test.TransactionTestCase):
+
+    def setUp(self):
+        super().setUp()
+        connection.ensure_connection()
+        # Use the Django test database for both jobs and user accounts.
+        self.db = dbapi.Db(None, ':memory:')
+        self.db.local.conn = connection.connection
+        local_db = patch('openquake.commonlib.dbapi.db', self.db)
+        local_db.start()
+        self.addCleanup(local_db.stop)
+        local_mode = patch.dict(os.environ, OQ_DATABASE='127.0.0.1')
+        local_mode.start()
+        self.addCleanup(local_mode.stop)
+        dbcmd('upgrade_db')
+        self.user = User.objects.create_user(
+            username='job-test-user', password='test-password')
+        self.client = Client(HTTP_HOST='127.0.0.1')
+        self.client.force_login(self.user)
+        datadir = tempfile.TemporaryDirectory()
+        self.addCleanup(datadir.cleanup)
+        self.job_id = self._create_job(datadir.name, self.user.username)
+        self.other_job_id = self._create_job(datadir.name, 'other_user')
+
+    def _create_job(self, datadir, owner):
+        # These checks need job records without starting calculations.
+        job_id = dbcmd('create_job', datadir, 'classical', 'job of ' + owner,
+                       owner)
+        self.addCleanup(dbcmd, 'del_calc', job_id, owner)
+        dbcmd('update_job', job_id, {'is_running': False})
+        return job_id
+
+
+class AeloJobListTestCase(_AeloJobTestCase):
+
+    def test_start_time_preserves_user_filter(self):
+        response = self.client.get(
+            '/v1/calc/list', {'start_time': "x' OR 1=1 --"})
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn(self.other_job_id,
+                         [job['id'] for job in response.json()])
+
+    def test_start_time_preserves_selected_table(self):
+        values = {
+            'id': 'id', 'description': 'password', 'user_name': 'username',
+            'calculation_mode': "'classical'", 'status': "'complete'",
+            'is_running': '0', 'start_time': "'2000-01-01 00:00:00'",
+            'relevant': '1', 'ds_calc_dir': "''", 'pid': '0'}
+        columns = self.db('PRAGMA table_info(job)')
+        selected = ', '.join(values.get(col.name, 'NULL') for col in columns)
+        start_time = "x' UNION SELECT %s, NULL FROM auth_user --" % selected
+        response = self.client.get('/v1/calc/list', {'start_time': start_time})
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn(b'pbkdf2', response.content)
+
+    def test_start_time_returns_own_jobs(self):
+        response = self.client.get(
+            '/v1/calc/list', {'start_time': '2000-01-01'})
+        self.assertEqual(response.status_code, 200)
+        job_ids = [job['id'] for job in response.json()]
+        self.assertIn(self.job_id, job_ids)
+        self.assertNotIn(self.other_job_id, job_ids)
+
+
+class AeloJobAccessTestCase(_AeloJobTestCase):
+
+    def _job_urls(self, job_id):
+        # Include both API details and browser output pages.
+        return ['/v1/calc/%s/log/0:' % job_id,
+                '/v1/calc/%s/log/size' % job_id,
+                '/v1/calc/%s/traceback' % job_id,
+                '/engine/%s/outputs' % job_id,
+                '/engine/%s/outputs_aelo' % job_id]
+
+    def test_other_user_jobs_are_forbidden(self):
+        self.client.raise_request_exception = False
+        for url in self._job_urls(self.other_job_id):
+            with self.subTest(url=url):
+                self.assertEqual(self.client.get(url).status_code, 403)
+
+    def test_unknown_jobs_are_not_found(self):
+        missing_id = self.other_job_id + 1000000
+        self.assertIsNone(dbcmd('get_job', missing_id))
+        self.client.raise_request_exception = False
+        for url in self._job_urls(missing_id):
+            with self.subTest(url=url):
+                self.assertEqual(self.client.get(url).status_code, 404)
+
+    def _assert_log_access(self, job_id):
+        # Logs and tracebacks do not require a calculated datastore.
+        for suffix in ('log/0:', 'traceback'):
+            url = '/v1/calc/%s/%s' % (job_id, suffix)
+            with self.subTest(url=url):
+                self.assertEqual(self.client.get(url).status_code, 200)
+
+    def test_owner_can_read_logs(self):
+        self._assert_log_access(self.job_id)
+
+    def test_group_member_can_read_logs(self):
+        owner = User.objects.create_user(username='other_user')
+        group = Group.objects.create(name='job-test-group')
+        self.user.groups.add(group)
+        owner.groups.add(group)
+        self._assert_log_access(self.other_job_id)
+
+    def test_superuser_can_read_logs(self):
+        self.user.is_superuser = True
+        self.user.save()
+        self._assert_log_access(self.other_job_id)
+
+    def test_shared_job_logs_are_accessible(self):
+        dbcmd('update_job', self.other_job_id, {'status': 'shared'})
+        self._assert_log_access(self.other_job_id)
 
 
 class EngineServerAeloModeTestCase(EngineServerTestCase):
