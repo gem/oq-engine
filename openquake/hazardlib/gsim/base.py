@@ -35,7 +35,7 @@ from openquake.baselib.general import DeprecationWarning
 from openquake.hazardlib import const
 from openquake.hazardlib.const import KNOWN_DISTANCES
 from openquake.hazardlib.gsim.coeffs_table import CoeffsTable
-from openquake.hazardlib.gsim.backbone import (
+from openquake.hazardlib.gsim.backbone import (dump_gsim_toml,
     adjustment_options, fix_toml, generate_compute, get_central_key,
     _normalize_option)
 
@@ -212,8 +212,8 @@ class MetaGSIM(abc.ABCMeta):
         else:
             self = type.__call__(cls, **kwargs)
         self.kwargs = kwargs
-        self._toml = toml.dumps(
-            {cls.__name__: fix_toml(kwargs, basedir)}).strip()
+        self._toml = dump_gsim_toml(
+            {cls.__name__: fix_toml(kwargs, basedir)})
         if hasattr(self, 'gmpe_table'):
             # used in NGAEast to set the full pathname
             table = self.gmpe_table

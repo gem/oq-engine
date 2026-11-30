@@ -37,6 +37,7 @@ from openquake.hazardlib import imt, gsim, pmf, site, tom
 from openquake.hazardlib.codes import SOURCE_CODES
 from openquake.hazardlib.scalerel import (
     SCALEREL as SCALEREL, mag_scale_rel as mag_scale_rel)
+from openquake.hazardlib.gsim.backbone import dump_gsim_toml
 from openquake.hazardlib.gsim.base import (
     MetaGSIM, registry, gsim_aliases, fix_toml)
 from openquake.hazardlib.calc.filters import (  # noqa
@@ -209,7 +210,7 @@ def modified_gsim(gmpe, **kwargs):
     """
     [(inner_name, inner_kw)] = toml.loads(gmpe._toml).items()
     options = {'gmpe': {inner_name: inner_kw}, **kwargs}
-    return gsim(toml.dumps({'ModifiableGMPE': options}))
+    return gsim(dump_gsim_toml({'ModifiableGMPE': options}))
 
 
 def occurrence_model(value):

@@ -725,14 +725,15 @@ class ModifiableGMPE(GMPE):
         self.REQUIRES_SITES_PARAMETERS |= (
             swiss_amplification.get_site_parameters(self.params))
 
-        # Validate the underlying GMPE against per-adjustment requirements
+        # Validate requirements against the components available at each step.
+        available = set(self.gmpe.DEFINED_FOR_STANDARD_DEVIATION_TYPES)
         for meth in self.params:
-            req_stddev = ADJUSTMENT_REQUIREMENTS.get(
-                meth, {}).get('requires_gmpe_stddev')
-            if (req_stddev is not None and req_stddev not in
-                    self.gmpe.DEFINED_FOR_STANDARD_DEVIATION_TYPES):
+            reqs = ADJUSTMENT_REQUIREMENTS.get(meth, {})
+            req_stddev = reqs.get('requires_gmpe_stddev')
+            if req_stddev is not None and req_stddev not in available:
                 raise ValueError(
                     f'{self.gmpe} does not have {req_stddev} std')
+            available.update(reqs.get('stddev_types', ()))
 
         # Apply per-adjustment ctx and model requirements
         for meth in self.params:

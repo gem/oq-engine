@@ -111,6 +111,26 @@ def fix_toml(v, basedir=''):
     return v
 
 
+def _ordered_sections(encoder, options, prefix=''):
+    # Emit each table and all its children before moving to the next sibling.
+    values, tables = encoder.dump_sections(options, prefix)
+    if prefix and (values or not tables):
+        yield f'[{prefix}]\n'
+    if values:
+        yield values
+    for name, table in tables.items():
+        section = f'{prefix}.{name}' if prefix else name
+        yield from _ordered_sections(encoder, table, section)
+
+
+def dump_gsim_toml(options):
+    """Serialize GSIM options with modifier tables in execution order."""
+    data = toml.dumps(options)
+    if 'ModifiableGMPE' in data:
+        data = ''.join(_ordered_sections(toml.TomlEncoder(), options))
+    return data.strip()
+
+
 # Convert filenames and NumPy values to their Python equivalents.
 def _normalize_option(value):
     if isinstance(value, pathlib.PurePath):
@@ -158,4 +178,4 @@ def get_central_key(gsim):
                     if name != 'weight' and name not in exclusions)
     options = dict(options)
     name = type(gsim).__name__
-    return toml.dumps({name: fix_toml(options, basedir=None)}).strip()
+    return dump_gsim_toml({name: fix_toml(options, basedir=None)})

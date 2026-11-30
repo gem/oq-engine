@@ -229,6 +229,71 @@ class ModifiableGMPETest(unittest.TestCase):
         aae(sig[ORIG, 1], 0.76757403) # Test total sigma for SA(0.2)
         aae(sig[MODI, 1], 0.76920081) # given recomputed after phi adj
 
+    def test_requires_components_from_prior_adjustment(self):
+        base = valid.gsim('Campbell2003')
+        split = dict(with_betw_ratio=1.5)
+        epsilon = dict(epsilon_tau=0.5)
+        modified = valid.modified_gsim(
+            base, add_between_within_stds=split, set_between_epsilon=epsilon)
+        with self.assertRaisesRegex(ValueError, 'Inter event'):
+            valid.modified_gsim(base, set_between_epsilon=epsilon,
+                                add_between_within_stds=split)
+        cmaker = simple_cmaker([base, modified], ['PGA'])
+        ctx = cmaker.new_ctx(1)
+        ctx.mag, ctx.rrup = 6., 20.
+        mean, sigma, tau, phi = cmaker.get_mean_stds([ctx])
+        expected_tau = sigma[ORIG] / np.sqrt(1 + 1.5**2)
+        aae(mean[MODI], mean[ORIG] + 0.5 * expected_tau)
+        aae(tau[MODI], 0.)
+        aae(sigma[MODI], phi[MODI])
+
+    def test_conditional_adjustment_order_survives_toml_round_trip(self):
+        base = valid.gsim('AkkarEtAlRjb2014')
+        conditional = {'PGV': {'gmpe': {'AbrahamsonBhasin2020PGA': {}}}}
+        scale = dict(scaling_factor=2.)
+        before = valid.modified_gsim(
+            base, set_scale_median_scalar=scale, conditional_gmpe=conditional)
+        after = valid.modified_gsim(
+            base, conditional_gmpe=conditional, set_scale_median_scalar=scale)
+        cmaker = simple_cmaker([before, after], ['PGA', 'PGV'])
+        ctx = cmaker.new_ctx(1)
+        ctx.mag, ctx.vs30, ctx.rjb, ctx.rrup = 6., 450., 10., 10.
+        mean, sigma, tau, phi = cmaker.get_mean_stds([ctx])
+        aae(mean[1, 0], mean[0, 0])
+        aae(mean[1, 1], mean[0, 1] + np.log(2.))
+        restored = np.zeros((4, 2, 1))
+        valid.gsim(repr(after)).compute(ctx, cmaker.imts, *restored)
+        for values, expected in zip(restored, (mean, sigma, tau, phi)):
+            aae(values, expected[1])
+
+    def test_ceus_with_conditional_pgv(self):
+        base = valid.gsim('AkkarEtAlRjb2014')
+        cond = {'PGV': {'gmpe': {'AbrahamsonBhasin2020PGA': {}}}}
+        site = dict(ref_vs30=3000., wimp=0.8)
+        ceus = valid.modified_gsim(base, ceus2020_site_term=site)
+        before = valid.modified_gsim(
+            base, ceus2020_site_term=site, conditional_gmpe=cond)
+        after = valid.modified_gsim(
+            base, conditional_gmpe=cond, ceus2020_site_term=site)
+        cmaker = simple_cmaker([ceus, before, after], ['PGA', 'PGV'])
+        ctx = cmaker.new_ctx(2)
+        ctx.mag, ctx.vs30, ctx.rjb, ctx.rrup = 6., [300., 500.], 10., 10.
+        mean, sig, tau, phi = cmaker.get_mean_stds([ctx])
+        aae(ctx.vs30, [300., 500.])
+
+        # Conditioning overwrites an earlier site correction for PGV.
+        # A later correction must shift PGV by the standalone CEUS term.
+        rock = ctx.copy()
+        rock.vs30 = 760.
+        rock_stds = np.zeros((4, 2, len(ctx)))
+        base.compute(rock, cmaker.imts, *rock_stds)
+        correction = mean[0, 1] - rock_stds[0, 1]
+        self.assertTrue(np.all(np.abs(correction) > 0.01))
+        aae(mean[2, 1] - mean[1, 1], correction)
+        aae(mean[2, 0], mean[1, 0])
+        for values in (sig, tau, phi):
+            aae(values[2], values[1])
+
     def test_avg_gmpe_mgmpe(self):
         """
         Test instantiation of a ModifiableGMPE when spec in AvgGMPE
