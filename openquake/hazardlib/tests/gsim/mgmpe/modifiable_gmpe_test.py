@@ -75,6 +75,14 @@ class ModifiableGMPETest(unittest.TestCase):
             ModifiableGMPE(gmpe={'Campbell2003': {}},
                            set_between_epsilon={'epsilon_tau': 0.5})
 
+    def test_alatik_site_params(self):
+        base = valid.gsim('Campbell2003')
+        default = valid.modified_gsim(base, sigma_model_alatik2015={})
+        nonergodic = valid.modified_gsim(
+            base, sigma_model_alatik2015={'ergodic': False})
+        self.assertIn('vs30', default.REQUIRES_SITES_PARAMETERS)
+        self.assertNotIn('vs30', nonergodic.REQUIRES_SITES_PARAMETERS)
+
     def test_AkkarEtAlRjb2014(self):
         """
         Test specification of the epsilon used to constrain the

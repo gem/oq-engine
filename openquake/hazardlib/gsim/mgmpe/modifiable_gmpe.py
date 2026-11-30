@@ -20,7 +20,7 @@ Module :mod:`openquake.hazardlib.mgmpe.modifiable_gmpe` implements
 :class:`~openquake.hazardlib.mgmpe.ModifiableGMPE`
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, KW_ONLY, replace
 from functools import partial
 from inspect import signature
 from typing import Callable
@@ -310,17 +310,20 @@ class Adjustment:
     For example, bind a median scaling factor for each IMT::
 
         spec = ADJUSTMENTS['set_scale_median_vector']
-        apply = spec.bind({'scaling_factor': {'PGA': 1.2, 'SA(1.0)': 1.1}})
-        apply(ctx, imt, mean_stds)
+        adj = spec.bind(
+            {'scaling_factor': {'PGA': 1.2, 'SA(1.0)': 1.1}})
+        adj.function(ctx, imt, mean_stds)
 
     ``bind`` converts the factors to a coefficient table. The bound
     function uses the factor for ``imt`` to update its log mean in place.
+    The configured adjustment also records the required site parameters.
     """
 
     function: Callable
-    sites: tuple = ()
-    rupture: tuple = ()
-    distances: tuple = ()
+    _: KW_ONLY
+    site_params: tuple | Callable = ()
+    rup_params: tuple = ()
+    dist_params: tuple = ()
     requires_stddevs: tuple = ()
     provides_stddevs: tuple = ()
     advertise_stddevs: bool = True
@@ -337,9 +340,13 @@ class Adjustment:
             table = _dict_to_coeffs_table(
                 options[self.coefficients], self.coefficients)
             options = {**options, **table}
+        sites = self.site_params
+        if callable(sites):
+            sites = sites(options)
         signature(self.function).bind(
             ctx=None, imt=None, mean_stds=None, **options)
-        return partial(self.function, **options)
+        return replace(self, function=partial(self.function, **options),
+                       site_params=sites)
 
 
 INTER = StdDev.INTER_EVENT
@@ -347,27 +354,33 @@ INTRA = StdDev.INTRA_EVENT
 COMPONENTS = (INTER, INTRA)
 ALL_STDDEVS = (StdDev.TOTAL, *COMPONENTS)
 ADJUSTMENTS = {
-    'ba08_site_term': Adjustment(ba08_site_term, ('vs30',), ('rake',),
-                                 ('rjb',), rock_vs30=760.),
-    'bssa14_site_term': Adjustment(bssa14_site_term, ('vs30',), ('rake',),
-                                   ('rjb',), rock_vs30=760.),
-    'cy14_site_term': Adjustment(cy14_site_term, ('vs30',), rock_vs30=1130.),
-    'nrcan15_site_term': Adjustment(nrcan15_site_term, ('vs30',),
-                                    rock_vs30=760.),
-    'cb14_basin_term': Adjustment(cb14_basin_term, ('vs30', 'z2pt5')),
-    'm9_basin_term': Adjustment(m9_basin_term, ('z2pt5',)),
+    'ba08_site_term': Adjustment(
+        ba08_site_term, site_params=('vs30',), rup_params=('rake',),
+        dist_params=('rjb',), rock_vs30=760.),
+    'bssa14_site_term': Adjustment(
+        bssa14_site_term, site_params=('vs30',), rup_params=('rake',),
+        dist_params=('rjb',), rock_vs30=760.),
+    'cy14_site_term': Adjustment(
+        cy14_site_term, site_params=('vs30',), rock_vs30=1130.),
+    'nrcan15_site_term': Adjustment(
+        nrcan15_site_term, site_params=('vs30',), rock_vs30=760.),
+    'cb14_basin_term': Adjustment(
+        cb14_basin_term, site_params=('vs30', 'z2pt5')),
+    'm9_basin_term': Adjustment(m9_basin_term, site_params=('z2pt5',)),
     'apply_swiss_amplification': Adjustment(
-        apply_swiss_amplification, ('amplfactor',)),
+        apply_swiss_amplification, site_params=('amplfactor',)),
     'apply_swiss_amplification_sa': Adjustment(
-        apply_swiss_amplification_sa, tuple(
+        apply_swiss_amplification_sa, site_params=tuple(
             field for period in (0.3, 0.6) for field in
             swiss_amplification.SWISS_SITE_SPECIFIC_FIELDS[period])),
     'apply_swiss_site_specific_amplification_sa': Adjustment(
-        apply_swiss_site_specific_amplification_sa, requires_stddevs=(INTER,)),
+        apply_swiss_site_specific_amplification_sa, requires_stddevs=(INTER,),
+        site_params=swiss_amplification.site_specific_params),
     'sigma_model_alatik2015': Adjustment(
-        sigma_model_alatik2015, rupture=('mag',),
+        sigma_model_alatik2015, rup_params=('mag',),
         provides_stddevs=ALL_STDDEVS, advertise_stddevs=False,
-        prepare_options=alatik2015_setup),
+        prepare_options=alatik2015_setup,
+        site_params=lambda opts: ('vs30',) if opts['ergodic'] else ()),
     'add_between_within_stds': Adjustment(
         add_between_within_stds, provides_stddevs=ALL_STDDEVS),
     'set_between_epsilon': Adjustment(
@@ -400,8 +413,10 @@ def _require_model_inputs(mgmpe, model):
 
 def _build_adjustments(mgmpe, options):
     gmpe = mgmpe.gmpe
-    mgmpe.REQUIRES_SITES_PARAMETERS |= (
-        swiss_amplification.get_site_parameters(options))
+    if ('apply_swiss_amplification_sa' in options and
+            'apply_swiss_site_specific_amplification_sa' in options):
+        raise ValueError('Swiss and Swiss site-specific SA amplification '
+                         'cannot be applied together')
 
     adjustments = []
     available = mgmpe.DEFINED_FOR_STANDARD_DEVIATION_TYPES
@@ -423,26 +438,24 @@ def _build_adjustments(mgmpe, options):
             spec = ADJUSTMENTS[name]
         except KeyError:
             raise ValueError(f'Unknown {name!r} in ModifiableGMPE') from None
+        adj = spec.bind(config)
         # All site terms share the backbone. CY14 uses 1130 m/s even when
         # combined with site terms that ordinarily use 760 m/s.
-        mgmpe.rock_vs30 = max(mgmpe.rock_vs30, spec.rock_vs30)
-        for stddev in spec.requires_stddevs:
+        mgmpe.rock_vs30 = max(mgmpe.rock_vs30, adj.rock_vs30)
+        for stddev in adj.requires_stddevs:
             if stddev not in available:
                 raise ValueError(f'{gmpe} does not have {stddev} std '
                                  f'when applying {name}')
-        provided = frozenset(spec.provides_stddevs)
+        provided = frozenset(adj.provides_stddevs)
         available = available | provided
         # Al Atik makes components available to the following adjustments.
         # Preserve job-level with_betw_ratio behavior for total-only models.
-        if spec.advertise_stddevs:
+        if adj.advertise_stddevs:
             mgmpe.DEFINED_FOR_STANDARD_DEVIATION_TYPES |= provided
-        mgmpe.REQUIRES_SITES_PARAMETERS |= set(spec.sites)
-        mgmpe.REQUIRES_RUPTURE_PARAMETERS |= set(spec.rupture)
-        mgmpe.REQUIRES_DISTANCES |= set(spec.distances)
-        if name == 'sigma_model_alatik2015' and config.get('ergodic', True):
-            mgmpe.REQUIRES_SITES_PARAMETERS |= {'vs30'}
-
-        adjustments.append(spec.bind(config))
+        mgmpe.REQUIRES_SITES_PARAMETERS |= set(adj.site_params)
+        mgmpe.REQUIRES_RUPTURE_PARAMETERS |= set(adj.rup_params)
+        mgmpe.REQUIRES_DISTANCES |= set(adj.dist_params)
+        adjustments.append(adj.function)
     return tuple(adjustments)
 
 

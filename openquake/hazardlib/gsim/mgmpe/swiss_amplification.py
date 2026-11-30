@@ -59,24 +59,17 @@ def _swiss_site_specific_fields(imt, periods):
     return SWISS_SITE_SPECIFIC_FIELDS[imt.period]
 
 
-def get_site_parameters(params):
+def site_specific_params(options):
     """
     Validate Swiss modifier options and return selected site columns.
     """
     # The selected correction columns are known before loading the site CSV.
-    name = 'apply_swiss_site_specific_amplification_sa'
-    if name not in params:
-        return set()
-    options = params[name]
     if not isinstance(options, dict) or set(options) - {'periods'}:
         raise ValueError('Swiss site-specific options only accept periods')
-    if 'apply_swiss_amplification_sa' in params:
-        raise ValueError('Swiss and Swiss site-specific SA amplification '
-                         'cannot be applied together')
     periods = _swiss_site_specific_periods(
         options.get('periods', SWISS_SITE_SPECIFIC_PERIODS))
-    return {field for period in periods
-            for field in SWISS_SITE_SPECIFIC_FIELDS[period]}
+    return tuple(field for period in periods
+                 for field in SWISS_SITE_SPECIFIC_FIELDS[period])
 
 
 def _check_stddevs(**stddevs):
