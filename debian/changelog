@@ -1,6 +1,6 @@
   [Michele Simionato]
-  * GSIMs with a generic **kwargs signature that do not pass them to a parent
-    constructor now reject unknown parameters instead of ignoring them
+  * Removed **kwargs for the GSIMs not needing generic parameters, so that
+    mispelled arguments raise clear error messages
   * Faster AbrahamsonEtAl2014: the hanging wall tapers are computed once
     for all the IMTs and only where they can be nonzero
   * Share ground-motion computations across compatible GSIM logic-tree branches
