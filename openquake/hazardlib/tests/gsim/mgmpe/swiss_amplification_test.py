@@ -152,7 +152,7 @@ class SwissSiteSpecificAmplificationTestCase(unittest.TestCase):
                 cmaker = simple_cmaker(
                     [modified, original], ['SA(%s)' % p for p in periods])
                 self.assertEqual(cmaker.REQUIRES_SITES_PARAMETERS,
-                                 requirements | fields | {'vs30'})
+                                 requirements | fields)
                 ctx = new_context(cmaker, periods)
                 mean, sigma, tau, phi = cmaker.get_mean_stds([ctx])
                 for m, period in enumerate(periods):

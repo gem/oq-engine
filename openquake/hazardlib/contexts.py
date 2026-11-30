@@ -158,13 +158,6 @@ def set_distances(ctx, rup, r_sites, param, dparam, mask, tu):
             setattr(ctx, param, get_distances(rup, r_sites, param))
 
 
-def is_modifiable(gsim):
-    """
-    :returns: True if it is a ModifiableGMPE
-    """
-    return hasattr(gsim, 'gmpe') and hasattr(gsim, 'params')
-
-
 def concat(ctxs):
     """
     Concatenate context arrays
@@ -868,18 +861,6 @@ class ContextMaker(object):
                 reqset.update(getattr(gsim, 'REQUIRES_' + req))
                 if getattr(self.oq, 'af', None) and req == 'SITES_PARAMETERS':
                     reqset.add('ampcode')
-                if is_modifiable(gsim) and req == 'SITES_PARAMETERS':
-                    reqset.add('vs30')  # required by the ModifiableGMPE
-                    reqset.update(gsim.gmpe.REQUIRES_SITES_PARAMETERS)
-                    if 'apply_swiss_amplification' in gsim.params:
-                        reqset.add('amplfactor')
-                    if ('apply_swiss_amplification_sa' in gsim.params):
-                        reqset.add('ch_ampl03')
-                        reqset.add('ch_ampl06')
-                        reqset.add('ch_phis2s03')
-                        reqset.add('ch_phis2s06')
-                        reqset.add('ch_phiss03')
-                        reqset.add('ch_phiss06')
             setattr(self, 'REQUIRES_' + req, reqset)
         self.min_iml = self.oq.min_iml
         self.reqv = param.get('reqv')

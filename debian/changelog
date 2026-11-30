@@ -1,4 +1,6 @@
   [Michele Simionato]
+  * Internal: declare ModifiableGMPE adjustments and their requirements
+    in one place and use GSIM metadata for context and IMT validation
   * Fixed Al Atik quantile options in ModifiableGMPE
   * Fixed ModifiableGMPE total sigma adjustments to use tau for each site
   * Preserve ModifiableGMPE adjustment order and validate requirements in order

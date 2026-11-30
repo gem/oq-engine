@@ -22,19 +22,6 @@ Swiss amplification modifiers and their site parameter requirements for
 
 import numpy as np
 
-from openquake.hazardlib.const import StdDev
-
-
-ADJUSTMENT_REQUIREMENTS = {
-    'apply_swiss_amplification': {
-        'gmpe_sites': frozenset(['amplfactor']),
-    },
-    'apply_swiss_site_specific_amplification_sa': {
-        'requires_gmpe_stddev': StdDev.INTER_EVENT,
-    },
-}
-
-
 # These are natural-log amplification and uncertainty columns, not rock-model
 # coefficients. Register new period columns in site.py before adding them here.
 SWISS_SITE_SPECIFIC_FIELDS = {
@@ -76,10 +63,7 @@ def get_site_parameters(params):
     """
     Validate Swiss modifier options and return selected site columns.
     """
-    # Only the new modifier advertises its selected correction columns.
-    # Do not extend the legacy Swiss context requirements or mutate the
-    # caller's options: nested kwargs also determine the GSIM's TOML
-    # identity.
+    # The selected correction columns are known before loading the site CSV.
     name = 'apply_swiss_site_specific_amplification_sa'
     if name not in params:
         return set()
