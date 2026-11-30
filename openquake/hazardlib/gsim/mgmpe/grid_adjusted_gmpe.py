@@ -662,11 +662,10 @@ def apply_epsilons(gsim, ctx, imts, mean_stds, adj, epsilons, path_cap):
     for term, (mean_adj, se_adj, no_se) in adj.items():
         eps = epsilons.get(term, 0.0)
         if eps != 0.0 and no_se.any():
-            m = np.nonzero(no_se)[0][0]
             raise ValueError(
                 f"Non-zero epsilon requested for term '{term}' but "
                 f"per-cell '{term}_mean_se' dataset is missing for "
-                f"IMT '{imts[m]}'.")
+                f"IMT '{imts[np.argmax(no_se)]}'.")
         shift = eps * se_adj
         cfg = gsim.grid_data["res_terms"][term]
         if cfg["location"] == "path" and path_cap:
