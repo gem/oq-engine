@@ -1,4 +1,5 @@
   [Michele Simionato]
+  * Fixed ModifiableGMPE total sigma adjustments to use tau for each site
   * Preserve ModifiableGMPE adjustment order and validate requirements in order
   * Removed **kwargs for the GSIMs not needing generic parameters, so that
     mispelled arguments raise clear error messages

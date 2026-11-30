@@ -602,7 +602,7 @@ def set_total_std_as_tau_plus_delta(ctx, imt, me, si, ta, ph, delta):
     :param delta:
         A delta std e.g. a phi SS to be combined with between std, tau.
     """
-    si[:] = (ta[2]**2 + np.sign(delta) * delta**2)**0.5
+    si[:] = (ta**2 + np.sign(delta) * delta**2)**0.5
 
 
 # ################ FUNCTIONS FOR SETUP ################## #
