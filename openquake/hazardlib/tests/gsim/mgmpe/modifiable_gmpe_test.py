@@ -229,6 +229,25 @@ class ModifiableGMPETest(unittest.TestCase):
         aae(sig[ORIG, 1], 0.76757403) # Test total sigma for SA(0.2)
         aae(sig[MODI, 1], 0.76920081) # given recomputed after phi adj
 
+    def test_sigma_uses_tau_for_each_context_row(self):
+        base = valid.gsim('AbrahamsonEtAl2014')
+        modified = valid.modified_gsim(
+            base, set_total_std_as_tau_plus_delta={'delta': 0.45})
+        cmaker = simple_cmaker([base, modified], ['PGA'])
+        ctx = cmaker.new_ctx(3)
+        ctx.mag = [4.5, 5.5, 7.]
+        ctx.vs30 = 760.
+        ctx.rrup = ctx.rjb = 10.
+        ctx.z1pt0 = -999.
+        original = np.zeros((4, 1, len(ctx)))
+        adjusted = np.zeros_like(original)
+        base.compute(ctx, cmaker.imts, *original)
+        modified.compute(ctx, cmaker.imts, *adjusted)
+        self.assertGreater(np.ptp(original[2]), 0.)
+        aae(adjusted[1], np.sqrt(original[2]**2 + 0.45**2))
+        modified.compute(ctx[:1], cmaker.imts, *adjusted[:, :, :1])
+        aae(adjusted[1, :, :1], np.sqrt(original[2, :, :1]**2 + 0.45**2))
+
     def test_requires_components_from_prior_adjustment(self):
         base = valid.gsim('Campbell2003')
         split = dict(with_betw_ratio=1.5)
