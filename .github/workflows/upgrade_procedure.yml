@@ -1,4 +1,4 @@
-name: Upgrade procedure for engine from 3.23 to Latest Release
+name: Upgrade engine from latest release to master
 
 on:
   workflow_dispatch:
@@ -60,20 +60,38 @@ jobs:
         source /opt/openquake/venv/bin/activate
         oq --version
         oq engine --run "https://github.com/gem/oq-engine/blob/master/openquake/server/tests/data/classical.zip?raw=true"
+        oq engine --lhc | awk -F '|' '$3 ~ /^ *complete *$/ {print}' \
+          > "$RUNNER_TEMP/pre-upgrade-jobs"
+        test -s "$RUNNER_TEMP/pre-upgrade-jobs"
       shell: bash
     - name: Upgrade engine to the current master
       env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
-        pwd
-        source /opt/openquake/venv/bin/activate
-        oq --version
-        deactivate
-        sleep 10
         sudo env "PATH=$PATH" python install.py server --remove
+        # Older releases write the runner's jobs to a per-user database.
+        # Seed the new server database with that data before migrations run.
+        if [[ -f "$HOME/oqdata/db.sqlite3" ]]; then
+          cd "$RUNNER_TEMP"
+          sqlite3 -readonly "$HOME/oqdata/db.sqlite3" '.backup pre-upgrade.sqlite3'
+          sudo install -o openquake -g openquake -m 0600 pre-upgrade.sqlite3 \
+            /opt/openquake/oqdata/db.sqlite3
+          cd "$GITHUB_WORKSPACE"
+        fi
         sudo env "PATH=$PATH" python install.py server --version=master
         source /opt/openquake/venv/bin/activate
-        sleep 5
+        curl --fail --silent --show-error --max-time 3 --retry 30 \
+          --retry-connrefused --retry-delay 1 --retry-max-time 60 \
+          http://127.0.0.1:8800/v1/engine_version
         oq --version
+        oq engine --lhc | tee "$RUNNER_TEMP/post-upgrade-jobs"
+        diff -u "$RUNNER_TEMP/pre-upgrade-jobs" \
+          <(awk -F '|' '$3 ~ /^ *complete *$/ {print}' "$RUNNER_TEMP/post-upgrade-jobs")
         oq engine --run "https://github.com/gem/oq-engine/blob/master/openquake/server/tests/data/classical.zip?raw=true"
+      shell: bash
+    - name: Show WebUI diagnostics on failure
+      if: failure()
+      run: |
+        sudo systemctl status openquake-webui --no-pager || true
+        sudo journalctl --unit=openquake-webui --no-pager --lines=100
       shell: bash
