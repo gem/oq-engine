@@ -220,6 +220,10 @@ consistent with all the other parametric sources. If your code
 uses the old signature, you will get a very clear error message
 explaining which arguments have to be swapped.
 
+`TaperedGRMFD` now uses the moment–magnitude constant `c_val` consistently
+when tapering occurrence rates and constructing a distribution from a
+moment rate. Thanks to [Chen-Yang Su](https://github.com/chenyangsu).
+
 ## Bug fixes
 
 Default GSIM logic-tree weights are now applied to IMTs without an explicit
