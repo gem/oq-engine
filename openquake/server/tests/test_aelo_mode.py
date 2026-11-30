@@ -117,6 +117,31 @@ class AeloJobListTestCase(_AeloJobTestCase):
         self.assertNotIn(self.other_job_id, job_ids)
 
 
+class AeloJobAccessTestCase(_AeloJobTestCase):
+
+    def _job_urls(self, job_id):
+        # Include both API details and browser output pages.
+        return ['/v1/calc/%s/log/0:' % job_id,
+                '/v1/calc/%s/log/size' % job_id,
+                '/v1/calc/%s/traceback' % job_id,
+                '/engine/%s/outputs' % job_id,
+                '/engine/%s/outputs_aelo' % job_id]
+
+    def test_other_user_jobs_are_forbidden(self):
+        self.client.raise_request_exception = False
+        for url in self._job_urls(self.other_job_id):
+            with self.subTest(url=url):
+                self.assertEqual(self.client.get(url).status_code, 403)
+
+    def test_unknown_jobs_are_not_found(self):
+        missing_id = self.other_job_id + 1000000
+        self.assertIsNone(dbcmd('get_job', missing_id))
+        self.client.raise_request_exception = False
+        for url in self._job_urls(missing_id):
+            with self.subTest(url=url):
+                self.assertEqual(self.client.get(url).status_code, 404)
+
+
 class EngineServerAeloModeTestCase(EngineServerTestCase):
 
     @classmethod
