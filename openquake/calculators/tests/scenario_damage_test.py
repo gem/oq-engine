@@ -51,7 +51,7 @@ class ScenarioDamageTestCase(CalculatorTestCase):
             self.assertEqualFiles('expected/%s' % fname, actual, delta=1E-5)
 
     def test_case_1(self):
-        # test with a single event and a missing tag
+        # test imported JMA GMFs with a single event and a missing tag
         self.assert_ok(case_1, 'job_risk.ini')
         view('num_units', self.calc.datastore)
 

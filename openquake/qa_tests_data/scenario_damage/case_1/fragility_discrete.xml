@@ -20,7 +20,7 @@ xmlns:gml="http://www.opengis.net/gml"
         shape="logncdf"
         >
             <imls
-            imt="PGA"
+            imt="JMA"
             noDamageLimit="0"
             >
                 0.1 0.2 0.3 0.5
@@ -42,7 +42,7 @@ xmlns:gml="http://www.opengis.net/gml"
         shape="logncdf"
         >
             <imls
-            imt="PGA"
+            imt="JMA"
             noDamageLimit="0"
             >
                 0.1 0.2 0.3 0.5
