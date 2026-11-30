@@ -304,7 +304,18 @@ def _dict_to_coeffs_table(input_dict, name):
 
 @dataclass(frozen=True)
 class Adjustment:
-    """Configuration for a function that updates computed predictions."""
+    """
+    Configuration for a function that updates computed predictions.
+
+    For example, bind a median scaling factor for each IMT::
+
+        spec = ADJUSTMENTS['set_scale_median_vector']
+        apply = spec.bind({'scaling_factor': {'PGA': 1.2, 'SA(1.0)': 1.1}})
+        apply(ctx, imt, mean_stds)
+
+    ``bind`` converts the factors to a coefficient table. The bound
+    function uses the factor for ``imt`` to update its log mean in place.
+    """
 
     function: Callable
     sites: tuple = ()
