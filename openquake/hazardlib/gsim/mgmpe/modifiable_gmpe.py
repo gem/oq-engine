@@ -20,7 +20,7 @@ Module :mod:`openquake.hazardlib.mgmpe.modifiable_gmpe` implements
 :class:`~openquake.hazardlib.mgmpe.ModifiableGMPE`
 """
 
-from dataclasses import dataclass, KW_ONLY, replace
+from dataclasses import dataclass, replace
 from functools import partial
 from inspect import signature
 from typing import Callable
@@ -312,7 +312,7 @@ class Adjustment:
         spec = ADJUSTMENTS['set_scale_median_vector']
         adj = spec.bind(
             {'scaling_factor': {'PGA': 1.2, 'SA(1.0)': 1.1}})
-        adj.function(ctx, imt, mean_stds)
+        adj.apply(ctx, imts, mean_stds)
 
     ``bind`` converts the factors to a coefficient table. The bound
     function uses the factor for ``imt`` to update its log mean in place.
@@ -320,7 +320,6 @@ class Adjustment:
     """
 
     function: Callable
-    _: KW_ONLY
     site_params: tuple | Callable = ()
     rup_params: tuple = ()
     dist_params: tuple = ()
@@ -347,6 +346,11 @@ class Adjustment:
             ctx=None, imt=None, mean_stds=None, **options)
         return replace(self, function=partial(self.function, **options),
                        site_params=sites)
+
+    def apply(self, ctx, imts, mean_stds):
+        """Update the predictions for each IMT."""
+        for imt, ms in zip(imts, zip(*mean_stds)):
+            self.function(ctx, imt, ms)
 
 
 INTER = StdDev.INTER_EVENT
@@ -405,12 +409,6 @@ for _component, _name in enumerate(('total', 'tau', 'phi'), 1):
             requires_stddevs=_requires)
 
 
-def _require_model_inputs(mgmpe, model):
-    for attr in ('REQUIRES_SITES_PARAMETERS', 'REQUIRES_RUPTURE_PARAMETERS',
-                 'REQUIRES_DISTANCES', 'REQUIRES_ATTRIBUTES'):
-        setattr(mgmpe, attr, getattr(mgmpe, attr) | getattr(model, attr))
-
-
 def _build_adjustments(mgmpe, options):
     gmpe = mgmpe.gmpe
     if ('apply_swiss_amplification_sa' in options and
@@ -426,7 +424,11 @@ def _build_adjustments(mgmpe, options):
                 gmpe, config)
             mgmpe.DEFINED_FOR_INTENSITY_MEASURE_TYPES = conditional.imt_types
             for model in conditional.models.values():
-                _require_model_inputs(mgmpe, model)
+                for attr in ('REQUIRES_SITES_PARAMETERS',
+                             'REQUIRES_RUPTURE_PARAMETERS',
+                             'REQUIRES_DISTANCES', 'REQUIRES_ATTRIBUTES'):
+                    required = getattr(mgmpe, attr) | getattr(model, attr)
+                    setattr(mgmpe, attr, required)
             adjustments.append(conditional)
             continue
         if name == 'ceus2020_site_term':
@@ -455,7 +457,7 @@ def _build_adjustments(mgmpe, options):
         mgmpe.REQUIRES_SITES_PARAMETERS |= set(adj.site_params)
         mgmpe.REQUIRES_RUPTURE_PARAMETERS |= set(adj.rup_params)
         mgmpe.REQUIRES_DISTANCES |= set(adj.dist_params)
-        adjustments.append(adj.function)
+        adjustments.append(adj)
     return tuple(adjustments)
 
 
@@ -498,13 +500,10 @@ class ModifiableGMPE(GMPE):
 
     def apply_adj(self, ctx, imts, mean_stds, adj):
         """Apply each adjustment to all its IMTs in declaration order."""
-        by_imt = tuple(zip(imts, zip(*mean_stds)))
         for adjustment in self.adjustments:
             if isinstance(adjustment, CEUS2020SiteTerm):
-                apply = adjustment.bind_reference_pga(self.gmpe, ctx)
+                adjustment = Adjustment(
+                    adjustment.bind_reference_pga(self.gmpe, ctx))
             elif isinstance(adjustment, ConditionalGMPE):
-                apply = partial(adjustment.apply, base=adj)
-            else:
-                apply = adjustment
-            for imt, imt_stds in by_imt:
-                apply(ctx, imt, imt_stds)
+                adjustment = Adjustment(partial(adjustment.apply, base=adj))
+            adjustment.apply(ctx, imts, mean_stds)
