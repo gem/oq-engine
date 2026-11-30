@@ -92,7 +92,7 @@ class CEUS2020SiteTerm:
     ref_vs30: float
     usgs: bool = False
 
-    def for_context(self, gmpe, ctx):
+    def bind_reference_pga(self, gmpe, ctx):
         """Bind reference PGA once for all IMTs at these sites."""
         # CEUS uses its own reference Vs30 for PGA, independently of
         # the reference Vs30 used for the other backbone predictions.
@@ -501,7 +501,7 @@ class ModifiableGMPE(GMPE):
         by_imt = tuple(zip(imts, zip(*mean_stds)))
         for adjustment in self.adjustments:
             if isinstance(adjustment, CEUS2020SiteTerm):
-                apply = adjustment.for_context(self.gmpe, ctx)
+                apply = adjustment.bind_reference_pga(self.gmpe, ctx)
             elif isinstance(adjustment, ConditionalGMPE):
                 apply = partial(adjustment.apply, base=adj)
             else:
