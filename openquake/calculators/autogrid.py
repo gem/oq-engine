@@ -137,8 +137,11 @@ def _calibrate_batch(srcs, sites, cmaker, keys):
         out[key] = AccumDict(dict(rates=_get_rates(cmaker, ctx, len(sites)),
                                   weight=len(ctx) + pairs / PAIR_COST))
         if key == REFERENCE:
-            far = ctx.rrup > cmaker.maximum_distance(ctx.mag) - DIAGONAL
-            out[key]['band'] = _get_rates(cmaker, ctx[far], len(sites))
+            # NB: ctx is an empty list if no rupture is close to the sites
+            if len(ctx):
+                mdist = cmaker.maximum_distance(ctx.mag)
+                ctx = ctx[ctx.rrup > mdist - DIAGONAL]
+            out[key]['band'] = _get_rates(cmaker, ctx, len(sites))
     return out
 
 
@@ -281,11 +284,17 @@ def _calib_imts(oq):
 # halve the hazard of sites in Ukraine with ps_grid_spacing=45; with the
 # maximum distance cut to 300 km the calibration could not see that
 def _calib_cmaker(cmaker, imts):
-    items = list(cmaker.gsims.items())
+    gsims = list(cmaker.gsims)
     wei = getattr(cmaker, 'wei', None)
-    idx = 0 if wei is None or len(wei) != len(items) else numpy.argmax(wei)
-    return cmaker.restrict(imts, LEVEL_STEP).copy(
-        gsims=dict([items[idx]]), batch_point_sources=True)
+    idx = 0 if wei is None or len(wei) != len(gsims) else numpy.argmax(wei)
+    # the calibration ContextMaker is sent to thousands of subtasks, so it
+    # is kept small: the realizations of the gsim are replaced by a dummy
+    # one (only the rates of the gsim are used, see _get_rates), .conv is
+    # rebuilt by restrict for that gsim only and the monitor is replaced
+    # by a copy without the children of the other ContextMakers
+    new = cmaker.copy(gsims={gsims[idx]: numpy.zeros(1, numpy.uint32)},
+                      batch_point_sources=True, monitor=cmaker.monitor.new())
+    return new.restrict(imts, LEVEL_STEP)
 
 
 def calibrate(csm, cmakers, sitecol, oq, h5=None):
