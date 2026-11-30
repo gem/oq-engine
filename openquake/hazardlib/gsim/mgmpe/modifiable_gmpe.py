@@ -381,31 +381,31 @@ for _component, _name in enumerate(('total', 'tau', 'phi'), 1):
             requires_stddevs=_requires)
 
 
-def _require_model_inputs(wrapper, model):
+def _require_model_inputs(mgmpe, model):
     for attr in ('REQUIRES_SITES_PARAMETERS', 'REQUIRES_RUPTURE_PARAMETERS',
                  'REQUIRES_DISTANCES', 'REQUIRES_ATTRIBUTES'):
-        setattr(wrapper, attr, getattr(wrapper, attr) | getattr(model, attr))
+        setattr(mgmpe, attr, getattr(mgmpe, attr) | getattr(model, attr))
 
 
-def _build_adjustments(wrapper, options):
-    gmpe = wrapper.gmpe
-    wrapper.REQUIRES_SITES_PARAMETERS |= (
+def _build_adjustments(mgmpe, options):
+    gmpe = mgmpe.gmpe
+    mgmpe.REQUIRES_SITES_PARAMETERS |= (
         swiss_amplification.get_site_parameters(options))
 
     adjustments = []
-    stddevs = wrapper.DEFINED_FOR_STANDARD_DEVIATION_TYPES
+    available = mgmpe.DEFINED_FOR_STANDARD_DEVIATION_TYPES
     for name, config in options.items():
         if name == 'conditional_gmpe':
-            conditional = wrapper.conditional_model = ConditionalGMPE(
+            conditional = mgmpe.conditional_model = ConditionalGMPE(
                 gmpe, config)
-            wrapper.DEFINED_FOR_INTENSITY_MEASURE_TYPES = conditional.imt_types
+            mgmpe.DEFINED_FOR_INTENSITY_MEASURE_TYPES = conditional.imt_types
             for model in conditional.models.values():
-                _require_model_inputs(wrapper, model)
+                _require_model_inputs(mgmpe, model)
             adjustments.append(conditional)
             continue
         if name == 'ceus2020_site_term':
-            wrapper.REQUIRES_SITES_PARAMETERS |= {'vs30'}
-            wrapper.rock_vs30 = max(wrapper.rock_vs30, 760.)
+            mgmpe.REQUIRES_SITES_PARAMETERS |= {'vs30'}
+            mgmpe.rock_vs30 = max(mgmpe.rock_vs30, 760.)
             adjustments.append(CEUS2020SiteTerm(**config))
             continue
         try:
@@ -414,22 +414,22 @@ def _build_adjustments(wrapper, options):
             raise ValueError(f'Unknown {name!r} in ModifiableGMPE') from None
         # All site terms share the backbone. CY14 uses 1130 m/s even when
         # combined with site terms that ordinarily use 760 m/s.
-        wrapper.rock_vs30 = max(wrapper.rock_vs30, spec.rock_vs30)
+        mgmpe.rock_vs30 = max(mgmpe.rock_vs30, spec.rock_vs30)
         for stddev in spec.requires_stddevs:
-            if stddev not in stddevs:
+            if stddev not in available:
                 raise ValueError(f'{gmpe} does not have {stddev} std '
                                  f'when applying {name}')
         provided = frozenset(spec.provides_stddevs)
-        stddevs = stddevs | provided
+        available = available | provided
         # Al Atik makes components available to the following adjustments.
         # Preserve job-level with_betw_ratio behavior for total-only models.
         if spec.advertise_stddevs:
-            wrapper.DEFINED_FOR_STANDARD_DEVIATION_TYPES |= provided
-        wrapper.REQUIRES_SITES_PARAMETERS |= set(spec.sites)
-        wrapper.REQUIRES_RUPTURE_PARAMETERS |= set(spec.rupture)
-        wrapper.REQUIRES_DISTANCES |= set(spec.distances)
+            mgmpe.DEFINED_FOR_STANDARD_DEVIATION_TYPES |= provided
+        mgmpe.REQUIRES_SITES_PARAMETERS |= set(spec.sites)
+        mgmpe.REQUIRES_RUPTURE_PARAMETERS |= set(spec.rupture)
+        mgmpe.REQUIRES_DISTANCES |= set(spec.distances)
         if name == 'sigma_model_alatik2015' and config.get('ergodic', True):
-            wrapper.REQUIRES_SITES_PARAMETERS |= {'vs30'}
+            mgmpe.REQUIRES_SITES_PARAMETERS |= {'vs30'}
 
         adjustments.append(spec.bind(config))
     return tuple(adjustments)
@@ -474,13 +474,13 @@ class ModifiableGMPE(GMPE):
 
     def apply_adj(self, ctx, imts, mean_stds, adj):
         """Apply each adjustment to all its IMTs in declaration order."""
-        rows = tuple(zip(imts, zip(*mean_stds)))
-        for step in self.adjustments:
-            if isinstance(step, CEUS2020SiteTerm):
-                apply = step.for_context(self.gmpe, ctx)
-            elif isinstance(step, ConditionalGMPE):
-                apply = partial(step.apply, base=adj)
+        by_imt = tuple(zip(imts, zip(*mean_stds)))
+        for adjustment in self.adjustments:
+            if isinstance(adjustment, CEUS2020SiteTerm):
+                apply = adjustment.for_context(self.gmpe, ctx)
+            elif isinstance(adjustment, ConditionalGMPE):
+                apply = partial(adjustment.apply, base=adj)
             else:
-                apply = step
-            for imt, imt_stds in rows:
+                apply = adjustment
+            for imt, imt_stds in by_imt:
                 apply(ctx, imt, imt_stds)

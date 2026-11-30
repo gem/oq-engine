@@ -60,14 +60,14 @@ class ConditionalGMPE:
         self.base_types = gmpe.DEFINED_FOR_INTENSITY_MEASURE_TYPES
         self.base_names = {imt.__name__ for imt in self.base_types}
         self.models = {}
-        for name, config in options.items():
+        for imt_name, config in options.items():
             [(model_name, kw)] = config["gmpe"].items()
             model = registry[model_name](**kw)
             if not model.conditional or not hasattr(model, "REQUIRES_IMTS"):
                 raise ValueError(
                     f"{model_name} must be a conditional GMPE with "
-                    f"REQUIRES_IMTS to predict {name}")
-            imt = from_string(name)
+                    f"REQUIRES_IMTS to predict {imt_name}")
+            imt = from_string(imt_name)
             if not any(cls.__name__ == imt.name for cls in
                        model.DEFINED_FOR_INTENSITY_MEASURE_TYPES):
                 raise ValueError(f"{model_name} does not support {imt}")
