@@ -266,6 +266,18 @@ class ModifiableGMPETest(unittest.TestCase):
         for values, expected in zip(restored, (mean, sigma, tau, phi)):
             aae(values, expected[1])
 
+    def test_alatik_quantile_options(self):
+        base = valid.gsim('YenierAtkinson2015BSSA')
+        gsims = [valid.modified_gsim(base, sigma_model_alatik2015={
+            'ergodic': False, 'tau_quantile': q, 'phi_ss_quantile': q,
+            'phi_model': 'cena'}) for q in (0.1, 0.9)]
+        cmaker = simple_cmaker(gsims, ['PGA'])
+        ctx = cmaker.new_ctx(1)
+        ctx.mag, ctx.hypo_depth, ctx.vs30, ctx.rrup = 6., 10., 760., 10.
+        _, sigma, tau, phi = cmaker.get_mean_stds([ctx])
+        for values in (sigma, tau, phi):
+            self.assertGreater(values[1, 0, 0], values[0, 0, 0])
+
     def test_ceus_with_conditional_pgv(self):
         base = valid.gsim('AkkarEtAlRjb2014')
         cond = {'PGV': {'gmpe': {'AbrahamsonBhasin2020PGA': {}}}}
@@ -280,6 +292,8 @@ class ModifiableGMPETest(unittest.TestCase):
         ctx.mag, ctx.vs30, ctx.rjb, ctx.rrup = 6., [300., 500.], 10., 10.
         mean, sig, tau, phi = cmaker.get_mean_stds([ctx])
         aae(ctx.vs30, [300., 500.])
+        self.assertNotIn("base_preds", after.params["conditional_gmpe"])
+        self.assertNotIn("ref_pga", after.params["ceus2020_site_term"])
 
         # Conditioning overwrites an earlier site correction for PGV.
         # A later correction must shift PGV by the standalone CEUS term.
