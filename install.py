@@ -252,7 +252,6 @@ def install_standalone(pycmd, apps=STANDALONE_APP_INFO):
             subprocess.check_call(
                 [pycmd, "-m", "pip", "install",
                  "--no-index", "--no-cache-dir",
-                 "--find-links", WHEELHOUSE_URL,
                  "--find-links", GEM_WHEELS_URL,
                  "--find-links", URL_STANDALONE,
                  app["pkg"] + app["ver"]])
@@ -541,18 +540,18 @@ def install_engine(inst, pycmd, version, noupgrade):
     """
     upgrade = [] if noupgrade else ["--upgrade"]
     if inst in (devel, devel_server):  # install from the local repo
-        subprocess.check_call([pycmd, "-m", "pip", "install",
-                               "--no-index", "--no-cache-dir",
-                               "--find-links", WHEELHOUSE_URL,
-                               "--find-links", GEM_WHEELS_URL,
-                               "--find-links", URL_STANDALONE,
-                               "-e", CDIR + "[test]"])
-    elif version is None:  # install the stable version
-        # FIXME, missing dependencies management for this case!
-        os.exit(1)
         subprocess.check_call(
-            [pycmd, "-m", "pip", "install"] + upgrade
-            + ["openquake.engine"])
+            [pycmd, "-m", "pip", "install", "--no-index", "--no-cache-dir",
+             "--find-links", GEM_WHEELS_URL,
+             "--find-links", URL_STANDALONE, "-e", CDIR + "[test]"])
+    elif version is None:  # install the stable version
+        subprocess.check_call(
+            [pycmd, "-m", "pip", "install",
+             "--no-deps"] + upgrade + ["openquake.engine"])
+        subprocess.check_call(
+            [pycmd, "-m", "pip", "install", "--no-index", "--no-cache-dir",
+             "--find-links", GEM_WHEELS_URL,
+             "--find-links", URL_STANDALONE, "openquake.engine"])
     elif re.match(r"\d+(\.\d+)+", version):  # install an official version
         # FIXME, missing dependencies management for this case!
         os.exit(1)
