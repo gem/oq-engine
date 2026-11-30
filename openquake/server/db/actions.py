@@ -518,20 +518,23 @@ def get_calcs(db, request_get_dict, allowed_users, user_acl_on=False, id=None):
     else:
         limit = 100
 
-    if 'start_time' in request_get_dict:
-        # assume an ISO date string
-        time_filter = "start_time >= '%s'" % request_get_dict.get('start_time')
-    else:
-        time_filter = 1
-
+    args = [filterdict]
     if user_acl_on:
         users_filter = "user_name IN (?X)"
+        args.append(allowed_users)
     else:
         users_filter = 1
 
+    if 'start_time' in request_get_dict:
+        # Assume an ISO date string.
+        time_filter = "start_time >= ?x"
+        args.append(request_get_dict.get('start_time'))
+    else:
+        time_filter = 1
+
     jobs = db('SELECT * FROM job WHERE ?A AND %s AND %s '
               "AND status != 'deleted' ORDER BY id DESC LIMIT %d"
-              % (users_filter, time_filter, limit), filterdict, allowed_users)
+              % (users_filter, time_filter, limit), *args)
     return [(job.id, job.user_name, job.status, job.calculation_mode,
              job.is_running, job.description, job.pid,
              job.hazard_calculation_id, job.size_mb, job.host,

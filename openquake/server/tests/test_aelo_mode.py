@@ -31,11 +31,14 @@ import unittest
 import secrets
 import csv
 import logging
+from unittest.mock import patch
 
 import django
 from django.apps import apps
 from django.test import Client
 from django.conf import settings
+from django.db import connection
+from openquake.commonlib import dbapi
 from openquake.commonlib.logs import dbcmd
 from openquake.server.tests.views_test import EngineServerTestCase
 from openquake.server.views import get_disp_val
@@ -48,6 +51,70 @@ except RuntimeError:
     # OQ_CONFIG_FILE=openquake/server/tests/data/openquake.cfg \
     # ./openquake/server/manage.py test tests.views_test
     raise unittest.SkipTest('Use Django to run such tests')
+
+
+class _AeloJobTestCase(django.test.TransactionTestCase):
+
+    def setUp(self):
+        super().setUp()
+        connection.ensure_connection()
+        # Use the Django test database for both jobs and user accounts.
+        self.db = dbapi.Db(None, ':memory:')
+        self.db.local.conn = connection.connection
+        local_db = patch('openquake.commonlib.dbapi.db', self.db)
+        local_db.start()
+        self.addCleanup(local_db.stop)
+        local_mode = patch.dict(os.environ, OQ_DATABASE='local')
+        local_mode.start()
+        self.addCleanup(local_mode.stop)
+        dbcmd('upgrade_db')
+        self.user = User.objects.create_user(
+            username='job-test-user', password='test-password')
+        self.client = Client(HTTP_HOST='127.0.0.1')
+        self.client.force_login(self.user)
+        datadir = tempfile.TemporaryDirectory()
+        self.addCleanup(datadir.cleanup)
+        self.job_id = self._create_job(datadir.name, self.user.username)
+        self.other_job_id = self._create_job(datadir.name, 'other_user')
+
+    def _create_job(self, datadir, owner):
+        # These checks need job records without starting calculations.
+        job_id = dbcmd('create_job', datadir, 'classical', 'job of ' + owner,
+                       owner)
+        self.addCleanup(dbcmd, 'del_calc', job_id, owner)
+        dbcmd('update_job', job_id, {'is_running': False})
+        return job_id
+
+
+class AeloJobListTestCase(_AeloJobTestCase):
+
+    def test_start_time_preserves_user_filter(self):
+        response = self.client.get(
+            '/v1/calc/list', {'start_time': "x' OR 1=1 --"})
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn(self.other_job_id,
+                         [job['id'] for job in response.json()])
+
+    def test_start_time_preserves_selected_table(self):
+        values = {
+            'id': 'id', 'description': 'password', 'user_name': 'username',
+            'calculation_mode': "'classical'", 'status': "'complete'",
+            'is_running': '0', 'start_time': "'2000-01-01 00:00:00'",
+            'relevant': '1', 'ds_calc_dir': "''", 'pid': '0'}
+        columns = self.db('PRAGMA table_info(job)')
+        selected = ', '.join(values.get(col.name, 'NULL') for col in columns)
+        start_time = "x' UNION SELECT %s FROM auth_user --" % selected
+        response = self.client.get('/v1/calc/list', {'start_time': start_time})
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn(b'pbkdf2', response.content)
+
+    def test_start_time_returns_own_jobs(self):
+        response = self.client.get(
+            '/v1/calc/list', {'start_time': '2000-01-01'})
+        self.assertEqual(response.status_code, 200)
+        job_ids = [job['id'] for job in response.json()]
+        self.assertIn(self.job_id, job_ids)
+        self.assertNotIn(self.other_job_id, job_ids)
 
 
 class EngineServerAeloModeTestCase(EngineServerTestCase):
@@ -236,10 +303,11 @@ class EngineServerAeloModeTestCase(EngineServerTestCase):
     def test_displayed_values(self):
 
         test_vals_in = [0.0000, 0.30164, 1.10043, 0.00101, 0.00113, 0.00115,
-                     0.0101, 0.0109, 0.0110, 0.1234, 0.126, 0.109, 0.101,
-                     0.991, 0.999, 1.001, 1.011, 1.101, 1.1009, 1.5000]
-        expected = ['0.0', '0.30', '1.10', '0.0010', '0.0011', '0.0012','0.010',
-                    '0.011', '0.011', '0.12', '0.13', '0.11', '0.10', '0.99',
-                    '1.00', '1.00', '1.01', '1.10','1.10', '1.50']
+                        0.0101, 0.0109, 0.0110, 0.1234, 0.126, 0.109, 0.101,
+                        0.991, 0.999, 1.001, 1.011, 1.101, 1.1009, 1.5000]
+        expected = ['0.0', '0.30', '1.10', '0.0010', '0.0011', '0.0012',
+                    '0.010', '0.011', '0.011', '0.12', '0.13', '0.11', '0.10',
+                    '0.99',
+                    '1.00', '1.00', '1.01', '1.10', '1.10', '1.50']
         computed = [get_disp_val(v) for v in test_vals_in]
         assert expected == computed
