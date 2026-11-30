@@ -20,6 +20,7 @@ import os
 import ast
 import copy
 import json
+import getpass
 import hashlib
 import logging
 import operator
@@ -199,6 +200,9 @@ def write_data_files(data):
     Write the data files of a saved logic tree, given as a dictionary
     {(key, name): content}, in a directory named after their content, so
     that the same files always go to the same path and are written only once.
+    The directory is <custom_tmp>/<username>/<digest>, where custom_tmp
+    defaults to the system temporary directory, so that users of a shared
+    server do not write into the same directories.
 
     :returns: the absolute path of the directory
     """
@@ -207,7 +211,7 @@ def write_data_files(data):
         digest.update(f'{name}\0'.encode() + data[key, name])
     base = config.directory.custom_tmp or tempfile.gettempdir()
     dirname = os.path.abspath(
-        os.path.join(base, 'oq-gsim-data', digest.hexdigest()))
+        os.path.join(base, getpass.getuser(), digest.hexdigest()))
     for key, name in data:
         fname = os.path.join(dirname, name)
         if not os.path.exists(fname):
