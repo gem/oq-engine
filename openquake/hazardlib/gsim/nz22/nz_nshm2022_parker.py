@@ -306,6 +306,7 @@ class NZNSHM2022_ParkerEtAl2020SInter(ParkerEtAl2020SInter):
         Enable setting regions to prevent messy overriding
         and code duplication.
         """
+        # ParkerEtAl2020SInter.__init__ checks region and basin options
         super().__init__(
             region=region, saturation_region=saturation_region, basin=basin,
             sigma_mu_epsilon=sigma_mu_epsilon)

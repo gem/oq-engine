@@ -159,6 +159,7 @@ class CanadaSHM6_Interface_ZhaoEtAl2006SInterCascadia(
     HYPO_DEPTH = 30.
 
     def __init__(self):
+        # the in-slab Zhao __init__ builds the coefficient tables
         super().__init__()
         self.COEFFS_SINTER = CoeffsTable_CanadaSHM6(self.COEFFS_SINTER,
                                                     self.MAX_SA, self.MIN_SA,
@@ -370,7 +371,6 @@ class CanadaSHM6_Interface_GhofraniAtkinson2014Cascadia(
     extrapolate_GMM = CanadaSHM6_Interface_AbrahamsonEtAl2015SInter()
 
     def __init__(self):
-        super().__init__()
 
         # Need to use new CoeffsTable to be able to handle extrapolation
         self.COEFFS = CoeffsTable_CanadaSHM6(

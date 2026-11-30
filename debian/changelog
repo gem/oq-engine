@@ -1,4 +1,6 @@
   [Michele Simionato]
+  * Removed **kwargs for the GSIMs not needing generic parameters, so that
+    mispelled arguments raise clear error messages
   * Faster AbrahamsonEtAl2014: the hanging wall tapers are computed once
     for all the IMTs and only where they can be nonzero
   * Share ground-motion computations across compatible GSIM logic-tree branches

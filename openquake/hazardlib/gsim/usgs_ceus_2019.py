@@ -348,6 +348,7 @@ class NGAEastUSGSGMPE(NGAEastGMPE):
         # depth scaling factor if specified by user
         if z_sed_scaling:
             self.REQUIRES_SITES_PARAMETERS |= {"z_sed"}
+        # NGAEastGMPE.__init__ reads the gmpe_table and the models
         super().__init__(gmpe_table)
 
     def compute(self, ctx: np.recarray, imts, mean, sig, tau, phi):

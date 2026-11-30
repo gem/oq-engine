@@ -163,9 +163,7 @@ class NovakovicEtAl2018(GMPE):
     #: Required distance measures is Rrup
     REQUIRES_DISTANCES = {'rrup'}
 
-    def __init__(self, d_sigma='', region_fle='', site_term=True,
-                 **kwargs):
-        super().__init__(**kwargs)
+    def __init__(self, d_sigma='', region_fle='', site_term=True):
         self.d_sigma = d_sigma
         self.site_term = site_term
 

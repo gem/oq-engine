@@ -119,6 +119,7 @@ class NZNSHM2022_AbrahamsonGulerce2020SInter(AbrahamsonGulerce2020SInter):
         apply_usa_adjustment=False,
         sigma_mu_epsilon=0.0,
     ):
+        # AbrahamsonGulerce2020SInter.__init__ checks region and sets flags
         super().__init__(
             region=region,
             ergodic=ergodic,
