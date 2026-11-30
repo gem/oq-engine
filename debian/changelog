@@ -1,4 +1,6 @@
   [Michele Simionato]
+  * Faster AbrahamsonEtAl2014: the hanging wall tapers are computed once
+    for all the IMTs and only where they can be nonzero
   * Share ground-motion computations across compatible GSIM logic-tree branches
   * Reduced the data sent to the calibration subtasks
   * Require literal GSIM constructor options
