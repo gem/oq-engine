@@ -106,9 +106,9 @@ class ConditionalGMPE:
                 ("mean", "sig", "tau", "phi"), predictions[:, positions[imt]]))
         return base
 
-    def apply(self, ctx, imt, row, base):
+    def apply(self, ctx, imt, mean_stds, base):
         """Replace the prediction for a configured IMT."""
         model = self.models.get(imt)
         if model is not None:
-            for target, values in zip(row, model.compute(ctx, base)):
+            for target, values in zip(mean_stds, model.compute(ctx, base)):
                 target[:] = values

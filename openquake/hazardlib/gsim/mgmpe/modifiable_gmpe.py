@@ -23,7 +23,7 @@ Module :mod:`openquake.hazardlib.mgmpe.modifiable_gmpe` implements
 from dataclasses import dataclass
 from functools import partial
 from inspect import signature
-from typing import Callable, NamedTuple
+from typing import Callable
 
 import numpy as np
 from openquake.hazardlib.imt import PGA, from_string
@@ -59,23 +59,16 @@ from openquake.hazardlib.gsim.mgmpe.hashash2020 import (
     hashash2020_non_linear_scaling)
 
 
-class Prediction(NamedTuple):
-    """Writable views for one IMT across the current context."""
-    mean: np.ndarray
-    sig: np.ndarray
-    tau: np.ndarray
-    phi: np.ndarray
-
-
-def nrcan15_site_term(ctx, imt, row, kind):
+def nrcan15_site_term(ctx, imt, mean_stds, kind):
     """
     This function adds the NRCan15 site term to GMMs requiring it
     """
+    mean, _, _, _ = mean_stds
     C = NRCan15SiteTerm.COEFFS_BA08[imt]
     C2 = NRCan15SiteTerm.COEFFS_AB06r[imt]
-    exp_mean = np.exp(row.mean)
+    exp_mean = np.exp(mean)
     fa = BA08_AB06(kind, C, C2, ctx.vs30, imt, exp_mean)
-    row.mean[:] = np.log(exp_mean * fa)
+    mean[:] = np.log(exp_mean * fa)
 
 
 @dataclass(frozen=True)
@@ -110,93 +103,101 @@ class CEUS2020SiteTerm:
         gmpe.compute(rock, (PGA(),), *ref)
         return partial(self.apply, ref_pga=np.exp(ref[0, 0]))
 
-    def apply(self, ctx, imt, row, ref_pga):
+    def apply(self, ctx, imt, mean_stds, ref_pga):
         """Add linear and nonlinear site terms to the mean."""
+        mean, _, _, _ = mean_stds
         slin = stewart2020_linear_scaling(imt, ctx.vs30, self.wimp, self.usgs)
         snlin = hashash2020_non_linear_scaling(
             imt, ctx.vs30, ref_pga, self.ref_vs30, usgs=self.usgs)
-        row.mean[:] += slin + snlin
+        mean[:] += slin + snlin
 
 
-def cy14_site_term(ctx, imt, row):
+def cy14_site_term(ctx, imt, mean_stds):
     """
     This function adds the CY14 site term to GMMs requiring it.
     """
+    mean, _, _, _ = mean_stds
     C = ChiouYoungs2014.COEFFS[imt]
     # The reference mean must be in natural log units.
-    fa = _get_cy14_site_term(C, ctx.vs30, row.mean)
-    row.mean[:] += fa
+    fa = _get_cy14_site_term(C, ctx.vs30, mean)
+    mean[:] += fa
 
 
-def ba08_site_term(ctx, imt, row):
+def ba08_site_term(ctx, imt, mean_stds):
     """
     This function adds the BA08 site term to GMMs requiring it.
     """
-    row.mean[:] += _get_ba08_site_term(imt, ctx)
+    mean, _, _, _ = mean_stds
+    mean[:] += _get_ba08_site_term(imt, ctx)
 
 
-def bssa14_site_term(ctx, imt, row):
+def bssa14_site_term(ctx, imt, mean_stds):
     """
     This function adds the BSSA14 site term to GMMs requiring it.
     """
-    row.mean[:] += _get_bssa14_site_term(imt, ctx)
+    mean, _, _, _ = mean_stds
+    mean[:] += _get_bssa14_site_term(imt, ctx)
 
 
-def apply_swiss_amplification(ctx, imt, row):
+def apply_swiss_amplification(ctx, imt, mean_stds):
     """
     Adds the Swiss amplfactor to the log mean.
     """
-    row.mean[:] += ctx.amplfactor
+    mean, _, _, _ = mean_stds
+    mean[:] += ctx.amplfactor
 
 
-def apply_swiss_amplification_sa(ctx, imt, row):
+def apply_swiss_amplification_sa(ctx, imt, mean_stds):
     """
     Legacy Swiss SA amplification at 0.3 and 0.6 s with intra-event correction.
     """
-    swiss_amplification._apply_swiss_amplification_sa(ctx, imt, *row)
+    swiss_amplification._apply_swiss_amplification_sa(ctx, imt, *mean_stds)
 
 
 def apply_swiss_site_specific_amplification_sa(
-        ctx, imt, row,
+        ctx, imt, mean_stds,
         periods=swiss_amplification.SWISS_SITE_SPECIFIC_PERIODS):
     """
     Applies supplied natural-log site corrections at selected SA periods.
     """
     swiss_amplification._apply_swiss_site_specific_amplification_sa(
-        ctx, imt, *row, periods)
+        ctx, imt, *mean_stds, periods)
 
 
-def cb14_basin_term(ctx, imt, row):
+def cb14_basin_term(ctx, imt, mean_stds):
     """
     This function adds the CB14 basin term to GMMs requiring it.
     """
-    row.mean[:] += _get_cb14_basin_term(imt, ctx)
+    mean, _, _, _ = mean_stds
+    mean[:] += _get_cb14_basin_term(imt, ctx)
 
 
-def m9_basin_term(ctx, imt, row):
+def m9_basin_term(ctx, imt, mean_stds):
     """
     This function applies the M9 basin adjustment
     """
-    _apply_m9_basin_term(ctx, imt, row.mean)
+    mean, _, _, _ = mean_stds
+    _apply_m9_basin_term(ctx, imt, mean)
 
 
 # ################ FUNCTIONS MODIFYING mean_stds ################## #
 
 
-def sigma_model_alatik2015(ctx, imt, row,
+def sigma_model_alatik2015(ctx, imt, mean_stds,
                            ergodic, tau_model, phi_ss_coetab, tau_coetab):
     """
     This function uses the sigma model of Al Atik (2015) as the standard
     deviation of a specified GMPE
     """
+    _, sig, out_tau, out_phi = mean_stds
     phi = get_phi_ss(imt, ctx.mag, phi_ss_coetab)
     if ergodic:
         phi_s2s = get_stewart_2019_phis2s(imt, ctx.vs30)
         phi = np.sqrt(phi ** 2. + phi_s2s ** 2.)
     tau = TAU_EXECUTION[tau_model](imt, ctx.mag, tau_coetab)
-    row.sig[:] = np.sqrt(tau ** 2. + phi ** 2.)
-    row.tau[:] = tau
-    row.phi[:] = phi
+    sig[:] = np.sqrt(tau ** 2. + phi ** 2.)
+    out_tau[:] = tau
+    out_phi[:] = phi
 
 
 def alatik2015_setup(ergodic=True, tau_model="global", phi_model="global",
@@ -214,7 +215,7 @@ def alatik2015_setup(ergodic=True, tau_model="global", phi_model="global",
             PHI_SETUP[phi_model], phi_ss_quantile))
 
 
-def add_between_within_stds(ctx, imt, row, with_betw_ratio):
+def add_between_within_stds(ctx, imt, mean_stds, with_betw_ratio):
     """
     This adds the between and within standard deviations to a model which has
     only the total standard deviation. This function requires a ratio between
@@ -223,46 +224,51 @@ def add_between_within_stds(ctx, imt, row, with_betw_ratio):
     :param with_betw_ratio:
         The ratio between the within and between-event standard deviations
     """
-    row.tau[:] = (row.sig**2 / (1 + with_betw_ratio**2))**0.5
-    row.phi[:] = with_betw_ratio * row.tau
+    _, sig, tau, phi = mean_stds
+    tau[:] = (sig**2 / (1 + with_betw_ratio**2))**0.5
+    phi[:] = with_betw_ratio * tau
 
 
-def set_between_epsilon(ctx, imt, row, epsilon_tau):
+def set_between_epsilon(ctx, imt, mean_stds, epsilon_tau):
     """
     :param epsilon_tau:
         the epsilon value used to constrain the between event variability
     """
+    mean, sig, tau, phi = mean_stds
     # index for the between event standard deviation
-    row.mean[:] += epsilon_tau * row.tau
+    mean[:] += epsilon_tau * tau
 
     # set between event variability to 0
-    row.tau[:] = 0
+    tau[:] = 0
 
     # set total variability equal to the within-event one
-    row.sig[:] = row.phi
+    sig[:] = phi
 
 
-def scale_median(ctx, imt, row, scaling_factor):
+def scale_median(ctx, imt, mean_stds, scaling_factor):
     """Scale the median in linear space by a scalar or IMT-dependent factor."""
+    mean, _, _, _ = mean_stds
     if isinstance(scaling_factor, CoeffsTable):
         scaling_factor = scaling_factor[imt]["scaling_factor"]
-    row.mean[:] += np.log(scaling_factor)
+    mean[:] += np.log(scaling_factor)
 
 
-def scale_total_sigma(ctx, imt, row, scaling_factor):
+def scale_total_sigma(ctx, imt, mean_stds, scaling_factor):
     """Scale total sigma by a scalar or IMT-dependent factor."""
+    _, sig, _, _ = mean_stds
     if isinstance(scaling_factor, CoeffsTable):
         scaling_factor = scaling_factor[imt]["scaling_factor"]
-    row.sig[:] *= scaling_factor
+    sig[:] *= scaling_factor
 
 
-def set_fixed_total_sigma(ctx, imt, row, total_sigma):
+def set_fixed_total_sigma(ctx, imt, mean_stds, total_sigma):
     """
     Sets the total standard deviations to a fixed value per IMT
     :param total_sigma:
         IMT-dependent total standard deviation as a CoeffsTable
     """
-    row.sig[:] = total_sigma[imt]["total_sigma"]
+    _, sig, _, _ = mean_stds
+    sig[:] = total_sigma[imt]["total_sigma"]
 
 
 def _std_with_delta(std, delta, name, imt):
@@ -275,23 +281,25 @@ def _std_with_delta(std, delta, name, imt):
     return np.sqrt(variance)
 
 
-def add_delta_to_std(component, ctx, imt, row, delta):
+def add_delta_to_std(component, name, ctx, imt, mean_stds, delta):
     """Add or remove a standard deviation component in quadrature."""
+    _, sig, tau, phi = mean_stds
     if isinstance(delta, dict):
         delta = delta[imt.string]
-    target = getattr(row, component)
-    target[:] = _std_with_delta(target, delta, component, imt)
+    target = mean_stds[component]
+    target[:] = _std_with_delta(target, delta, name, imt)
     # Rebuild total sigma when a between- or within-event component changes.
-    if component != "sig":
-        row.sig[:] = np.sqrt(row.tau**2 + row.phi**2)
+    if component != 1:
+        sig[:] = np.sqrt(tau**2 + phi**2)
 
 
-def set_total_std_as_tau_plus_delta(ctx, imt, row, delta):
+def set_total_std_as_tau_plus_delta(ctx, imt, mean_stds, delta):
     """
     :param delta:
         A delta std e.g. a phi SS to be combined with between std, tau.
     """
-    row.sig[:] = _std_with_delta(row.tau, delta, "tau", imt)
+    _, sig, tau, _ = mean_stds
+    sig[:] = _std_with_delta(tau, delta, "tau", imt)
 
 
 def _dict_to_coeffs_table(input_dict, name):
@@ -327,7 +335,8 @@ class Adjustment:
             table = _dict_to_coeffs_table(
                 options[self.coefficients], self.coefficients)
             options = {**options, **table}
-        signature(self.function).bind(ctx=None, imt=None, row=None, **options)
+        signature(self.function).bind(
+            ctx=None, imt=None, mean_stds=None, **options)
         return partial(self.function, **options)
 
 
@@ -373,12 +382,12 @@ ADJUSTMENTS = {
     'set_fixed_total_sigma': Adjustment(
         set_fixed_total_sigma, coefficients='total_sigma'),
 }
-for _name, _component in [('total', 'sig'), ('tau', 'tau'),
-                          ('phi', 'phi')]:
+for _component, _name in enumerate(('total', 'tau', 'phi'), 1):
     _requires = () if _name == 'total' else COMPONENTS
     for _form in ('scalar', 'vector'):
         ADJUSTMENTS[f'add_delta_to_{_name}_std_{_form}'] = Adjustment(
-            partial(add_delta_to_std, _component), requires_stddevs=_requires)
+            partial(add_delta_to_std, _component, _name),
+            requires_stddevs=_requires)
 
 
 def _require_model_inputs(wrapper, model):
@@ -474,7 +483,7 @@ class ModifiableGMPE(GMPE):
 
     def apply_adj(self, ctx, imts, mean_stds, adj):
         """Apply each adjustment to all its IMTs in declaration order."""
-        rows = tuple(zip(imts, map(Prediction, *mean_stds)))
+        rows = tuple(zip(imts, zip(*mean_stds)))
         for step in self.adjustments:
             if isinstance(step, CEUS2020SiteTerm):
                 apply = step.for_context(self.gmpe, ctx)
@@ -482,5 +491,5 @@ class ModifiableGMPE(GMPE):
                 apply = partial(step.apply, base=adj)
             else:
                 apply = step
-            for imt, row in rows:
-                apply(ctx, imt, row)
+            for imt, imt_stds in rows:
+                apply(ctx, imt, imt_stds)
