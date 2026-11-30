@@ -139,7 +139,7 @@ def conditional_gmpe_compute(self, ctx_copy, imts, mean, sig, tau, phi):
     self.gmpe.compute(ctx_copy, imts_req, mean_b, sig_b, tau_b, phi_b)
 
     # Store them for use in conditional GMPE(s) later
-    preds = self.params["conditional_gmpe"]["base_preds"] = {
+    preds = {
                imt.string: {} for imt in imts_req}  # imt -> stat -> array
     for i, imt in enumerate(imts_req):
         preds[imt.string]["mean"] = mean_b[i]
@@ -163,24 +163,19 @@ def conditional_gmpe_compute(self, ctx_copy, imts, mean, sig, tau, phi):
     if imts_base:
         compute_imts_subset(
             self.gmpe, ctx_copy, imts, imts_base, mean, sig, tau, phi)
-    
+    return preds
 
-def conditional_gmpe(ctx, imt, me, si, ta, ph, **kwargs):
+
+def conditional_gmpe(ctx, imt, me, si, ta, ph, base_preds, **kwargs):
     """
     This function applies a conditional GMPE for the computing of the
     ground-motion for the given intensity measure type.
     """
-    # Get the conditional GMPE per IMT
-    conditional_gmpes = {k: v for k, v in kwargs.items() if k != "base_preds"}
-
-    # Get predictions per IMT required by the conditional GMPEs
-    base_preds = kwargs.get('base_preds')
-    
     # If the imt is requested from a conditional gmpe... 
-    if imt.string in conditional_gmpes: 
+    if imt.string in kwargs:
 
         # Get the conditional GMM specified for the given IMT
-        cond = conditional_gmpes[imt.string]["gsim"]
+        cond = kwargs[imt.string]["gsim"]
 
         # Check that conditional GMPE supports the IMT we want to use it for
         imt_names = {func.__name__ for func in cond.
@@ -385,19 +380,17 @@ def alatik2015_setup(params):
 
     # Tau
     tau_model = params[key].get("tau_model", "global")
-    if "tau_model" not in params:
+    if "tau_model" not in params[key]:
         params[key]['tau_model'] = tau_model
-    tau_quantile = params[key].get("tau_quantile", None)
+    tau_quantile = params[key].pop("tau_quantile", None)
     params[key]['tau_coetab'] = get_tau_at_quantile(
         TAU_SETUP[tau_model]["MEAN"],
         TAU_SETUP[tau_model]["STD"],
         tau_quantile)  # NB: this a dict an not a CoeffsTable :-/
 
     # Phi SS
-    phi_model = params[key].get("phi_model", "global")
-    if "phi_model" in params:
-        del params[key]["phi_model"]
-    phi_ss_quantile = params[key].get("phi_ss_quantile", None)
+    phi_model = params[key].pop("phi_model", "global")
+    phi_ss_quantile = params[key].pop("phi_ss_quantile", None)
     params[key]['phi_ss_coetab'] = get_phi_ss_at_quantile(
         PHI_SETUP[phi_model], phi_ss_quantile)
 
@@ -643,9 +636,6 @@ def init_underlying_gmpes(cond_gmpe_by_imt):
     # Get each conditional GMM's required IMTs and also instantiate them
     imts_req = set()
     for imt in cond_gmpe_by_imt:
-        if imt == "base_preds":
-            continue
-
         # Instantiate here and store for later
         [(gmpe_name, kw)] = cond_gmpe_by_imt[imt]["gmpe"].items()
         cond = registry[gmpe_name](**kw)
@@ -681,9 +671,10 @@ def _apply_modifiers(gsim, ctx, imts, mean_stds, adj,
                      set_scale_total_sigma_scalar=None,
                      set_scale_total_sigma_vector=None):
     for name, kwargs in gsim.params.items():
-        # CEUS 2020 site term needs ref PGA stored.
         if name == 'ceus2020_site_term':
-            kwargs['ref_pga'] = np.exp(adj['ref'])
+            kwargs = dict(kwargs, ref_pga=adj['ref_pga'])
+        elif name == 'conditional_gmpe':
+            kwargs = dict(kwargs, base_preds=adj['base_preds'])
 
         modify = globals()[name]
         for m, imt in enumerate(imts):
@@ -755,6 +746,8 @@ class ModifiableGMPE(GMPE):
 
         # Resolve tau and phi_ss coefficient tables for Al Atik (2015)
         if 'sigma_model_alatik2015' in self.params:
+            self.params['sigma_model_alatik2015'] = (
+                self.params['sigma_model_alatik2015'].copy())
             alatik2015_setup(self.params)
 
         # Set params
@@ -775,6 +768,7 @@ class ModifiableGMPE(GMPE):
         for spec of input and result values.
         """
         mean, sig, tau, phi = mean_stds
+        adj = {}
         # Set reference Vs30 if required
         ctx_copy = set_ref_ctx(ctx, self.params)
 
@@ -784,14 +778,14 @@ class ModifiableGMPE(GMPE):
             if not hasattr(self, 'imts_req'):
                 self.imts_req = init_underlying_gmpes(
                     self.params["conditional_gmpe"])
-            conditional_gmpe_compute(self, ctx_copy, imts, mean, sig, tau, phi)
+            adj['base_preds'] = conditional_gmpe_compute(
+                self, ctx_copy, imts, mean, sig, tau, phi)
         else:
             # otherwise, compute the original mean and std devs for all IMTs
             self.gmpe.compute(ctx_copy, imts, mean, sig, tau, phi)
 
         # Compute reference PGA for the CEUS2020 site term
-        ref = None
         if 'ceus2020_site_term' in self.params:
             ref = ceus2020_setup(self.gmpe, ctx, self.params, len(sig[0]))
-
-        return {} if ref is None else {'ref': ref}
+            adj['ref_pga'] = np.exp(ref)
+        return adj
