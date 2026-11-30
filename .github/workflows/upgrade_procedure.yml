@@ -1,4 +1,4 @@
-name: Upgrade engine from 3.26.2 to master
+name: Upgrade engine from latest version to master
 
 on:
   workflow_dispatch:
