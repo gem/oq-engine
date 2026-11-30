@@ -79,12 +79,21 @@ function capitalizeFirstLetter(val) {
                               return errorDiv;
                           },
 
-                          show: function (is_large, title, msg) {
+                          show_text: function (is_large, title, msg) {
+                              this.show(is_large, title, msg, true);
+                          },
+
+                          show: function (is_large, title, msg, text_only) {
                               if (title != null) {
-                                  $('.modal-title', errorDiv).html(title);
+                                  $('.modal-title', errorDiv).text(title);
                               }
                               if (msg != null) {
-                                  $('.modal-body-pre', errorDiv).html(msg);
+                                  var body = $('.modal-body-pre', errorDiv);
+                                  if (text_only) {
+                                      body.text(msg);
+                                  } else {
+                                      body.html(msg);
+                                  }
                               }
                               if (is_large) {
                                   errorDiv.addClass("errorDialogLarge");
@@ -97,7 +106,7 @@ function capitalizeFirstLetter(val) {
 
                           append: function (title, msg) {
                               if (title != null) {
-                                  $('.modal-title', errorDiv).html(title);
+                                  $('.modal-title', errorDiv).text(title);
                               }
                               $( msg ).appendTo( $('.modal-body-pre', errorDiv) );
                           },
@@ -183,7 +192,7 @@ function capitalizeFirstLetter(val) {
               showConfirmationModal({
                 calc_id,
                 title: capitalizeFirstLetter(action) + ' calculation',
-                body: `Are you sure you want to ${action} calculation ${calc_id}?<br><em>"${calc_desc}"</em>`,
+                body: `Are you sure you want to ${action} calculation ${_.escape(calc_id)}?<br><em>"${_.escape(calc_desc)}"</em>`,
                 confirmText: `Yes, ${action}`,
                 cancelText: 'No',
                 confirmAction: () => this.modify_calculation(e, action),
@@ -209,14 +218,14 @@ function capitalizeFirstLetter(val) {
                                     type: "POST",
                                     error: function (jqXHR, textStatus, errorThrown) {
                                         if (jqXHR.status == 403) {
-                                            diaerror.show(false, "Error", JSON.parse(jqXHR.responseText).error);
+                                            diaerror.show_text(false, "Error", JSON.parse(jqXHR.responseText).error);
                                         }
                                     },
                                     success: function (data, textStatus, jqXHR) {
                                         if(data.error) {
-                                            diaerror.show(false, "Error", data.error);
+                                            diaerror.show_text(false, "Error", data.error);
                                         } else {
-                                            diaerror.show(false, "Calculation " + action_ed, 'Calculation ' + calc_id + ' "' + calc_desc + '"</b> has been ' + action_ed);
+                                            diaerror.show(false, "Calculation " + action_ed, 'Calculation ' + _.escape(calc_id) + ' "' + _.escape(calc_desc) + '" has been ' + action_ed);
                                             if (action == 'abort') {
                                                 view.calculations.remove([view.calculations.get(calc_id)]);
                                             }
@@ -234,7 +243,7 @@ function capitalizeFirstLetter(val) {
                                             diaerror.show(false, "Calculation " + calc_id + " not found.");
                                         }
                                         else {
-                                            diaerror.show(false, "Error retrieving traceback for calculation " + calc_id, textStatus);
+                                            diaerror.show_text(false, "Error retrieving traceback for calculation " + calc_id, textStatus);
                                         }
                                         // alert("Error: " + textStatus);
                                     },
@@ -248,7 +257,7 @@ function capitalizeFirstLetter(val) {
                                             for (s in data) {
                                                 if (data[s] == "")
                                                     continue;
-                                                out += '<p ' + (ct % 2 == 1 ? 'style="background-color: #ffffff;"' : '') + '>' + data[s] + '</p>';
+                                                out += '<p ' + (ct % 2 == 1 ? 'style="background-color: #ffffff;"' : '') + '>' + _.escape(data[s]) + '</p>';
                                                 ct++;
                                             }
                                             diaerror.show(true, "Traceback of calculation " + calc_id, out);
@@ -280,7 +289,7 @@ function capitalizeFirstLetter(val) {
                                               diaerror.show(true, "Log of calculation " + calc_id + " not found.");
                                           }
                                           else {
-                                              diaerror.show(true, "Error retrieving log for calculation " + calc_id, textStatus);
+                                              diaerror.show_text(true, "Error retrieving log for calculation " + calc_id, textStatus);
                                           }
                                           obj.logIsNew = false;
                                       },
@@ -415,11 +424,9 @@ function capitalizeFirstLetter(val) {
         $('#trt').empty();
         var trts = $('#mosaic_model').find(':selected').data('value').split(',');
         $.each(trts, function(index, trt) {
-            var selected = '';
-            if (selected_trt && trt == selected_trt) {
-                selected = ' selected';
-            }
-            $('#trt').append('<option value="' + trt + '"' + selected + '>' + trt + '</option>');
+            const option = $('<option>').val(trt).text(trt);
+            option.prop('selected', !!selected_trt && trt == selected_trt);
+            $('#trt').append(option);
         });
     }
 
@@ -556,12 +563,16 @@ function capitalizeFirstLetter(val) {
             let $select = $("#shakemap_version");
             $select.empty();
             if (data.shakemap_versions_issue) {
-                $select.append(`<option value="error">${data.shakemap_versions_issue}</option>`);
+                $select.append($('<option>').val('error')
+                    .text(data.shakemap_versions_issue));
             } else {
                 if (data.shakemap_versions.length > 0) {
                     data.shakemap_versions.forEach(function (shakemap_version) {
                         var usgs_preferred = shakemap_version.id == data.usgs_preferred_version ? " (USGS preferred)" : "";
-                        $select.append(`<option value="${shakemap_version.id}">v${shakemap_version.number}: ${shakemap_version.utc_date_time}${usgs_preferred}</option>`);
+                        const label = `v${shakemap_version.number}: `
+                            + shakemap_version.utc_date_time + usgs_preferred;
+                        $select.append($('<option>')
+                            .val(shakemap_version.id).text(label));
                     });
                 } else {
                     $select.append('<option value="">No versions available</option>');
@@ -575,7 +586,7 @@ function capitalizeFirstLetter(val) {
             $select.append('<option value="error">Unable to retrieve data</option>');
             var resp = JSON.parse(data.responseText);
             var err_msg = resp.error_msg;
-            diaerror.show(false, "Error", err_msg);
+            diaerror.show_text(false, "Error", err_msg);
         }).always(function (data) {
             $('input[name="impact_approach"]').prop('disabled', false);
             set_retrieve_data_btn_txt('initial');
@@ -646,8 +657,7 @@ function capitalizeFirstLetter(val) {
             $dropdown.empty();
             $dropdown.append('<option value="">All tags</option>');
             $.each(resp.tags, function(_, tag) {
-                const safeTag = $('<div>').text(tag).html(); // escape HTML
-                $dropdown.append(`<option value="${safeTag}">${safeTag}</option>`);
+                $dropdown.append($('<option>').val(tag).text(tag));
             });
             // Try to restore previous selection if still available
             if (selected_tag && resp.tags.includes(selected_tag)) {
@@ -679,7 +689,7 @@ function capitalizeFirstLetter(val) {
                                   /* None is returned in case of an error,
                                       but we don't care about errors here */
                                   if(data && data != 'None') {
-                                      $('#new-release-box').html(data).show()
+                                      $('#new-release-box').text(data).show()
                                   }
                               });
             }
@@ -714,7 +724,7 @@ function capitalizeFirstLetter(val) {
                                         for (s in data) {
                                             if (data[s] == "")
                                                 continue;
-                                            out += '<p ' + (ct % 2 == 1 ? 'style="background-color: #ffffff;"' : '') + '>' + data[s] + '</p>';
+                                            out += '<p ' + (ct % 2 == 1 ? 'style="background-color: #ffffff;"' : '') + '>' + _.escape(data[s]) + '</p>';
                                             ct++;
                                         }
                                         diaerror.show(false, "Calculation not accepted: traceback", out);
@@ -868,7 +878,7 @@ site-specific hazard and site response could be warranted.`;
                         }
                     }
                     var err_msg = resp.error_msg;
-                    diaerror.show(false, "Error", err_msg);
+                    diaerror.show_text(false, "Error", err_msg);
                 }).always(function () {
                     $('#submit_aelo_calc').prop('disabled', false);
                 });
@@ -938,10 +948,10 @@ site-specific hazard and site response could be warranted.`;
                             $nodal_plane.empty();
                             const $option = $('<option>').val('').text('Unable to retrieve nodal planes');
                             $nodal_plane.append($option);
-                            diaerror.show(false, "Note", data.nodal_planes_issue);
+                            diaerror.show_text(false, "Note", data.nodal_planes_issue);
                         }
                     }).error(function (data) {
-                        diaerror.show(false, "Error", "Unable to retrieve nodal planes");
+                        diaerror.show_text(false, "Error", "Unable to retrieve nodal planes");
                     }).always(function (data) {
                         $('#submit_impact_get_rupture').prop('disabled', false);
                         $('input[name="impact_approach"]').prop('disabled', false);
@@ -1093,25 +1103,25 @@ site-specific hazard and site response could be warranted.`;
                     //       obtained converting the USGS rupture.json, and we use a separate field referencing it
                     $('#rupture_from_usgs').val(data.rupture_file);
                     $('#rupture_was_loaded').val(data.rupture_was_loaded ? 'Loaded' : 'N.A.');
-                    var conversion_issues = '';
+                    var conversion_issues = [];
                     if ('rupture_issue' in data) {
-                        conversion_issues += '<p>' + data.rupture_issue + '</p>';
+                        conversion_issues.push(data.rupture_issue);
                         $('#rupture_was_loaded').val('N.A. (conversion issue)');
                     }
                     if ('warning_msg' in data) {
-                        conversion_issues += '<p>' + data.warning_msg + '</p>';
+                        conversion_issues.push(data.warning_msg);
                     }
-                    if (conversion_issues != '') {
-                        diaerror.show(false, "Note", conversion_issues);
+                    if (conversion_issues.length) {
+                        diaerror.show_text(false, "Note", conversion_issues.join('\n\n'));
                     }
                     $('#mosaic_model').empty();
                     $.each(data.mosaic_models, function(index, mosaic_model) {
-                        var selected = '';
-                        if ('mosaic_model' in data && mosaic_model == data.mosaic_model) {
-                            selected = ' selected';
-                        }
                         var mosaic_model_trts = data.trts[mosaic_model];
-                        $('#mosaic_model').append('<option value="' + mosaic_model + '" data-value=\'' + mosaic_model_trts + '\'' + selected + '>' + mosaic_model + '</option>');
+                        const option = $('<option>').val(mosaic_model)
+                            .text(mosaic_model)
+                            .data('value', String(mosaic_model_trts));
+                        option.prop('selected', mosaic_model == data.mosaic_model);
+                        $('#mosaic_model').append(option);
                     });
                     populateTrtSelector(data.trt);
                     if (data.mmi_map_png) {
@@ -1173,7 +1183,7 @@ site-specific hazard and site response could be warranted.`;
                         }
                     }
                     var err_msg = resp.error_msg;
-                    diaerror.show(false, "Error", err_msg);
+                    diaerror.show_text(false, "Error", err_msg);
                     $('#intensity-map').hide();
                     $('#pga-map').hide();
                     // $('#rupture_png').hide();
@@ -1207,7 +1217,7 @@ site-specific hazard and site response could be warranted.`;
                     $('#station_data_file_from_usgs').val(data.station_data_file);
                     if (data.station_data_issue) {
                         $('#station_data_file_loaded').val('N.A. (conversion issue)');
-                        diaerror.show(false, "Note", '<p>' + data.station_data_issue + '</p>');
+                        diaerror.show_text(false, "Note", data.station_data_issue);
                     } else {
                         $('#station_data_file_loaded').val(data.station_data_file ? data.n_stations + ' stations were loaded' : 'N.A.');
                     }
@@ -1215,7 +1225,7 @@ site-specific hazard and site response could be warranted.`;
                     $('#station_data_file_loaded').val('');
                     var resp = JSON.parse(data.responseText);
                     var err_msg = resp.error_msg;
-                    diaerror.show(false, "Error", err_msg);
+                    diaerror.show_text(false, "Error", err_msg);
                 }).always(function (data) {
                     $('#submit_impact_calc').prop('disabled', false);
                     $('#getStationDataFromUsgs').text('Retrieve from the USGS');
@@ -1298,7 +1308,7 @@ site-specific hazard and site response could be warranted.`;
                         }
                     }
                     var err_msg = resp.error_msg;
-                    diaerror.show(false, "Error", err_msg);
+                    diaerror.show_text(false, "Error", err_msg);
                 }).always(function () {
                     $('#submit_impact_calc').prop('disabled', false);
                     $('#submit_impact_calc').text('Launch impact calculation');
