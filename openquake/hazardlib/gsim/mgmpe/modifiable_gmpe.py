@@ -333,6 +333,8 @@ class Adjustment:
 
     def bind(self, options):
         """Prepare coefficients and bind configuration before computation."""
+        # Prepare arguments once for apply_imt, such as Al Atik's tau and
+        # phi coefficient tables, which are reused across IMTs.
         if self.prepare_options is not None:
             options = self.prepare_options(**options)
         coefficients = options.get(self.coefficients)
