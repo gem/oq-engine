@@ -311,7 +311,7 @@ class NZNSHM2022_ParkerEtAl2020SInter(ParkerEtAl2020SInter):
             sigma_mu_epsilon=sigma_mu_epsilon)
         self.modified_sigma = modified_sigma
 
-    update_adj = apply_sigma_mu
+    apply_adj = apply_sigma_mu
 
     def compute_adj(self, ctx: np.recarray, imts, mean_stds):
         """

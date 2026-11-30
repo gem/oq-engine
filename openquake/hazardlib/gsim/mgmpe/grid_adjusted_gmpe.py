@@ -192,10 +192,12 @@ def load_residual_grids(hdf5_path):
                 se_key = f"{term}_mean_se"
                 if se_key in grp:
                     se_vals = grp[se_key][:]
-                    if np.any(se_vals < 0):
+                    # NaN would propagate into the mean, so reject it
+                    if (not np.all(np.isfinite(se_vals))
+                            or np.any(se_vals < 0)):
                         raise ValueError(
-                            f"Negative '{se_key}' for term '{term}', "
-                            f"IMT '{imt_str}'")
+                            f"Negative or non-finite '{se_key}' for "
+                            f"term '{term}', IMT '{imt_str}'")
                     if location == "path":
                         raytrace_se_grids.setdefault(term, {})
                         raytrace_se_grids[term][imt_str] = \
@@ -580,16 +582,18 @@ def compute_central(gsim, ctx: np.recarray, imts, mean_stds):
     :param phi:
         Intra-event standard deviation output array, same shape as mean.
     :returns:
-        A dict {(imt_index, term): (mean_adj, se_adj)} for terms with
-        mean data. Each adjustment has shape (len(ctx),); se_adj is None
-        when that term/IMT has no SE data.
+        A dict {term: (mean_adj, se_adj, no_se)} for terms with mean
+        data. mean_adj and se_adj have shape (len(imts), len(ctx)) and
+        are zero where the term has no data for that IMT. no_se is a
+        boolean array of shape (len(imts),) which is True for the IMTs
+        that have mean data but no SE data.
     """
     mean, sig, tau, phi = mean_stds
     grid_data = gsim.grid_data
     gsim.gmpe.compute(ctx, imts, mean, sig, tau, phi)
-    # term -> (mean_adj, se_adj), arrays of shape (len(imts), len(ctx)):
-    # mean_adj is NaN where the term has no mean data for that IMT, and
-    # se_adj is NaN where the SE data is missing or there is no mean data
+    # term -> (mean_adj, se_adj, no_se): mean_adj and se_adj are arrays
+    # of shape (len(imts), len(ctx)), zero where the term has no data;
+    # no_se flags the IMTs with mean data but no SE data
     adj = {}
     for m, imt in enumerate(imts):
         # Apply each correction - example (term, cfg):
@@ -606,9 +610,12 @@ def compute_central(gsim, ctx: np.recarray, imts, mean_stds):
                 continue
             if term not in adj:
                 shape = (len(imts), len(ctx))
-                adj[term] = np.full(shape, np.nan), np.full(shape, np.nan)
+                adj[term] = (np.zeros(shape), np.zeros(shape),
+                             np.zeros(len(imts), dtype=bool))
             adj[term][0][m] = mean_adj
-            if se_adj is not None:
+            if se_adj is None:
+                adj[term][2][m] = True
+            else:
                 adj[term][1][m] = se_adj
             # Central mean and sigma adjustments do not depend on
             # epsilon, so they are added here
@@ -638,22 +645,18 @@ def apply_epsilons(gsim, ctx, imts, mean_stds, adj, epsilons, path_cap):
     mean = mean_stds[0]
     # The option is '' when the caller omits it
     epsilons = epsilons or {}
-    # NaN marks the IMTs without mean data for a term: they contribute
-    # nothing to the central mean. For path terms with path_cap set, clip
-    # the per-branch total (central + eps*SE) so no single LT realisation's
-    # path contribution can exceed the physical bound
-    for term, (mean_adj, se_adj) in adj.items():
+    # Rows without mean data hold zeros, so they contribute nothing to the
+    # central mean. For path terms with path_cap set, clip the per-branch
+    # total (central + eps*SE) so no single LT realisation's path
+    # contribution can exceed the physical bound
+    for term, (mean_adj, se_adj, no_se) in adj.items():
         eps = epsilons.get(term, 0.0)
-        if eps != 0.0:
-            missing = ~np.isnan(mean_adj) & np.isnan(se_adj)
-            if missing.any():
-                m = np.nonzero(missing.any(axis=1))[0][0]
-                raise ValueError(
-                    f"Non-zero epsilon requested for term '{term}' but "
-                    f"per-cell '{term}_mean_se' dataset is missing for "
-                    f"IMT '{imts[m]}'.")
-        mean_adj = np.nan_to_num(mean_adj)
-        shift = eps * np.nan_to_num(se_adj)
+        if eps != 0.0 and no_se.any():
+            raise ValueError(
+                f"Non-zero epsilon requested for term '{term}' but "
+                f"per-cell '{term}_mean_se' dataset is missing for "
+                f"IMT '{imts[np.argmax(no_se)]}'.")
+        shift = eps * se_adj
         cfg = gsim.grid_data["res_terms"][term]
         if cfg["location"] == "path" and path_cap:
             # mean_adj was already added uncapped in compute_central;
@@ -849,6 +852,6 @@ class GridAdjustedGMPE(GMPE):
                     "but the underlying GSIM does not support "
                     "random-effects residuals.")
 
-    update_adj = apply_epsilons
+    apply_adj = apply_epsilons
 
     compute_adj = compute_central

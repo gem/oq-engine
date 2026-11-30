@@ -47,7 +47,7 @@ from openquake.hazardlib.geo.surface.planar import (
     project, project_back, get_distances_planar)
 from openquake.hazardlib.gsim.nshmp_2014 import nga_west2_epistemic_adjustment
 from openquake.hazardlib.gsim.backbone import (
-    adjustment_options, apply_options)
+    adjustment_options, run_adjustment)
 from openquake.hazardlib.site_amplification import get_poes_site
 
 U8 = numpy.uint8
@@ -1707,25 +1707,25 @@ class ContextMaker(object):
                     f'{gsim} was not instantiated with a '
                     f'ModifiableGMPE, please read {url}')
             compute_adj = type(gsim).compute_adj
-            update_adj = type(gsim).update_adj
+            apply_adj = type(gsim).apply_adj
             key = getattr(gsim, 'central_key', None)
-            if key is None or compute_adj is None or update_adj is None:
+            if key is None or compute_adj is None or apply_adj is None:
                 out[:, g] = self.get_4MN(recarrays, gsim)
             else:
-                group_key = (compute_adj, update_adj, key)
+                group_key = (compute_adj, apply_adj, key)
                 groups.setdefault(group_key, []).append((g, gsim))
-        for (compute_adj, update_adj, _), pairs in groups.items():
+        for (compute_adj, apply_adj, _), pairs in groups.items():
             self._compute_group(recarrays, pairs, out, compute_adj,
-                                update_adj)
+                                apply_adj)
         return out
 
     # Share the backbone and spatial lookups for one context slice at a time.
     def _compute_group(self, ctxs, g_gsim_pairs, out, compute_adj,
-                       update_adj):
+                       apply_adj):
         # Every branch has the same central_key, so use the first GSIM
         # to compute the shared result.
         first, backbone = g_gsim_pairs[0]
-        names = adjustment_options(update_adj)
+        names = adjustment_options(apply_adj)
         start = 0
         for ctx in ctxs:
             slc = slice(start, start + len(ctx))
@@ -1737,8 +1737,8 @@ class ContextMaker(object):
                 branch = out[:, g, :, slc]
                 if g != first:
                     branch[:] = out_central
-                apply_options(gsim, ctx, self.imts, branch, adj,
-                              update_adj, names)
+                run_adjustment(gsim, ctx, self.imts, branch, adj,
+                               apply_adj, names)
             start = slc.stop
         for g, gsim in g_gsim_pairs:
             self._check_conv(out[:, g], gsim)

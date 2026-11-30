@@ -115,6 +115,8 @@ Vitor Azevedo Monteiro   (@vitorazevedomonteiro) August 2026
 Amir Banimahd            (@banimahd)             September 2026
 Anthony Carapetis        (@acarapetis)           October 2026
 Johnny Kao               (@Johnny-Kao)           November 2026
+Jordan Goh               (@jordecoder)           November 2026
+Chen-Yang Su             (@chenyangsu)           November 2026
 
 Project management
 ------------------

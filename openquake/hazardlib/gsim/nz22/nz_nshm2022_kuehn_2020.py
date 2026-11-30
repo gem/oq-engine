@@ -234,7 +234,7 @@ class NZNSHM2022_KuehnEtAl2020SInter(KuehnEtAl2020SInter):
                 self.__class__.REQUIRES_SITES_PARAMETERS
 
 
-    update_adj = apply_sigma_mu
+    apply_adj = apply_sigma_mu
 
     def compute_adj(self, ctx: np.recarray, imts, mean_stds):
         """

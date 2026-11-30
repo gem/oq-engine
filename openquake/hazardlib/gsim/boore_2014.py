@@ -345,7 +345,7 @@ class BooreEtAl2014(GMPE):
         if region != "nobasin":  # z1pt0 is used if period >= 0.65
             self.REQUIRES_SITES_PARAMETERS |= {'z1pt0'}
 
-    update_adj = apply_nshm_shift
+    apply_adj = apply_nshm_shift
 
     def compute_adj(self, ctx: np.recarray, imts, mean_stds):
         """

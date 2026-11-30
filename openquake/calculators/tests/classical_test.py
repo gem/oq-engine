@@ -31,6 +31,7 @@ from openquake.hazardlib import (
 from openquake.hazardlib.source.rupture import get_ruptures_aw
 from openquake.hazardlib.source_group import read_src_group
 from openquake.hazardlib.sourcewriter import write_source_model
+from openquake.calculators import autogrid
 from openquake.calculators.classical import ClassicalCalculator
 from openquake.calculators.preclassical import CTX_EST
 from openquake.calculators.views import view, text_table
@@ -1642,6 +1643,21 @@ class ContextReductionTestCase(unittest.TestCase):
         est = self.calc.datastore['nctxs'][0]
         self.assertEqual(est['exact'], 400)
         self.assertEqual(est['separate'], 1200)
+
+
+class CalibrateBatchTestCase(unittest.TestCase):
+    # a batch of point sources with no rupture close to the sites gives an
+    # empty list of contexts, also for the reference (it happened in OPA)
+    def test_no_contexts(self):
+        cmaker = mock.Mock()
+        cmaker.imtls.size = 3
+        keys = [(45., 50.), autogrid.REFERENCE]
+        cmaker.from_srcs.return_value = {50.: [], 100.: []}
+        out = autogrid._calibrate_batch([], [0, 1], cmaker, keys)
+        for key in keys:
+            numpy.testing.assert_equal(out[key]['rates'], numpy.zeros((2, 3)))
+        numpy.testing.assert_equal(out[autogrid.REFERENCE]['band'],
+                                   numpy.zeros((2, 3)))
 
 
 @unittest.skipIf(parallel.num_cores >= 64,

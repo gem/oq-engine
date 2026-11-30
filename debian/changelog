@@ -1,5 +1,6 @@
   [Michele Simionato]
   * Share ground-motion computations across compatible GSIM logic-tree branches
+  * Reduced the data sent to the calibration subtasks
   * Require literal GSIM constructor options
   * Reject None in GSIM constructor options and use empty strings as defaults
   * Split the magnitudes of the big simple and complex faults in pieces,
@@ -16,6 +17,14 @@
     a minor change in the losses when there are unused risk functions
   * Optimized mesh construction and site association with large exposures
   * Raised the tolerance and refined the ps_grid_spacing approximation (3x speedup)
+
+  [Jordan Goh]
+  * Allowed JMA intensity in scenario_damage calculations reading
+    imported ground motion fields
+
+  [Chen-Yang Su]
+  * Fixed TaperedGRMFD to apply custom c_val consistently when tapering
+    occurrence rates and constructing a distribution from a moment rate
 
   [Anirudh Rao]
   * Fixed scenario risk quantiles to include zero-loss weight from missing

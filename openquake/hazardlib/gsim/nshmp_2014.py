@@ -96,7 +96,7 @@ class NSHMP2014(base.GMPE):
             setattr(self.gsim, kwarg, kwargs[kwarg])
             
 
-    update_adj = _apply_shift
+    apply_adj = _apply_shift
 
     def compute_adj(self, ctx: np.recarray, imts, mean_stds):
         """Compute mean, sig, tau and phi, and return the adjustment."""

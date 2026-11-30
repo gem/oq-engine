@@ -584,7 +584,7 @@ class AbrahamsonEtAl2014(GMPE):
         self.usgs_basin_scaling = usgs_basin_scaling
         self.cybershake_basin_adj = cybershake_basin_adj
 
-    update_adj = apply_nshm_shift
+    apply_adj = apply_nshm_shift
 
     def compute_adj(self, ctx: np.recarray, imts, mean_stds):
         """

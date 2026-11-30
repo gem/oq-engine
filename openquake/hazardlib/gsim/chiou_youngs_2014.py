@@ -753,7 +753,7 @@ class ChiouYoungs2014(GMPE):
         if not hasattr(self, "COEFFS_EMME"):
             self.COEFFS_EMME = False
 
-    update_adj = apply_nshm_shift
+    apply_adj = apply_nshm_shift
 
     def compute_adj(self, ctx: np.recarray, imts, mean_stds):
         """

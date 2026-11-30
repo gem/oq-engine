@@ -329,7 +329,7 @@ class Atkinson2022Crust(GMPE):
         self.epistemic = epistemic
         self.modified_sigma = modified_sigma
 
-    update_adj = _apply_epistemic_shift
+    apply_adj = _apply_epistemic_shift
 
     def compute_adj(self, ctx: np.recarray, imts, mean_stds):
         mean, sig, tau, phi = mean_stds

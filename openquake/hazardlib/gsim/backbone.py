@@ -24,7 +24,7 @@ mean_stds)`` computes the central part, which is shared by the branches with
 the same constructor options. It fills ``mean_stds``, the mean, sig, tau and
 phi arrays, in place and returns a dictionary term -> array, which is
 empty when there is nothing to share.
-``update_adj(self, ctx, imts, mean_stds, adj, *options)`` applies the
+``apply_adj(self, ctx, imts, mean_stds, adj, *options)`` applies the
 adjustment of a single branch, where ``options`` are the constructor options
 that vary by branch and ``mean_stds`` holds the mean, sig, tau and phi
 arrays. MetaGSIM generates ``compute`` from the two methods, so direct calls
@@ -40,42 +40,42 @@ import numpy
 import toml
 
 
-def apply_options(gsim, ctx, imts, mean_stds, adj, update_adj, names):
+def run_adjustment(gsim, ctx, imts, mean_stds, adj, apply_adj, names):
     """
-    Applies update_adj, passing the values of the constructor options named
+    Applies apply_adj, passing the values of the constructor options named
     by names (as returned by adjustment_options) from kwargs
     """
     values = [gsim.kwargs[name] for name in names]
-    update_adj(gsim, ctx, imts, mean_stds, adj, *values)
+    apply_adj(gsim, ctx, imts, mean_stds, adj, *values)
 
 
-def adjustment_options(update_adj):
+def adjustment_options(apply_adj):
     # Extra callback arguments explicitly list branch-varying options.
-    params = list(inspect.signature(update_adj).parameters.values())
+    params = list(inspect.signature(apply_adj).parameters.values())
     # the first argument is the GSIM, whatever its name
     names = tuple(param.name for param in params[1:5])
     if names != ('ctx', 'imts', 'mean_stds', 'adj'):
-        raise TypeError('update_adj must start with a GSIM argument, then '
+        raise TypeError('apply_adj must start with a GSIM argument, then '
                         'ctx, imts, mean_stds, adj')
     if any(param.kind not in (param.POSITIONAL_ONLY,
                               param.POSITIONAL_OR_KEYWORD)
            for param in params):
-        raise TypeError('update_adj arguments must be positional')
+        raise TypeError('apply_adj arguments must be positional')
     return tuple(param.name for param in params[5:])
 
 
-def generate_compute(compute_adj, update_adj):
+def generate_compute(compute_adj, apply_adj):
     """
     Returns the compute method made of the central computation followed by
     the adjustment. The two functions are bound here, at class creation, so
     that a super().compute() call applies only the parent's adjustment.
     """
-    names = adjustment_options(update_adj)
+    names = adjustment_options(apply_adj)
 
     def compute(self, ctx: numpy.recarray, imts, mean, sig, tau, phi):
         mean_stds = (mean, sig, tau, phi)
         adj = compute_adj(self, ctx, imts, mean_stds)
-        apply_options(self, ctx, imts, mean_stds, adj, update_adj, names)
+        run_adjustment(self, ctx, imts, mean_stds, adj, apply_adj, names)
 
     compute.__doc__ = ("Compute mean, sig, tau and phi: the central "
                        "computation followed by the adjustment")
@@ -133,7 +133,7 @@ def get_central_key(gsim):
     Return a TOML representation of the central constructor options.
 
     Parameters following ``gsim, ctx, imts, mean_stds, adj`` in the
-    GSIM's ``update_adj`` method are omitted from the key.
+    GSIM's ``apply_adj`` method are omitted from the key.
     Constructor options are assumed to stay fixed after instantiation.
     The key is None for an ordinary compute method or a GSIM instance
     that disables sharing.
@@ -145,20 +145,17 @@ def get_central_key(gsim):
     True
     >>> print(get_central_key(
     ...     KothaEtAl2020ESHM20(c3_epsilon=1.732051)))
-    _gsim = "KothaEtAl2020ESHM20"
-    <BLANKLINE>
     [KothaEtAl2020ESHM20]
     c3_epsilon = 1.732051
     """
-    update_adj = getattr(type(gsim), 'update_adj', None)
-    if update_adj is None:
+    apply_adj = getattr(type(gsim), 'apply_adj', None)
+    if apply_adj is None:
         return None
-    exclusions = adjustment_options(update_adj)
+    exclusions = adjustment_options(apply_adj)
     if not getattr(gsim, 'share_central', True):
         return None
     options = tuple((name, value) for name, value in gsim.kwargs.items()
                     if name != 'weight' and name not in exclusions)
     options = dict(options)
     name = type(gsim).__name__
-    key = {'_gsim': name, name: fix_toml(options, basedir=None)}
-    return toml.dumps(key).strip()
+    return toml.dumps({name: fix_toml(options, basedir=None)}).strip()

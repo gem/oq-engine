@@ -442,7 +442,7 @@ class Bradley2013(GMPE):
     def __init__(self, sigma_mu_epsilon=0.0):
         self.sigma_mu_epsilon = sigma_mu_epsilon
 
-    update_adj = apply_nshm_shift
+    apply_adj = apply_nshm_shift
 
     def compute_adj(self, ctx: np.recarray, imts, mean_stds):
         """

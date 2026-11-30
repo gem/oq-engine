@@ -142,6 +142,10 @@ def main(cmd, hostport='127.0.0.1:8800', skip_browser: bool = False):
     if os.path.isfile(dbpath) and not os.access(dbpath, os.W_OK):
         sys.exit('This command must be run by the proper user: '
                  'see the documentation for details')
+    # this is the development server started by `oq webui start`: in server
+    # installations the WebUI runs under gunicorn and never gets here, since
+    # the database is upgraded by `oq engine --upgrade-db` before the service
+    # starts, so the upgrade is not run concurrently by the WebUI
     actions.upgrade_db(dbapi.db)
     errors = postinstall.postinstall(sys.executable)
     if errors:
