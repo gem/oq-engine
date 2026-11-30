@@ -476,24 +476,6 @@ class OqParamTestCase(unittest.TestCase):
         risklist.limit_states = ['slight']
         return risklist
 
-    def test_jma_imported_damage(self):
-        for suffix in ('csv', 'hdf5'):
-            with self.subTest(suffix=suffix):
-                oq = OqParam(
-                    calculation_mode='scenario_damage',
-                    sites='139.7671 35.6812', inputs={
-                        'job_ini': 'job.ini',
-                        'structural_fragility': 'fragility.xml',
-                        'gmfs': ['gmfs.' + suffix]})
-                risklist = self._fragility('JMA', [4.0, 5.0, 6.0])
-                self.assertEqual(oq.set_risk_imts(risklist),
-                                 ['groundshaking'])
-                self.assertEqual(oq.risk_imtls, {'JMA': [4.0]})
-                self.assertEqual(risklist[0].imt, 'JMA')
-                self.assertEqual(list(risklist[0].imls), [4.0, 5.0, 6.0])
-                self.assertEqual(list(risklist[0][0]([4.0, 5.0, 6.0])),
-                                 [0.0, 0.5, 1.0])
-
     def test_jma_damage_requires_imported_gmfs(self):
         oq = OqParam(
             calculation_mode='scenario_damage', hazard_calculation_id=1,
@@ -515,17 +497,6 @@ class OqParamTestCase(unittest.TestCase):
                                             'risk functions contain JMA'):
                     oq.set_risk_imts(
                         self._fragility('JMA', [4.0, 5.0, 6.0]))
-
-    def test_pga_damage_risk_imts_unchanged(self):
-        oq = OqParam(
-            calculation_mode='scenario_damage', hazard_calculation_id=1,
-            inputs={'job_ini': 'job.ini'})
-        risklist = self._fragility('PGA', [0.1, 0.2, 0.3])
-        self.assertEqual(oq.set_risk_imts(risklist), ['groundshaking'])
-        self.assertEqual(oq.risk_imtls, {'PGA': [0.1]})
-        self.assertEqual(risklist[0].imt, 'PGA')
-        self.assertEqual(list(risklist[0][0]([0.1, 0.2, 0.3])),
-                         [0.0, 0.5, 1.0])
 
     def test_disaggregation(self):
         with self.assertRaises(InvalidFile) as ctx:

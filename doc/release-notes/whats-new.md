@@ -355,6 +355,10 @@ parameter. The impact form defaults to a `region_grid_spacing` of 1 km.
 
 # Risk: new optimizations and fixes
 
+Scenario damage calculations can use JMA intensity in fragility functions
+when importing ground-motion fields. Contributed by
+[Jordan Goh](https://github.com/jordecoder).
+
 One change doubled the speed of Global Risk Model calculations:
 vectorizing random-number generation for unique events (the `rng.beta` function).
 This operation had been the main performance bottleneck.
