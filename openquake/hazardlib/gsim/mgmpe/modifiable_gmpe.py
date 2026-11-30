@@ -200,11 +200,12 @@ def alatik2015_setup(ergodic=True, tau_model="global", phi_model="global",
     """
     tau = TAU_SETUP[tau_model]
     # Tau coefficients are a dict, while phi uses a CoeffsTable.
-    return dict(
+    options = dict(
         ergodic=ergodic, tau_model=tau_model,
         tau_coetab=get_tau_at_quantile(tau["MEAN"], tau["STD"], tau_quantile),
         phi_ss_coetab=get_phi_ss_at_quantile(
             PHI_SETUP[phi_model], phi_ss_quantile))
+    return options, ('vs30',) if ergodic else ()
 
 
 def add_between_within_stds(ctx, imt, mean_stds, with_betw_ratio):
@@ -320,31 +321,29 @@ class Adjustment:
     """
 
     apply_imt: Callable
-    site_params: tuple | Callable = ()
+    site_params: tuple = ()
     rup_params: tuple = ()
     dist_params: tuple = ()
     requires_stddevs: tuple = ()
     provides_stddevs: tuple = ()
     advertise_stddevs: bool = True
     coefficients: str = ''
-    prepare_options: Callable | None = None
+    prepare: Callable | None = None
     rock_vs30: float = 0.
     branch_scaling: bool = False
 
     def bind(self, options):
         """Prepare coefficients and bind configuration before computation."""
-        # Prepare arguments once for apply_imt, such as Al Atik's tau and
-        # phi coefficient tables, which are reused across IMTs.
-        if self.prepare_options is not None:
-            options = self.prepare_options(**options)
+        site_params = self.site_params
+        # Resolve arguments and option-dependent site fields once, before
+        # applying the adjustment across IMTs.
+        if self.prepare is not None:
+            options, required = self.prepare(**options)
+            site_params += required
         coefficients = options.get(self.coefficients)
         if self.coefficients and isinstance(coefficients, dict):
             table = _dict_to_coeffs_table(coefficients, self.coefficients)
             options = {**options, **table}
-        # Use a callable when the required site fields depend on options,
-        # such as the periods selected for Swiss site amplification.
-        site_params = (self.site_params(options) if callable(self.site_params)
-                       else self.site_params)
         signature(self.apply_imt).bind(
             ctx=None, imt=None, mean_stds=None, **options)
         return replace(self, apply_imt=partial(self.apply_imt, **options),
@@ -382,12 +381,11 @@ ADJUSTMENTS = {
             swiss_amplification.SWISS_SITE_SPECIFIC_FIELDS[period])),
     'apply_swiss_site_specific_amplification_sa': Adjustment(
         apply_swiss_site_specific_amplification_sa, requires_stddevs=(INTER,),
-        site_params=swiss_amplification.site_specific_params),
+        prepare=swiss_amplification.prepare_site_specific),
     'sigma_model_alatik2015': Adjustment(
         sigma_model_alatik2015, rup_params=('mag',),
         provides_stddevs=ALL_STDDEVS, advertise_stddevs=False,
-        prepare_options=alatik2015_setup,
-        site_params=lambda opts: ('vs30',) if opts['ergodic'] else ()),
+        prepare=alatik2015_setup),
     'add_between_within_stds': Adjustment(
         add_between_within_stds, provides_stddevs=ALL_STDDEVS),
     'set_between_epsilon': Adjustment(
