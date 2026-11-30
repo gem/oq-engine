@@ -75,12 +75,21 @@
                               return errorDiv;
                           },
 
-                          show: function (is_large, title, msg) {
+                          show_text: function (is_large, title, msg) {
+                              this.show(is_large, title, msg, true);
+                          },
+
+                          show: function (is_large, title, msg, text_only) {
                               if (title != null) {
-                                  $('.modal-title', errorDiv).html(title);
+                                  $('.modal-title', errorDiv).text(title);
                               }
                               if (msg != null) {
-                                  $('.modal-body-pre', errorDiv).html(msg);
+                                  var body = $('.modal-body-pre', errorDiv);
+                                  if (text_only) {
+                                      body.text(msg);
+                                  } else {
+                                      body.html(msg);
+                                  }
                               }
                               if (is_large) {
                                   errorDiv.addClass("errorDialogLarge");
@@ -93,7 +102,7 @@
 
                           append: function (title, msg) {
                               if (title != null) {
-                                  $('.modal-title', errorDiv).html(title);
+                                  $('.modal-title', errorDiv).text(title);
                               }
                               $( msg ).appendTo( $('.modal-body-pre', errorDiv) );
                           },
@@ -195,14 +204,14 @@
                                     type: "POST",
                                     error: function (jqXHR, textStatus, errorThrown) {
                                         if (jqXHR.status == 403) {
-                                            diaerror.show(false, "Error", JSON.parse(jqXHR.responseText).error);
+                                            diaerror.show_text(false, "Error", JSON.parse(jqXHR.responseText).error);
                                         }
                                     },
                                     success: function (data, textStatus, jqXHR) {
                                         if(data.error) {
-                                            diaerror.show(false, "Error", data.error);
+                                            diaerror.show_text(false, "Error", data.error);
                                         } else {
-                                            diaerror.show(false, "Calculation removed", "Calculation <b>(" + calc_id + ") " + calc_desc + "</b> has been removed." );
+                                            diaerror.show(false, "Calculation removed", "Calculation <b>(" + _.escape(calc_id) + ") " + _.escape(calc_desc) + "</b> has been removed." );
                                             view.calculations.remove([view.calculations.get(calc_id)]);
                                         }
                                     }});
@@ -225,14 +234,14 @@
                                     type: "POST",
                                     error: function (jqXHR, textStatus, errorThrown) {
                                         if (jqXHR.status == 403) {
-                                            diaerror.show(false, "Error", JSON.parse(jqXHR.responseText).error);
+                                            diaerror.show_text(false, "Error", JSON.parse(jqXHR.responseText).error);
                                         }
                                     },
                                     success: function (data, textStatus, jqXHR) {
                                         if(data.error) {
-                                            diaerror.show(false, "Error", data.error );
+                                            diaerror.show_text(false, "Error", data.error );
                                         } else {
-                                            diaerror.show(false, "Calculation aborted", "Calculation <b>(" + calc_id + ") " + calc_desc + "</b> has been aborted." );
+                                            diaerror.show(false, "Calculation aborted", "Calculation <b>(" + _.escape(calc_id) + ") " + _.escape(calc_desc) + "</b> has been aborted." );
                                             calculations.fetch({reset: true})
                                         }
                                     }});
@@ -247,7 +256,7 @@
                                             diaerror.show(false, "Calculation " + calc_id + " not found.");
                                         }
                                         else {
-                                            diaerror.show(false, "Error retrieving traceback for calculation " + calc_id, textStatus);
+                                            diaerror.show_text(false, "Error retrieving traceback for calculation " + calc_id, textStatus);
                                         }
                                         // alert("Error: " + textStatus);
                                     },
@@ -261,7 +270,7 @@
                                             for (s in data) {
                                                 if (data[s] == "")
                                                     continue;
-                                                out += '<p ' + (ct % 2 == 1 ? 'style="background-color: #ffffff;"' : '') + '>' + data[s] + '</p>';
+                                                out += '<p ' + (ct % 2 == 1 ? 'style="background-color: #ffffff;"' : '') + '>' + _.escape(data[s]) + '</p>';
                                                 ct++;
                                             }
                                             diaerror.show(true, "Traceback of calculation " + calc_id, out);
@@ -293,7 +302,7 @@
                                               diaerror.show(true, "Log of calculation " + calc_id + " not found.");
                                           }
                                           else {
-                                              diaerror.show(true, "Error retrieving log for calculation " + calc_id, textStatus);
+                                              diaerror.show_text(true, "Error retrieving log for calculation " + calc_id, textStatus);
                                           }
                                           obj.logIsNew = false;
                                       },
@@ -444,7 +453,7 @@
             //                                      /* None is returned in case of an error,
             //                                         but we don't care about errors here */
             //                                      if(data && data != 'None') {
-            //                                          $('#new-release-box').html(data).show()
+            //                                          $('#new-release-box').text(data).show()
             //                                      }
             //                                   });
 
@@ -478,7 +487,7 @@
                                         for (s in data) {
                                             if (data[s] == "")
                                                 continue;
-                                            out += '<p ' + (ct % 2 == 1 ? 'style="background-color: #ffffff;"' : '') + '>' + data[s] + '</p>';
+                                            out += '<p ' + (ct % 2 == 1 ? 'style="background-color: #ffffff;"' : '') + '>' + _.escape(data[s]) + '</p>';
                                             ct++;
                                         }
                                         diaerror.show(false, "Calculation not accepted: traceback", out);
@@ -516,7 +525,7 @@
                         }
                     }
                     var err_msg = resp.error_msg;
-                    diaerror.show(false, "Error", err_msg);
+                    diaerror.show_text(false, "Error", err_msg);
                 }).always(function () {
                     $('#submit_aelo_calc').prop('disabled', false);
                 });

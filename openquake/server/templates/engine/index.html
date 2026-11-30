@@ -73,39 +73,39 @@
       <tbody>
         <% _.each(calculations, function(calc) { %>
         <% if (calc.get('status') == 'deleted') { return 0; } %>
-        <tr class="<%= (calc.get('status') == 'created' || calc.get('is_running') == true) ? 'warning' : (calc.get('status') == 'complete' ? 'success' : 'error') %>">
-          <td><%= calc.get('id') || 'New' %></td>
-          <td><%= calc.get('owner') %></td>
-          <td><%= calc.get('calculation_mode') %></td>
-          <td><%= calc.get('description') %></td>
-          <td><%= calc.get('start_time') %></td>
+        <tr class="<%- (calc.get('status') == 'created' || calc.get('is_running') == true) ? 'warning' : (calc.get('status') == 'complete' ? 'success' : 'error') %>">
+          <td><%- calc.get('id') || 'New' %></td>
+          <td><%- calc.get('owner') %></td>
+          <td><%- calc.get('calculation_mode') %></td>
+          <td><%- calc.get('description') %></td>
+          <td><%- calc.get('start_time') %></td>
           <td>
             <% if (calc.get('status') == 'created' || calc.get('status') == 'complete' || calc.get('is_running') == true) { %>
-              <%= calc.get('status') %>
+              <%- calc.get('status') %>
             <% } else { %>
-              failed<br>( <%= calc.get('status') %> )
+              failed<br>( <%- calc.get('status') %> )
             <% } %>
           </td>
           <td>
             <% if (calc.get('status') != 'created') { %>
-              <a href="#" data-calc-id="<%= calc.get('id') %>" is-running="<%= calc.get('is_running') %>" class="btn btn-sm btn-log calc-list-btn" style="margin: 2px 0 2px 0;">Console</a>
+              <a href="#" data-calc-id="<%- calc.get('id') %>" is-running="<%- calc.get('is_running') %>" class="btn btn-sm btn-log calc-list-btn" style="margin: 2px 0 2px 0;">Console</a>
               <% if (calc.get('is_running') == false) { %>
                 {% if application_mode != 'READ_ONLY' %}
-                <a href="#" data-calc-id="<%= calc.get('id') %>" class="btn btn-sm btn-danger calc-list-btn" style="margin: 2px 0 2px 0;">Remove</a>
+                <a href="#" data-calc-id="<%- calc.get('id') %>" class="btn btn-sm btn-danger calc-list-btn" style="margin: 2px 0 2px 0;">Remove</a>
                 <!-- confirm_modal -->
-                <div class="modal-backdrop in hide back_confirmDialog<%= calc.get('id') %>"></div>
-                <div id="confirmDialog<%= calc.get('id') %>" class="modal hide" data-keyboard="true" tabindex="-1">
+                <div class="modal-backdrop in hide back_confirmDialog<%- calc.get('id') %>"></div>
+                <div id="confirmDialog<%- calc.get('id') %>" class="modal hide" data-keyboard="true" tabindex="-1">
                 <div class="modal-dialog">
                   <div class="modal-content">
                     <div class="modal-header">
                       <h4 class="modal-title">Remove calculation</h4>
                     </div>
                     <div class="modal-body" style="font-size: 12px;">
-                        <pre style="font-size: 12px;" class="modal-body-pre">Are you sure to remove calculation:<br><b>(<%= calc.get('id') %>) <%= calc.get('description') %></b> ?</pre>
+                        <pre style="font-size: 12px;" class="modal-body-pre">Are you sure to remove calculation:<br><b>(<%- calc.get('id') %>) <%- calc.get('description') %></b> ?</pre>
                     </div>
                     <div class="modal-footer">
-                      <button type="button" data-calc-id="<%= calc.get('id') %>" data-calc-desc="<%= calc.get('description') %>" class="btn btn-show-remove">Yes</button>
-                      <button type="button" data-calc-id="<%= calc.get('id') %>" class="btn btn-default btn-hide-no">No</button>
+                      <button type="button" data-calc-id="<%- calc.get('id') %>" data-calc-desc="<%- calc.get('description') %>" class="btn btn-show-remove">Yes</button>
+                      <button type="button" data-calc-id="<%- calc.get('id') %>" class="btn btn-default btn-hide-no">No</button>
                     </div>
                   </div>
                 </div>
@@ -113,7 +113,7 @@
                 <!-- end confirm_modal -->
                 {% endif %}
                 <% if (calc.get('status') == 'complete') { %>
-                  <a href="{% url "index" %}/<%= calc.get('id') %>/{% if application_mode == 'AELO'%}outputs_aelo{% else %}outputs{% endif %}" class="btn btn-sm calc-list-btn" style="margin: 2px 0 2px 0">Outputs</a>
+                  <a href="{% url "index" %}/<%- calc.get('id') %>/{% if application_mode == 'AELO'%}outputs_aelo{% else %}outputs{% endif %}" class="btn btn-sm calc-list-btn" style="margin: 2px 0 2px 0">Outputs</a>
                   {% if application_mode != 'AELO' and application_mode != 'READ_ONLY' %}
                   <form class="calc-form" enctype="multipart/form-data"
                     style="margin: 0; display: inline-block"
@@ -122,29 +122,29 @@
                   <div class="fileinput-new" data-provides="fileinput" style="margin: 2px 0 2px 0">
                     <span class="btn btn-default btn-sm btn-file calc-list-btn"><span class="fileinput-new">Continue</span><input type="file" name="archive"/></span>
                   </div>
-                  <input type="hidden" name="hazard_job_id" value="<%= calc.get('id') %>"/>
+                  <input type="hidden" name="hazard_job_id" value="<%- calc.get('id') %>"/>
                   </form>
                   {% endif %}
                 <% } else { %>
-                  <a href="#" data-calc-id="<%= calc.get('id') %>" class="btn btn-sm btn-traceback calc-list-btn" style="margin: 2px 0 2px 0;">Traceback</a>
+                  <a href="#" data-calc-id="<%- calc.get('id') %>" class="btn btn-sm btn-traceback calc-list-btn" style="margin: 2px 0 2px 0;">Traceback</a>
                 <% } %>
               <% } else if (calc.get('abortable')) { %>
               {% if application_mode != 'READ_ONLY' %}
-              <a href="#" data-calc-id="<%= calc.get('id') %>" class="btn btn-sm btn-danger calc-list-btn" style="margin: 2px 0 2px 0;">Abort</a>
+              <a href="#" data-calc-id="<%- calc.get('id') %>" class="btn btn-sm btn-danger calc-list-btn" style="margin: 2px 0 2px 0;">Abort</a>
               <!-- confirm_modal -->
-              <div class="modal-backdrop in hide back_confirmDialog<%= calc.get('id') %>"></div>
-              <div id="confirmDialog<%= calc.get('id') %>" class="modal hide" data-keyboard="true" tabindex="-1">
+              <div class="modal-backdrop in hide back_confirmDialog<%- calc.get('id') %>"></div>
+              <div id="confirmDialog<%- calc.get('id') %>" class="modal hide" data-keyboard="true" tabindex="-1">
               <div class="modal-dialog">
                 <div class="modal-content">
                   <div class="modal-header">
                     <h4 class="modal-title">Abort calculation</h4>
                   </div>
                   <div class="modal-body" style="font-size: 12px;">
-                      <pre style="font-size: 12px;" class="modal-body-pre">Are you sure to abort calculation:<br><b>(<%= calc.get('id') %>) <%= calc.get('description') %></b> ?</pre>
+                      <pre style="font-size: 12px;" class="modal-body-pre">Are you sure to abort calculation:<br><b>(<%- calc.get('id') %>) <%- calc.get('description') %></b> ?</pre>
                   </div>
                   <div class="modal-footer">
-                    <button type="button" data-calc-id="<%= calc.get('id') %>" data-calc-desc="<%= calc.get('description') %>" class="btn btn-show-abort">Yes</button>
-                    <button type="button" data-calc-id="<%= calc.get('id') %>" class="btn btn-default btn-hide-no">No</button>
+                    <button type="button" data-calc-id="<%- calc.get('id') %>" data-calc-desc="<%- calc.get('description') %>" class="btn btn-show-abort">Yes</button>
+                    <button type="button" data-calc-id="<%- calc.get('id') %>" class="btn btn-default btn-hide-no">No</button>
                   </div>
                 </div>
               </div>
