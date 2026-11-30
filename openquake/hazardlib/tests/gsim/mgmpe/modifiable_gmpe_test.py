@@ -16,6 +16,7 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with OpenQuake.  If not, see <http://www.gnu.org/licenses/>.
 import unittest
+from unittest.mock import patch
 import numpy as np
 
 from openquake.hazardlib import valid
@@ -73,6 +74,14 @@ class ModifiableGMPETest(unittest.TestCase):
         with self.assertRaises(ValueError):
             ModifiableGMPE(gmpe={'Campbell2003': {}},
                            set_between_epsilon={'epsilon_tau': 0.5})
+
+    def test_alatik_site_params(self):
+        base = valid.gsim('Campbell2003')
+        default = valid.modified_gsim(base, sigma_model_alatik2015={})
+        nonergodic = valid.modified_gsim(
+            base, sigma_model_alatik2015={'ergodic': False})
+        self.assertIn('vs30', default.REQUIRES_SITES_PARAMETERS)
+        self.assertNotIn('vs30', nonergodic.REQUIRES_SITES_PARAMETERS)
 
     def test_AkkarEtAlRjb2014(self):
         """
@@ -309,10 +318,15 @@ class ModifiableGMPETest(unittest.TestCase):
         cmaker = simple_cmaker([ceus, before, after], ['PGA', 'PGV'])
         ctx = cmaker.new_ctx(2)
         ctx.mag, ctx.vs30, ctx.rjb, ctx.rrup = 6., [300., 500.], 10., 10.
-        mean, sig, tau, phi = cmaker.get_mean_stds([ctx])
+        with patch.object(after.gmpe, 'compute',
+                          wraps=after.gmpe.compute) as compute:
+            mean, sig, tau, phi = cmaker.get_mean_stds([ctx])
+        # One backbone call and one reference PGA call serve both IMTs.
+        backbone, reference = compute.call_args_list
+        aae(backbone.args[0].vs30, [760., 760.])
+        aae(reference.args[0].vs30, [3000., 3000.])
+        self.assertEqual(tuple(reference.args[1]), (PGA(),))
         aae(ctx.vs30, [300., 500.])
-        self.assertNotIn("base_preds", after.params["conditional_gmpe"])
-        self.assertNotIn("ref_pga", after.params["ceus2020_site_term"])
 
         # Conditioning overwrites an earlier site correction for PGV.
         # A later correction must shift PGV by the standalone CEUS term.

@@ -153,7 +153,8 @@ def get_central_key(gsim):
     Return a TOML representation of the central constructor options.
 
     Parameters following ``gsim, ctx, imts, mean_stds, adj`` in the
-    GSIM's ``apply_adj`` method are omitted from the key.
+    GSIM's ``apply_adj`` method and options in ``central_key_exclusions``
+    are omitted from the key.
     Constructor options are assumed to stay fixed after instantiation.
     The key is None for an ordinary compute method or a GSIM instance
     that disables sharing.
@@ -171,7 +172,8 @@ def get_central_key(gsim):
     apply_adj = getattr(type(gsim), 'apply_adj', None)
     if apply_adj is None:
         return None
-    exclusions = adjustment_options(apply_adj)
+    exclusions = (*adjustment_options(apply_adj),
+                  *getattr(gsim, 'central_key_exclusions', ()))
     if not getattr(gsim, 'share_central', True):
         return None
     options = tuple((name, value) for name, value in gsim.kwargs.items()

@@ -28,16 +28,15 @@ import ast
 import inspect
 import warnings
 import functools
-import toml
 import numpy
 
 from openquake.baselib.general import DeprecationWarning
 from openquake.hazardlib import const
 from openquake.hazardlib.const import KNOWN_DISTANCES
 from openquake.hazardlib.gsim.coeffs_table import CoeffsTable
-from openquake.hazardlib.gsim.backbone import (dump_gsim_toml,
-    adjustment_options, fix_toml, generate_compute, get_central_key,
-    _normalize_option)
+from openquake.hazardlib.gsim.backbone import (
+    adjustment_options, dump_gsim_toml, fix_toml, generate_compute,
+    get_central_key, _normalize_option)
 
 
 ADMITTED_STR_PARAMETERS = ['DEFINED_FOR_TECTONIC_REGION_TYPE',
@@ -60,7 +59,7 @@ def add_alias(name, cls, **kw):
     """
     Add a GSIM alias to both gsim_aliases and the registry.
     """
-    gsim_aliases[name] = toml.dumps({cls.__name__: kw})
+    gsim_aliases[name] = dump_gsim_toml({cls.__name__: kw})
     registry[name] = lambda: cls(**kw)
 
 
@@ -221,8 +220,7 @@ class MetaGSIM(abc.ABCMeta):
                 os.fspath(table) if table is not None else None)
         if cls.apply_adj is not None:
             # Store the constructor defaults of the adjustment options,
-            # which kwargs lacks when the caller omits them. Options that
-            # the constructor does not name (ModifiableGMPE) get None.
+            # which kwargs lacks when the caller omits them.
             params = inspect.signature(cls.__init__).parameters
             for name in adjustment_options(cls.apply_adj):
                 default = params[name].default if name in params else None
