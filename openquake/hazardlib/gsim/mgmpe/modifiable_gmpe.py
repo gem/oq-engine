@@ -63,12 +63,11 @@ def nrcan15_site_term(ctx, imt, mean_stds, kind):
     """
     This function adds the NRCan15 site term to GMMs requiring it
     """
-    mean, _, _, _ = mean_stds
     C = NRCan15SiteTerm.COEFFS_BA08[imt]
     C2 = NRCan15SiteTerm.COEFFS_AB06r[imt]
-    exp_mean = np.exp(mean)
+    exp_mean = np.exp(mean_stds[0])
     fa = BA08_AB06(kind, C, C2, ctx.vs30, imt, exp_mean)
-    mean[:] = np.log(exp_mean * fa)
+    mean_stds[0][:] = np.log(exp_mean * fa)
 
 
 @dataclass(frozen=True)
@@ -105,46 +104,41 @@ class CEUS2020SiteTerm:
 
     def apply(self, ctx, imt, mean_stds, ref_pga):
         """Add linear and nonlinear site terms to the mean."""
-        mean, _, _, _ = mean_stds
         slin = stewart2020_linear_scaling(imt, ctx.vs30, self.wimp, self.usgs)
         snlin = hashash2020_non_linear_scaling(
             imt, ctx.vs30, ref_pga, self.ref_vs30, usgs=self.usgs)
-        mean[:] += slin + snlin
+        mean_stds[0][:] += slin + snlin
 
 
 def cy14_site_term(ctx, imt, mean_stds):
     """
     This function adds the CY14 site term to GMMs requiring it.
     """
-    mean, _, _, _ = mean_stds
     C = ChiouYoungs2014.COEFFS[imt]
     # The reference mean must be in natural log units.
-    fa = _get_cy14_site_term(C, ctx.vs30, mean)
-    mean[:] += fa
+    fa = _get_cy14_site_term(C, ctx.vs30, mean_stds[0])
+    mean_stds[0][:] += fa
 
 
 def ba08_site_term(ctx, imt, mean_stds):
     """
     This function adds the BA08 site term to GMMs requiring it.
     """
-    mean, _, _, _ = mean_stds
-    mean[:] += _get_ba08_site_term(imt, ctx)
+    mean_stds[0][:] += _get_ba08_site_term(imt, ctx)
 
 
 def bssa14_site_term(ctx, imt, mean_stds):
     """
     This function adds the BSSA14 site term to GMMs requiring it.
     """
-    mean, _, _, _ = mean_stds
-    mean[:] += _get_bssa14_site_term(imt, ctx)
+    mean_stds[0][:] += _get_bssa14_site_term(imt, ctx)
 
 
 def apply_swiss_amplification(ctx, imt, mean_stds):
     """
     Adds the Swiss amplfactor to the log mean.
     """
-    mean, _, _, _ = mean_stds
-    mean[:] += ctx.amplfactor
+    mean_stds[0][:] += ctx.amplfactor
 
 
 def apply_swiss_amplification_sa(ctx, imt, mean_stds):
@@ -168,16 +162,14 @@ def cb14_basin_term(ctx, imt, mean_stds):
     """
     This function adds the CB14 basin term to GMMs requiring it.
     """
-    mean, _, _, _ = mean_stds
-    mean[:] += _get_cb14_basin_term(imt, ctx)
+    mean_stds[0][:] += _get_cb14_basin_term(imt, ctx)
 
 
 def m9_basin_term(ctx, imt, mean_stds):
     """
     This function applies the M9 basin adjustment
     """
-    mean, _, _, _ = mean_stds
-    _apply_m9_basin_term(ctx, imt, mean)
+    _apply_m9_basin_term(ctx, imt, mean_stds[0])
 
 
 # ################ FUNCTIONS MODIFYING mean_stds ################## #
@@ -247,10 +239,9 @@ def set_between_epsilon(ctx, imt, mean_stds, epsilon_tau):
 
 def scale_median(ctx, imt, mean_stds, scaling_factor):
     """Scale the median in linear space by a scalar or IMT-dependent factor."""
-    mean, _, _, _ = mean_stds
     if isinstance(scaling_factor, CoeffsTable):
         scaling_factor = scaling_factor[imt]["scaling_factor"]
-    mean[:] += np.log(scaling_factor)
+    mean_stds[0][:] += np.log(scaling_factor)
 
 
 def scale_total_sigma(ctx, imt, mean_stds, scaling_factor):
