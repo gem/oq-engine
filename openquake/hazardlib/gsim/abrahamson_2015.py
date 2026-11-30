@@ -381,7 +381,7 @@ class AbrahamsonEtAl2015SInter(GMPE):
         else:
             self.faba_model = None
 
-    update_adj = apply_sigma_mu
+    apply_adj = apply_sigma_mu
 
     def compute_adj(self, ctx: np.recarray, imts, mean_stds):
         """

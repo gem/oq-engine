@@ -118,7 +118,7 @@ def warn_adapted(cls):
         warnings.warn(msg, AdaptedWarning)
 
 
-OK_METHODS = ('compute', 'compute_adj', 'update_adj', 'set_poes', 'requires',
+OK_METHODS = ('compute', 'compute_adj', 'apply_adj', 'set_poes', 'requires',
               'set_parameters')
 
 
@@ -140,7 +140,7 @@ class MetaGSIM(abc.ABCMeta):
     A metaclass converting set class attributes into frozensets, to avoid
     mutability bugs without having to change already written GSIMs. It also
     generates the compute method of the classes declaring ``compute_adj``
-    and ``update_adj`` and performs some checks against typos.
+    and ``apply_adj`` and performs some checks against typos.
     """
     def __new__(meta, name, bases, dic):
         if len(bases) > 1:
@@ -168,26 +168,26 @@ class MetaGSIM(abc.ABCMeta):
                         raise ValueError('Unknown distance %s in %s' %
                                          (missing, name))
         if 'compute' in dic:
-            if 'compute_adj' in dic or 'update_adj' in dic:
+            if 'compute_adj' in dic or 'apply_adj' in dic:
                 raise TypeError(f'{name} cannot define both compute and '
-                                'compute_adj or update_adj')
+                                'compute_adj or apply_adj')
             # A plain compute method opts out of sharing the computation.
-            # update_adj is kept, since the inherited compute of a parent
+            # apply_adj is kept, since the inherited compute of a parent
             # still needs the options of its adjustment in kwargs.
             dic['compute_adj'] = None
-        elif bases and ('compute_adj' in dic or 'update_adj' in dic):
+        elif bases and ('compute_adj' in dic or 'apply_adj' in dic):
             # Generate compute from the methods, inheriting the missing one
             base = bases[0]
             compute_adj = dic.get('compute_adj',
                                   getattr(base, 'compute_adj', None))
-            update_adj = dic.get('update_adj',
-                                 getattr(base, 'update_adj', None))
-            if compute_adj is None or update_adj is None:
+            apply_adj = dic.get('apply_adj',
+                                 getattr(base, 'apply_adj', None))
+            if compute_adj is None or apply_adj is None:
                 raise TypeError(f'{name} must define both compute_adj and '
-                                'update_adj to share its computation')
+                                'apply_adj to share its computation')
             dic['compute_adj'] = compute_adj
-            dic['update_adj'] = update_adj
-            dic['compute'] = generate_compute(compute_adj, update_adj)
+            dic['apply_adj'] = apply_adj
+            dic['compute'] = generate_compute(compute_adj, apply_adj)
         cls = super().__new__(meta, name, bases, dic)
         return cls
 
@@ -219,12 +219,12 @@ class MetaGSIM(abc.ABCMeta):
             table = self.gmpe_table
             self.kwargs['gmpe_table'] = (
                 os.fspath(table) if table is not None else None)
-        if cls.update_adj is not None:
+        if cls.apply_adj is not None:
             # Store the constructor defaults of the adjustment options,
             # which kwargs lacks when the caller omits them. Options that
             # the constructor does not name (ModifiableGMPE) get None.
             params = inspect.signature(cls.__init__).parameters
-            for name in adjustment_options(cls.update_adj):
+            for name in adjustment_options(cls.apply_adj):
                 default = params[name].default if name in params else None
                 kwargs.setdefault(name, default)
             # Snapshot constructor options before callers can reuse them.
@@ -343,7 +343,7 @@ class GroundShakingIntensityModel(metaclass=MetaGSIM):
     from_mgmpe = False  # instantiated using ModifiableGMPE
     # Set by the classes sharing their computation across branches
     compute_adj = None
-    update_adj = None
+    apply_adj = None
 
     @classmethod
     def __init_subclass__(cls):

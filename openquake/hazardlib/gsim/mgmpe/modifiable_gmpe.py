@@ -765,7 +765,7 @@ class ModifiableGMPE(GMPE):
                         self.params[key] = _dict_to_coeffs_table(
                             self.params[key][subkey], subkey)
 
-    update_adj = _apply_modifiers
+    apply_adj = _apply_modifiers
 
     def compute_adj(self, ctx: np.recarray, imts, mean_stds):
         """

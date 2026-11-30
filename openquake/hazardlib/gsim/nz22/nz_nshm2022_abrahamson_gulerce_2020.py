@@ -125,7 +125,7 @@ class NZNSHM2022_AbrahamsonGulerce2020SInter(AbrahamsonGulerce2020SInter):
             apply_usa_adjustment=apply_usa_adjustment,
             sigma_mu_epsilon=sigma_mu_epsilon)
 
-    update_adj = apply_sigma_mu
+    apply_adj = apply_sigma_mu
 
     def compute_adj(self, ctx: np.recarray, imts, mean_stds):
         """

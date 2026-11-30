@@ -373,7 +373,7 @@ class SungEtAl2022NonErgodic(SungEtAl2022):
 
     # Branches share the backbone and nearest-neighbour lookup. The
     # non-ergodic backbone derives phi from total sigma and tau.
-    update_adj = apply_branch_shift
+    apply_adj = apply_branch_shift
 
     def compute_adj(self, ctx: np.recarray, imts, mean_stds):
         """Compute the non-ergodic backbone and resolve adjustment indices."""

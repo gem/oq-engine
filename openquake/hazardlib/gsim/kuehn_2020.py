@@ -901,7 +901,7 @@ class KuehnEtAl2020SInter(GMPE):
             with open(AK_BIAS) as f:
                 self.ak23_adjs_table = CoeffsTable(table=f.read())
 
-    update_adj = apply_sigma_mu
+    apply_adj = apply_sigma_mu
 
     def compute_adj(self, ctx: np.recarray, imts, mean_stds):
         """

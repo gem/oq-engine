@@ -533,7 +533,7 @@ class KothaEtAl2020(GMPE):
         else:
             self.c3 = None
 
-    update_adj = _apply_mean_shift
+    apply_adj = _apply_mean_shift
 
     def compute_adj(self, ctx: np.recarray, imts, mean_stds):
         """

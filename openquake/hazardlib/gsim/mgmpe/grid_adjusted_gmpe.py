@@ -859,6 +859,6 @@ class GridAdjustedGMPE(GMPE):
                     "but the underlying GSIM does not support "
                     "random-effects residuals.")
 
-    update_adj = apply_epsilons
+    apply_adj = apply_epsilons
 
     compute_adj = compute_central

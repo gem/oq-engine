@@ -121,7 +121,7 @@ the class:
   ``mean_stds`` in place, which holds the arrays ``(mean, sig, tau, phi)``,
   and returns a dictionary mapping names to arrays, which is empty when
   there is nothing to share.
-- ``update_adj(self, ctx, imts, mean_stds, adj, sigma_mu_epsilon)`` applies
+- ``apply_adj(self, ctx, imts, mean_stds, adj, sigma_mu_epsilon)`` applies
   the adjustment of a single branch. Its final argument names the branch
   option that changes the result:
 
@@ -134,13 +134,13 @@ class MyGMPE(GMPE):
         ...  # fill the central mean and standard deviations
         return {}  # the central adjustments, as a dictionary term -> array
 
-    def update_adj(self, ctx: np.recarray, imts, mean_stds, adj,
+    def apply_adj(self, ctx: np.recarray, imts, mean_stds, adj,
                    sigma_mu_epsilon):
         if sigma_mu_epsilon:
             mean_stds[0][:] += sigma_mu_epsilon * get_epistemic_sigma(ctx)
 ```
 
-The arguments of ``update_adj`` are the input context ``ctx``, the
+The arguments of ``apply_adj`` are the input context ``ctx``, the
 ``imts``, ``mean_stds``, which holds the output arrays as
 ``(mean, sig, tau, phi)``, so ``mean_stds[0]`` is the mean, and the
 dictionary ``adj`` returned by ``compute_adj``. The method modifies the
@@ -150,15 +150,15 @@ those options from the central computation key, so branches with different
 values can share the central computation.
 
 You do not write ``compute`` in this case: ``MetaGSIM`` generates it from the
-two methods, so direct calls run ``compute_adj`` followed by ``update_adj``.
+two methods, so direct calls run ``compute_adj`` followed by ``apply_adj``.
 Inside ``ContextMaker``, ``compute_adj`` runs once for the branches with
-matching central options, then each branch's ``update_adj`` runs.
+matching central options, then each branch's ``apply_adj`` runs.
 
 Both methods must be declared together, either on the class or inherited
 from a parent class; declaring only one of them is an error, and so is
 declaring ``compute`` in the same class as ``compute_adj`` or
-``update_adj``. A class that declares a plain ``compute`` opts out of the
+``apply_adj``. A class that declares a plain ``compute`` opts out of the
 sharing, and then the branches are computed one by one. A subclass can
-override ``compute_adj`` or ``update_adj`` and call the parent's method with
+override ``compute_adj`` or ``apply_adj`` and call the parent's method with
 ``super()``: the generated ``compute`` of the parent still applies only the
 adjustment of the parent.
