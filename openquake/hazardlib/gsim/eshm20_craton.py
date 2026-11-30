@@ -126,6 +126,14 @@ def get_stddevs(ergodic, tau_model, TAU, PHI_SS, imt, ctx):
     return [sigma, tau, phi]
 
 
+def apply_sigma_mu(gsim, ctx, imts, mean_stds, adj, epsilon):
+    """Apply the final epistemic mean shift for this branch."""
+    mean = mean_stds[0]
+    if epsilon:
+        for m, imt in enumerate(imts):
+            mean[m] += epsilon * gsim.COEFFS[imt]["sigma_mu"]
+
+
 class ESHM20Craton(GMPE):
     """
     Implements a scalable backbone GMPE for application to stable cratonic
@@ -166,13 +174,13 @@ class ESHM20Craton(GMPE):
 
     :param float tau_quantile:
         Epistemic uncertainty quantile for the inter-event standard
-        deviation models. Float in the range 0 to 1, or None (mean value
-        used)
+        deviation models. Use a float in the range 0 to 1, or an empty
+        string for the mean value.
 
     :param float phi_ss_quantile:
         Epistemic uncertainty quantile for the intra-event standard
-        deviation models. Float in the range 0 to 1, or None (mean value
-        used)
+        deviation models. Use a float in the range 0 to 1, or an empty
+        string for the mean value.
 
     :param float phi_s2ss_quantile:
         Epistemic uncertainty quantile for the site-to-site standard
@@ -212,13 +220,13 @@ class ESHM20Craton(GMPE):
     DEFINED_FOR_REFERENCE_VELOCITY = 3000.0
 
     def __init__(self, epsilon=0, tau_model="global", phi_model="global",
-                 ergodic=True, tau_quantile=None, phi_ss_quantile=None,
+                 ergodic=True, tau_quantile='', phi_ss_quantile='',
                  site_epsilon=0.):
         """
         Instantiates the class with additional terms controlling both the
         epistemic uncertainty in the median and the preferred aleatory
         uncertainty model ('global', 'cena_constant', 'cena'), and the quantile
-        of the epistemic uncertainty model (float in the range 0 to 1, or None)
+        of the epistemic uncertainty model. An empty string selects the mean.
         """
         self.epsilon = epsilon
         self.tau_model = tau_model
@@ -238,10 +246,13 @@ class ESHM20Craton(GMPE):
         self.PHI_SS = get_phi_ss_at_quantile(PHI_SETUP[self.phi_model],
                                              self.phi_ss_quantile)
 
-    def compute(self, ctx: np.recarray, imts, mean, sig, tau, phi):
+    apply_adj = apply_sigma_mu
+
+    def compute_adj(self, ctx: np.recarray, imts, mean_stds):
         """
         Returns the mean and standard deviations
         """
+        mean, sig, tau, phi = mean_stds
         C_ROCK = self.COEFFS[PGA()]
         pga_r = get_hard_rock_mean(C_ROCK, ctx)
         for m, imt in enumerate(imts):
@@ -262,9 +273,7 @@ class ESHM20Craton(GMPE):
             sig[m], tau[m], phi[m] = get_stddevs(
                 self.ergodic, self.tau_model, self.TAU, self.PHI_SS,
                 imt, ctx)
-            if self.epsilon:
-                # If requested, apply epistemic uncertainty
-                mean[m] += (self.epsilon * C["sigma_mu"])
+        return {}
 
     COEFFS = CoeffsTable(sa_damping=5, table="""\
     imt                    e1                 b1                    b2                  b3                  c1                   c2                    c3            sigma_mu

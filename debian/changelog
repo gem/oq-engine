@@ -5,6 +5,19 @@
   * Fixed site IDs when importing HDF5 ground motion fields and overriding
     Vs30. Fixed average GMF exports and ShakeMap exposure aggregation after
     site filtering.
+  * Internal: declare ModifiableGMPE adjustments and their requirements
+    in one place and use GSIM metadata for context and IMT validation
+  * Fixed Al Atik quantile options in ModifiableGMPE
+  * Fixed ModifiableGMPE total sigma adjustments to use tau for each site
+  * Preserve ModifiableGMPE adjustment order and validate requirements in order
+  * Removed **kwargs for the GSIMs not needing generic parameters, so that
+    mispelled arguments raise clear error messages
+  * Faster AbrahamsonEtAl2014: the hanging wall tapers are computed once
+    for all the IMTs and only where they can be nonzero
+  * Share ground-motion computations across compatible GSIM logic-tree branches
+  * Reduced the data sent to the calibration subtasks
+  * Require literal GSIM constructor options
+  * Reject None in GSIM constructor options and use empty strings as defaults
   * Split the magnitudes of the big simple and complex faults in pieces,
     depending on the number and size of the ruptures, to avoid slow tasks
   * Improved the calibration of ps_grid_spacing=auto: it uses the full
@@ -20,11 +33,21 @@
   * Optimized mesh construction and site association with large exposures
   * Raised the tolerance and refined the ps_grid_spacing approximation (3x speedup)
 
+  [Jordan Goh]
+  * Allowed JMA intensity in scenario_damage calculations reading
+    imported ground motion fields
+
+  [Chen-Yang Su]
+  * Fixed TaperedGRMFD to apply custom c_val consistently when tapering
+    occurrence rates and constructing a distribution from a moment rate
+
   [Anirudh Rao]
   * Fixed scenario risk quantiles to include zero-loss weight from missing
     tag and realization groups
 
   [Michele Simionato]
+  * Fixed ParkerEtAl2020 applying the epistemic adjustment (sigma_mu_epsilon)
+    to PGV, for which it is not defined
   * Improved performance when saving aggregate loss curve statistics
 
   [Johnny Kao]

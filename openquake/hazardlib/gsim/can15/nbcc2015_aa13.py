@@ -131,6 +131,7 @@ class NBCC2015_AA13(GMPETable):
             # fname is really a filename (absolute in the engine)
             gmpe_table = os.path.join(
                 BASE_PATH_AA13, os.path.basename(gmpe_table))
+        # GMPETable.__init__ reads the gmpe_table file
         super().__init__(gmpe_table)
         self.REQUIRES_DISTANCES = frozenset(REQUIRES_DISTANCES)
         self.DEFINED_FOR_TECTONIC_REGION_TYPE = \

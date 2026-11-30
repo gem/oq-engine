@@ -124,7 +124,7 @@ class GenericGmpeAvgSA(GMPE):
         non_avgSA = {imt for imt in imts if imt.name != "AvgSA"}
         if non_avgSA:
             compute_imts_subset(
-                self.gmpe, imts, non_avgSA, ctx, mean, sig, tau, phi)
+                self.gmpe, ctx, imts, non_avgSA, mean, sig, tau, phi)
 
 
 def _get_periods(t_low, t_high, t_num, max_num_per, imts):
@@ -255,7 +255,7 @@ class GmpeIndirectAvgSA(GMPE):
         non_avgSA = {imt for imt in imts if imt.name != "AvgSA"}
         if non_avgSA:
             compute_imts_subset(
-                self.gmpe, imts, non_avgSA, ctx, mean, sig, tau, phi)
+                self.gmpe, ctx, imts, non_avgSA, mean, sig, tau, phi)
 
         # Get periods
         periods_all, apply_interpolation, periods_per_avgsa_imt = _get_periods(
@@ -394,6 +394,7 @@ class EmpiricalAvgSACorrelationModel(BaseAvgSACorrelationModel):
                                 f"than the maximum allowable period for the "
                                 f"correlation model ({max(rho_periods):.3f}).")
 
+        # BaseAvgSACorrelationModel.__init__ stores avg_periods
         super().__init__(avg_periods)
 
     def build_correlation_matrix(self):
@@ -566,6 +567,7 @@ class ClemettCorrelationModelAsc(EmpiricalAvgSACorrelationModel):
     def __init__(self, avg_periods):
         fp = CORR_COEFFS_FOLDER / "clemett_corr_coeffs.hdf5"
         rho_arrays, rho_periods = load_corr_coeff_data_from_hdf5(fp, "asc")
+        # EmpiricalAvgSACorrelationModel.__init__ loads the correlations
         super().__init__(avg_periods, rho_arrays, rho_periods)
 
 
@@ -577,6 +579,7 @@ class ClemettCorrelationModelSInter(EmpiricalAvgSACorrelationModel):
     def __init__(self, avg_periods):
         fp = CORR_COEFFS_FOLDER / "clemett_corr_coeffs.hdf5"
         rho_arrays, rho_periods = load_corr_coeff_data_from_hdf5(fp, "sinter")
+        # EmpiricalAvgSACorrelationModel.__init__ loads the correlations
         super().__init__(avg_periods, rho_arrays, rho_periods)
 
 
@@ -588,6 +591,7 @@ class ClemettCorrelationModelSSlab(EmpiricalAvgSACorrelationModel):
     def __init__(self, avg_periods):
         fp = CORR_COEFFS_FOLDER / "clemett_corr_coeffs.hdf5"
         rho_arrays, rho_periods = load_corr_coeff_data_from_hdf5(fp, "sslab")
+        # EmpiricalAvgSACorrelationModel.__init__ loads the correlations
         super().__init__(avg_periods, rho_arrays, rho_periods)
 
 
@@ -599,6 +603,7 @@ class ClemettCorrelationModelVrancea(EmpiricalAvgSACorrelationModel):
     def __init__(self, avg_periods):
         fp = CORR_COEFFS_FOLDER / "clemett_corr_coeffs.hdf5"
         rho_arrays, rho_periods = load_corr_coeff_data_from_hdf5(fp, "vrancea")
+        # EmpiricalAvgSACorrelationModel.__init__ loads the correlations
         super().__init__(avg_periods, rho_arrays, rho_periods)
 
 

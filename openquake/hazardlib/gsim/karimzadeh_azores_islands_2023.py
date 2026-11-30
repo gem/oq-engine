@@ -137,8 +137,7 @@ class Karimzadeh2023Azores(GMPE):
     REQUIRES_DISTANCES = {"rjb"}
     REQUIRES_SITES_PARAMETERS = set()
 
-    def __init__(self, **kwargs):
-        super().__init__(**kwargs)
+    def __init__(self):
         self.sigma_intra = {}
         self.tau_inter = {}
         self.phi_total = {}

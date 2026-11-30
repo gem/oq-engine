@@ -26,7 +26,7 @@ import numpy as np
 
 from openquake.baselib.general import CallableDict
 from openquake.hazardlib.gsim.base import GMPE, CoeffsTable, add_alias
-from openquake.hazardlib.gsim.abrahamson_2014 import get_epistemic_sigma
+from openquake.hazardlib.gsim.abrahamson_2014 import apply_nshm_shift
 from openquake.hazardlib import const
 from openquake.hazardlib.imt import PGA, PGV, SA
 from openquake.hazardlib.gsim.utils_usgs_basin_scaling import \
@@ -694,8 +694,8 @@ class ChiouYoungs2014(GMPE):
         
     def __init__(self, region='CAL', sigma_mu_epsilon=0.0, use_hw=True,
                  add_delta_c1=False, alpha_nm=1.0,
-                 stress_par_host=None, stress_par_target=None,
-                 source_function_tab=None, delta_gamma_tab=None,
+                 stress_par_host='', stress_par_target='',
+                 source_function_tab='', delta_gamma_tab='',
                  usgs_basin_scaling=False, cybershake_basin_adj=False):
 
         # set region
@@ -722,8 +722,8 @@ class ChiouYoungs2014(GMPE):
         # - S2FS            param
         # - S2RS            param
         # - chi             i.e. χFS2RS in equation 6
-        if source_function_tab is not None:
-            assert stress_par_host is not None and stress_par_target is not None
+        if source_function_tab:
+            assert stress_par_host != '' and stress_par_target != ''
             with open(source_function_tab, encoding='utf8') as f:
                 tmp = f.read()
             self.conf['source_function_table'] = CoeffsTable(
@@ -737,7 +737,7 @@ class ChiouYoungs2014(GMPE):
         # - c1              param
         # - c2              param
         # - c3              param
-        if delta_gamma_tab is not None:
+        if delta_gamma_tab:
             with open(delta_gamma_tab, encoding='utf8') as f:
                 tmp = f.read()
             self.conf['delta_gamma_tab'] = CoeffsTable(sa_damping=5, table=tmp)
@@ -753,12 +753,15 @@ class ChiouYoungs2014(GMPE):
         if not hasattr(self, "COEFFS_EMME"):
             self.COEFFS_EMME = False
 
-    def compute(self, ctx: np.recarray, imts, mean, sig, tau, phi):
+    apply_adj = apply_nshm_shift
+
+    def compute_adj(self, ctx: np.recarray, imts, mean_stds):
         """
         See :meth:`superclass method
         <.base.GroundShakingIntensityModel.compute>`
         for spec of input and result values.
         """
+        mean, sig, tau, phi = mean_stds
         # Reference to page 1144, PSA might need PGA value
         self.conf['imt'] = PGA()
         pga_mean, pga_sig, pga_tau, pga_phi = get_mean_stddevs(
@@ -772,7 +775,6 @@ class ChiouYoungs2014(GMPE):
 
             if repr(imt) == "PGA":
                 mean[m] = pga_mean
-                mean[m] += (self.sigma_mu_epsilon*get_epistemic_sigma(ctx))
                 sig[m], tau[m], phi[m] = pga_sig, pga_tau, pga_phi
             
             else:
@@ -789,9 +791,9 @@ class ChiouYoungs2014(GMPE):
                     if repr(imt).startswith("SA") and imt.period <= 0.3 and \
                         not self.COEFFS_EMME else imt_mean
                 
-                mean[m] += (self.sigma_mu_epsilon*get_epistemic_sigma(ctx))
 
                 sig[m], tau[m], phi[m] = imt_sig, imt_tau, imt_phi
+        return {}
 
     #: Coefficient tables are constructed from values in tables 1 - 5
     COEFFS = CoeffsTable(sa_damping=5, table="""\

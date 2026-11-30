@@ -1968,12 +1968,9 @@ class OqParam(valid.ParamSet):
 
         imts = self.get_imts()
         for gsim in gsims:
-            params = getattr(gsim, 'params', {})
             ok_imts = {cls.__name__ for cls in gsim.
                     DEFINED_FOR_INTENSITY_MEASURE_TYPES}
-            if 'conditional_gmpe' in params:
-                ok_imts |= set(params['conditional_gmpe'])
-            elif hasattr(gsim, 'gmpe'):
+            if hasattr(gsim, 'gmpe'):
                 ok_imts |= {cls.__name__ for cls in gsim.gmpe.
                         DEFINED_FOR_INTENSITY_MEASURE_TYPES}
             if ok_imts:
@@ -2156,6 +2153,11 @@ class OqParam(valid.ParamSet):
             # computed by two GMPEs, Youd and Zang, Zhao
             if imt.startswith(('AvgSA', 'PGA', 'PGV', 'SA', 'MMI', 'LSD')):
                 pass  # ground shaking IMT
+            elif (imt == 'JMA' and
+                  self.calculation_mode == 'scenario_damage' and
+                  self.inputs.get('gmfs')):
+                # Preserve native JMA for damage from imported shaking only.
+                pass
             else:
                 raise ValueError(f'The risk functions contain {imt} which is '
                                  f'not in the secondary IMTs {seco_imts}')

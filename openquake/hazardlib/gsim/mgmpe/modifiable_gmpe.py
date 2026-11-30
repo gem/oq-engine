@@ -20,12 +20,18 @@ Module :mod:`openquake.hazardlib.mgmpe.modifiable_gmpe` implements
 :class:`~openquake.hazardlib.mgmpe.ModifiableGMPE`
 """
 
-import toml
+from dataclasses import dataclass, replace
+from functools import partial
+from inspect import signature
+from typing import Callable
+
 import numpy as np
-from openquake.hazardlib.imt import PGA
+from openquake.hazardlib.imt import PGA, from_string
 from openquake.hazardlib.gsim.base import GMPE, registry, CoeffsTable
 from openquake.hazardlib.const import StdDev
-from openquake.hazardlib.imt import from_string
+from openquake.hazardlib.gsim.backbone import dump_gsim_toml
+from openquake.hazardlib.gsim.mgmpe.conditional_gmpe import (
+    ConditionalGMPE, compute_imts_subset as compute_imts_subset)
 
 # Site terms imports
 from openquake.hazardlib.gsim.mgmpe.nrcan15_site_term import (
@@ -53,196 +59,26 @@ from openquake.hazardlib.gsim.mgmpe.hashash2020 import (
     hashash2020_non_linear_scaling)
 
 
-# Per-adjustment extra ctx and model requirements
-ADJUSTMENT_REQUIREMENTS = {
-    'ba08_site_term': {
-        'sites': {'vs30'},
-        'rupture': {'rake'},
-        'distances': {'rjb'},
-    },
-    'bssa14_site_term': {
-        'sites': {'vs30'},
-        'rupture': {'rake'},
-        'distances': {'rjb'},
-    },
-    'cy14_site_term': {'sites': {'vs30'}},
-    'nrcan15_site_term': {'sites': {'vs30'}},
-    'ceus2020_site_term': {'sites': {'vs30'}},
-    'cb14_basin_term': {'sites': {'z2pt5'}},
-    'm9_basin_term': {'sites': {'z2pt5'}},
-    'add_between_within_stds': {
-        'stddev_types': {StdDev.TOTAL,
-                         StdDev.INTRA_EVENT,
-                         StdDev.INTER_EVENT},
-    },
-    **swiss_amplification.ADJUSTMENT_REQUIREMENTS,
-    'set_between_epsilon': {
-        'requires_gmpe_stddev': StdDev.INTER_EVENT,
-    },
-    'set_total_std_as_tau_plus_delta': {
-        'requires_gmpe_stddev': StdDev.INTER_EVENT,
-    },
-}
-
-
-# ############## HANDLER FUNCTIONS FOR CONDITIONAL GMPES ################ #
-
-
-def compute_imts_subset(gmpe, imts, imts_comp, ctx_copy, mean, sig, tau, phi):
-    """
-    Compute mean and sigms only for the required imts, and then assign them
-    to their correct positions in the original mean, sig, tau and phi arrays.
-
-    In the context of conditional GMPEs, it is used to compute the means and
-    sigmas for the IMTs required for the conditional models using the
-    underlying GMPE the predictions will be conditioned upon.
-
-    NOTE: This function is also used in the indirect AvgSA GMPE classes to
-    compute the non-AvgSA IMTs (in the case that non-AvgSA IMTs have been
-    specified in the job file and the user wishes to use the specified GMPE
-    to also compute predictions for these IMTs too in a single calculation).
-    """
-    # Need to map original order of IMTs for reordering
-    imts_map = {imt: i for i, imt in enumerate(imts)}
-
-    # Compute the original mean and std devs for required IMTs
-    shp = (len(imts_comp), len(ctx_copy))
-    mean_t, sig_t, tau_t, phi_t = (
-        np.zeros(shp), np.zeros(shp), np.zeros(shp), np.zeros(shp))
-    gmpe.compute(
-        ctx_copy, imts_comp, mean_t, sig_t, tau_t, phi_t)
-    
-    # For instance in test case_90 one has
-    # imts_map = {PGA: 0, PGV: 1, IA: 2, SA(0.2): 3, SA(1.0): 4}
-    # and imts_base = {SA(1.0), SA(0.2), PGA}
-    # then `m` takes the values [4, 3, 0] for `idx` in [0, 1, 2]
-    for idx, imt in enumerate(imts_comp):
-        m = imts_map[imt]
-        mean[m] = mean_t[idx]
-        sig[m] = sig_t[idx]
-        tau[m] = tau_t[idx]
-        phi[m] = phi_t[idx]
-
-
-def conditional_gmpe_compute(self, imts, ctx_copy, mean, sig, tau, phi):
-    """
-    This function:
-        1) Compute the means and standard deviations for the IMTs
-           required by the conditional GMPEs.
-        2) Compute the means and standard deviations for the other IMTs
-    """
-    # Compute the means and std devs for IMTs required by conditional GMPEs
-    imts_req = self.imts_req
-    sh = (len(imts_req), len(ctx_copy))
-    mean_b, sig_b, tau_b, phi_b = (
-        np.zeros(sh), np.zeros(sh), np.zeros(sh), np.zeros(sh))
-    self.gmpe.compute(ctx_copy, imts_req, mean_b, sig_b, tau_b, phi_b)
-
-    # Store them for use in conditional GMPE(s) later
-    preds = self.params["conditional_gmpe"]["base_preds"] = {
-               imt.string: {} for imt in imts_req}  # imt -> stat -> array
-    for i, imt in enumerate(imts_req):
-        preds[imt.string]["mean"] = mean_b[i]
-        preds[imt.string]["sig"] = sig_b[i]
-        preds[imt.string]["tau"] = tau_b[i]
-        preds[imt.string]["phi"] = phi_b[i]
-        
-    # Might need underlying GSIM within conditional GMPEs compute method
-    # if has ctx-dependent conditioning periods
-    preds["base"] = self.gmpe
-
-    # Now get the IMTs we wish to compute using the underlying GSIM
-    imt_names = {imt.__name__ for imt in
-                self.gmpe.DEFINED_FOR_INTENSITY_MEASURE_TYPES}
-    imts_base = {imt for imt in imts if imt.name in imt_names}
-
-    # NOTE: 'imts_base' can be empty if all IMTs in job file will be
-    # computed using conditional GMPEs (e.g. classical/case_09 test
-    # where only IA from Macedo 2019 is required). In this case the
-    # the means and std devs will be returned as zeroed arrays
-    if imts_base:
-        compute_imts_subset(
-            self.gmpe, imts, imts_base, ctx_copy, mean, sig, tau, phi)
-    
-
-def conditional_gmpe(ctx, imt, me, si, ta, ph, **kwargs):
-    """
-    This function applies a conditional GMPE for the computing of the
-    ground-motion for the given intensity measure type.
-    """
-    # Get the conditional GMPE per IMT
-    conditional_gmpes = {k: v for k, v in kwargs.items() if k != "base_preds"}
-
-    # Get predictions per IMT required by the conditional GMPEs
-    base_preds = kwargs.get('base_preds')
-    
-    # If the imt is requested from a conditional gmpe... 
-    if imt.string in conditional_gmpes: 
-
-        # Get the conditional GMM specified for the given IMT
-        cond = conditional_gmpes[imt.string]["gsim"]
-
-        # Check that conditional GMPE supports the IMT we want to use it for
-        imt_names = {func.__name__ for func in cond.
-                     DEFINED_FOR_INTENSITY_MEASURE_TYPES}
-        if imt.name not in imt_names:
-            raise ValueError(
-                f"{cond.__class__.__name__} does not support {imt}")
-
-        # Check that we have required predictions from the underlying GMM
-        # for use in the conditional GMM
-        cond_imts = [imt_cond.string for imt_cond in cond.REQUIRES_IMTS]
-        missing = [imt_req for imt_req in cond_imts
-                   if imt_req not in base_preds]
-        if missing:
-            raise ValueError(
-                f"To use {cond.__class__.__name__} for the calculation "
-                f"of {imt}, the user must provide a GMM which is defined for "
-                f"the following IMTS: {cond_imts} (Missing = {missing})")
-
-        # Compute mean and sigma for IMT conditioned
-        me_c, sig_c, tau_c, phi_c = cond.compute(ctx, base_preds)
-
-        # Assign the mean and sigma of the conditioned GMPE
-        me[:] = me_c
-        si[:] = sig_c
-        ta[:] = tau_c
-        ph[:] = phi_c
-
-
-# ################ SITE TERMS AND BASIN TERMS ################## #
-
-
-SITE_TERMS = ["cy14_site_term",
-              "ba08_site_term",
-              "bssa14_site_term",
-              "nrcan15_site_term",
-              "ceus2020_site_term"]
-
-
-def nrcan15_site_term(ctx, imt, me, si, ta, ph, kind):
+def nrcan15_site_term(ctx, imt, mean_stds, kind):
     """
     This function adds the NRCan15 site term to GMMs requiring it
     """
     C = NRCan15SiteTerm.COEFFS_BA08[imt]
     C2 = NRCan15SiteTerm.COEFFS_AB06r[imt]
-    exp_mean = np.exp(me)
+    exp_mean = np.exp(mean_stds[0])
     fa = BA08_AB06(kind, C, C2, ctx.vs30, imt, exp_mean)
-    me[:] = np.log(exp_mean * fa)
+    mean_stds[0][:] = np.log(exp_mean * fa)
 
 
-def ceus2020_site_term(
-        ctx, imt, me, si, ta, phi, wimp, ref_vs30, ref_pga, usgs=False):
+@dataclass(frozen=True)
+class CEUS2020SiteTerm:
     """
-    This function adds the Stewart et al. (2020; EQS) site term that uses as
-    a reference 760 m/s.
+    Apply the Stewart et al. (2020; EQS) site term referenced to 760 m/s.
 
     :param wimp:
         The 'wimp' factor in eq. 5 of Stewart et al. (2020)
     :param ref_vs30:
         The reference Vs30 value
-    :param ref_pga:
-        The reference PGA value computed for a vs30 corresponding to `ref_vs30`
     :param usgs:
         If True, use the US 2023 NSHM variant of the site term: the USGS
         F760 coefficients in the linear Stewart et al. (2020) scaling AND
@@ -252,157 +88,127 @@ def ceus2020_site_term(
         1.0 g adopted by the US 2023 NSHM revisions in Powers et al.
         (Earthquake Spectra, 2026)).
     """
-    if not hasattr(ref_pga, '__len__'):
-        ref_pga = np.array([ref_pga])
-    assert len(ref_pga) == len(ctx.vs30)
+    wimp: float
+    ref_vs30: float
+    usgs: bool = False
 
-    # Compute the linear term
-    slin = stewart2020_linear_scaling(imt, ctx.vs30, wimp, usgs)
+    def bind_reference_pga(self, gmpe, ctx):
+        """Bind reference PGA once for all IMTs at these sites."""
+        # CEUS uses its own reference Vs30 for PGA, independently of
+        # the reference Vs30 used for the other backbone predictions.
+        rock = ctx.copy()
+        rock.vs30 = self.ref_vs30
+        ref = np.zeros((4, 1, len(ctx)))
+        gmpe.compute(rock, (PGA(),), *ref)
+        return partial(self.apply, ref_pga=np.exp(ref[0, 0]))
 
-    # Compute the nonlinear term
-    snlin = hashash2020_non_linear_scaling(
-        imt, ctx.vs30, ref_pga, ref_vs30, usgs=usgs)
-
-    # Final mean
-    me[:] += (slin + snlin)
-
-
-def ceus2020_setup(gmpe, ctx, params, n_sites):
-    """
-    Compute the reference PGA (natural log) at the CEUS2020 reference Vs30
-    using the underlying GMPE, needed by the CEUS2020 site term
-    """
-    ref = np.zeros((1, n_sites))
-    tmp = np.zeros((1, n_sites))
-
-    tctx = ctx.copy()
-    ref_vs30 = params['ceus2020_site_term']['ref_vs30']
-    tctx.vs30 = np.ones_like(tctx.vs30) * ref_vs30
-    timt = (PGA(),)
-
-    gmpe.compute(tctx, timt, ref, tmp, tmp, tmp)
-
-    return np.squeeze(ref)
+    def apply(self, ctx, imt, mean_stds, ref_pga):
+        """Add linear and nonlinear site terms to the mean."""
+        slin = stewart2020_linear_scaling(imt, ctx.vs30, self.wimp, self.usgs)
+        snlin = hashash2020_non_linear_scaling(
+            imt, ctx.vs30, ref_pga, self.ref_vs30, usgs=self.usgs)
+        mean_stds[0][:] += slin + snlin
 
 
-def cy14_site_term(ctx, imt, me, si, ta, phi):
+def cy14_site_term(ctx, imt, mean_stds):
     """
     This function adds the CY14 site term to GMMs requiring it.
     """
     C = ChiouYoungs2014.COEFFS[imt]
-    fa = _get_cy14_site_term(C, ctx.vs30, me)  # Ref mean must be in nat log
-    me[:] += fa
+    # The reference mean must be in natural log units.
+    fa = _get_cy14_site_term(C, ctx.vs30, mean_stds[0])
+    mean_stds[0][:] += fa
 
 
-def ba08_site_term(ctx, imt, me, si, ta, phi):
+def ba08_site_term(ctx, imt, mean_stds):
     """
     This function adds the BA08 site term to GMMs requiring it.
     """
-    me[:] += _get_ba08_site_term(imt, ctx)
+    mean_stds[0][:] += _get_ba08_site_term(imt, ctx)
 
 
-def bssa14_site_term(ctx, imt, me, si, ta, phi):
+def bssa14_site_term(ctx, imt, mean_stds):
     """
     This function adds the BSSA14 site term to GMMs requiring it.
     """
-    me[:] += _get_bssa14_site_term(imt, ctx)
+    mean_stds[0][:] += _get_bssa14_site_term(imt, ctx)
 
 
-def apply_swiss_amplification(ctx, imt, me, si, ta, ph):
+def apply_swiss_amplification(ctx, imt, mean_stds):
     """
     Adds the Swiss amplfactor to the log mean.
     """
-    me[:] += ctx.amplfactor
+    mean_stds[0][:] += ctx.amplfactor
 
 
-def apply_swiss_amplification_sa(ctx, imt, me, si, ta, ph):
+def apply_swiss_amplification_sa(ctx, imt, mean_stds):
     """
     Legacy Swiss SA amplification at 0.3 and 0.6 s with intra-event correction.
     """
-    swiss_amplification._apply_swiss_amplification_sa(
-        ctx, imt, me, si, ta, ph)
+    swiss_amplification._apply_swiss_amplification_sa(ctx, imt, *mean_stds)
 
 
 def apply_swiss_site_specific_amplification_sa(
-        ctx, imt, me, si, ta, ph,
+        ctx, imt, mean_stds,
         periods=swiss_amplification.SWISS_SITE_SPECIFIC_PERIODS):
     """
     Applies supplied natural-log site corrections at selected SA periods.
     """
     swiss_amplification._apply_swiss_site_specific_amplification_sa(
-        ctx, imt, me, si, ta, ph, periods)
+        ctx, imt, *mean_stds, periods)
 
 
-def cb14_basin_term(ctx, imt, me, si, ta, phi):
+def cb14_basin_term(ctx, imt, mean_stds):
     """
     This function adds the CB14 basin term to GMMs requiring it.
     """
-    me[:] += _get_cb14_basin_term(imt, ctx)
+    mean_stds[0][:] += _get_cb14_basin_term(imt, ctx)
 
 
-def m9_basin_term(ctx, imt, me, si, ta, phi):
+def m9_basin_term(ctx, imt, mean_stds):
     """
     This function applies the M9 basin adjustment
     """
-    me = _apply_m9_basin_term(ctx, imt, me)
+    _apply_m9_basin_term(ctx, imt, mean_stds[0])
 
 
 # ################ FUNCTIONS MODIFYING mean_stds ################## #
 
 
-IMT_DEPENDENT_ADJ = ["set_scale_median_vector",
-                     "set_scale_total_sigma_vector",
-                     "set_fixed_total_sigma"]
-
-
-def sigma_model_alatik2015(ctx, imt, me, si, ta, ph,
+def sigma_model_alatik2015(ctx, imt, mean_stds,
                            ergodic, tau_model, phi_ss_coetab, tau_coetab):
     """
     This function uses the sigma model of Al Atik (2015) as the standard
     deviation of a specified GMPE
     """
+    _, sig, out_tau, out_phi = mean_stds
     phi = get_phi_ss(imt, ctx.mag, phi_ss_coetab)
     if ergodic:
         phi_s2s = get_stewart_2019_phis2s(imt, ctx.vs30)
         phi = np.sqrt(phi ** 2. + phi_s2s ** 2.)
     tau = TAU_EXECUTION[tau_model](imt, ctx.mag, tau_coetab)
-    si[:] = np.sqrt(tau ** 2. + phi ** 2.)
-    ta[:] = tau
-    ph[:] = phi
+    sig[:] = np.sqrt(tau ** 2. + phi ** 2.)
+    out_tau[:] = tau
+    out_phi[:] = phi
 
 
-def alatik2015_setup(params):
+def alatik2015_setup(ergodic=True, tau_model="global", phi_model="global",
+                    tau_quantile=None, phi_ss_quantile=None):
     """
-    Resolve tau and phi_ss coefficient tables for sigma_model_alatik2015
-    from the user-supplied params, filling in defaults for ergodic,
-    tau_model and phi_model.
+    Resolve tau and single-station phi coefficient tables at the requested
+    quantiles for the Al Atik (2015) sigma model.
     """
-    key = 'sigma_model_alatik2015'
-
-    # Phi S2SS and ergodic param
-    # params[key]['phi_s2ss'] = None
-    params[key]['ergodic'] = params[key].get("ergodic", True)
-
-    # Tau
-    tau_model = params[key].get("tau_model", "global")
-    if "tau_model" not in params:
-        params[key]['tau_model'] = tau_model
-    tau_quantile = params[key].get("tau_quantile", None)
-    params[key]['tau_coetab'] = get_tau_at_quantile(
-        TAU_SETUP[tau_model]["MEAN"],
-        TAU_SETUP[tau_model]["STD"],
-        tau_quantile)  # NB: this a dict an not a CoeffsTable :-/
-
-    # Phi SS
-    phi_model = params[key].get("phi_model", "global")
-    if "phi_model" in params:
-        del params[key]["phi_model"]
-    phi_ss_quantile = params[key].get("phi_ss_quantile", None)
-    params[key]['phi_ss_coetab'] = get_phi_ss_at_quantile(
-        PHI_SETUP[phi_model], phi_ss_quantile)
+    tau = TAU_SETUP[tau_model]
+    # Tau coefficients are a dict, while phi uses a CoeffsTable.
+    options = dict(
+        ergodic=ergodic, tau_model=tau_model,
+        tau_coetab=get_tau_at_quantile(tau["MEAN"], tau["STD"], tau_quantile),
+        phi_ss_coetab=get_phi_ss_at_quantile(
+            PHI_SETUP[phi_model], phi_ss_quantile))
+    return options, ('vs30',) if ergodic else ()
 
 
-def add_between_within_stds(ctx, imt, me, si, ta, ph, with_betw_ratio):
+def add_between_within_stds(ctx, imt, mean_stds, with_betw_ratio):
     """
     This adds the between and within standard deviations to a model which has
     only the total standard deviation. This function requires a ratio between
@@ -411,216 +217,81 @@ def add_between_within_stds(ctx, imt, me, si, ta, ph, with_betw_ratio):
     :param with_betw_ratio:
         The ratio between the within and between-event standard deviations
     """
-    ta[:] = (si**2 / (1 + with_betw_ratio**2))**0.5
-    ph[:] = with_betw_ratio * ta
+    _, sig, tau, phi = mean_stds
+    tau[:] = (sig**2 / (1 + with_betw_ratio**2))**0.5
+    phi[:] = with_betw_ratio * tau
 
 
-def set_between_epsilon(ctx, imt, me, si, ta, ph, epsilon_tau):
+def set_between_epsilon(ctx, imt, mean_stds, epsilon_tau):
     """
     :param epsilon_tau:
         the epsilon value used to constrain the between event variability
     """
+    mean, sig, tau, phi = mean_stds
     # index for the between event standard deviation
-    me[:] += epsilon_tau * ta
+    mean[:] += epsilon_tau * tau
 
     # set between event variability to 0
-    ta[:] = 0
+    tau[:] = 0
 
     # set total variability equal to the within-event one
-    si[:] = ph
+    sig[:] = phi
 
 
-def set_scale_median_scalar(ctx, imt, me, si, ta, ph, scaling_factor):
-    """
-    :param scaling_factor:
-        Simple scaling factor (in linear space) to increase/decrease median
-        ground motion, which applies to all IMTs
-    """
-    me[:] += np.log(scaling_factor)
+def scale_median(ctx, imt, mean_stds, scaling_factor):
+    """Scale the median in linear space by a scalar or IMT-dependent factor."""
+    if isinstance(scaling_factor, CoeffsTable):
+        scaling_factor = scaling_factor[imt]["scaling_factor"]
+    mean_stds[0][:] += np.log(scaling_factor)
 
 
-def set_scale_median_vector(ctx, imt, me, si, ta, ph, scaling_factor):
-    """
-    :param scaling_factor:
-        IMT-dependent median scaling factors (in linear space) as
-        a CoeffsTable
-    """
-    me[:] += np.log(scaling_factor[imt]["scaling_factor"])
+def scale_total_sigma(ctx, imt, mean_stds, scaling_factor):
+    """Scale total sigma by a scalar or IMT-dependent factor."""
+    _, sig, _, _ = mean_stds
+    if isinstance(scaling_factor, CoeffsTable):
+        scaling_factor = scaling_factor[imt]["scaling_factor"]
+    sig[:] *= scaling_factor
 
 
-def set_scale_total_sigma_scalar(ctx, imt, me, si, ta, ph, scaling_factor):
-    """
-    Scale the total standard deviations by a constant scalar factor
-    :param scaling_factor:
-        Factor to scale the standard deviations
-    """
-    si[:] *= scaling_factor
-
-
-def set_scale_total_sigma_vector(ctx, imt, me, si, ta, ph, scaling_factor):
-    """
-    Scale the total standard deviations by a IMT-dependent scalar factor
-    :param scaling_factor:
-        IMT-dependent total standard deviation scaling factors as a
-        CoeffsTable
-    """
-    si[:] *= scaling_factor[imt]["scaling_factor"]
-
-
-def set_fixed_total_sigma(ctx, imt, me, si, ta, ph, total_sigma):
+def set_fixed_total_sigma(ctx, imt, mean_stds, total_sigma):
     """
     Sets the total standard deviations to a fixed value per IMT
     :param total_sigma:
         IMT-dependent total standard deviation as a CoeffsTable
     """
-    si[:] = total_sigma[imt]["total_sigma"]
+    _, sig, _, _ = mean_stds
+    sig[:] = total_sigma[imt]["total_sigma"]
 
 
-def add_delta_to_total_std_scalar(ctx, imt, me, si, ta, ph, delta):
-    """
-    :param delta:
-        A delta e.g. a phi S2S to be removed from total GMM sigma
-        across all IMTs (IMT-constant)
-    """
-    # First check if adjusted sigma would be negative
-    new_sig = np.sqrt(si**2 + np.sign(delta) * delta**2)
-    if np.any(np.isnan(new_sig)):
+def _std_with_delta(std, delta, name, imt):
+    # A negative delta subtracts variance in quadrature.
+    variance = std**2 + np.sign(delta) * delta**2
+    if np.any(variance < 0) or np.any(np.isnan(variance)):
         raise ValueError(
-            f"delta={delta} produces a negative GMM (total) sigma - "
-            f"minimum GMM sigma would be {new_sig.min():.6f}"
-        )
-
-    # Adjust sigma
-    si[:] = new_sig
+            f"delta={delta} gives invalid {name} variance for {imt} "
+            f"(minimum {variance.min():.6f})")
+    return np.sqrt(variance)
 
 
-def add_delta_to_tau_std_scalar(ctx, imt, me, si, ta, ph, delta):
-    """
-    :param delta:
-        A delta to be applied to tau across all IMTs (IMT-constant)
-    """
-    # First check if adjusted tau would be negative
-    new_tau = np.sqrt(ta**2 + np.sign(delta) * delta**2)
-    if np.any(np.isnan(new_tau)):
-        raise ValueError(
-            f"delta={delta} produces a negative tau - "
-            f"minimum tau would be {new_tau.min():.3f}"
-        )
-
-    # Adjust tau
-    ta[:] = new_tau
-
-    # Need to adjust total sig too after adjusting tau
-    si[:] = np.sqrt(ta**2 + ph**2)
+def add_delta_to_std(component, name, ctx, imt, mean_stds, delta):
+    """Add or remove a standard deviation component in quadrature."""
+    _, sig, tau, phi = mean_stds
+    if isinstance(delta, dict):
+        delta = delta[imt.string]
+    target = mean_stds[component]
+    target[:] = _std_with_delta(target, delta, name, imt)
+    # Rebuild total sigma when a between- or within-event component changes.
+    if component != 1:
+        sig[:] = np.sqrt(tau**2 + phi**2)
 
 
-def add_delta_to_phi_std_scalar(ctx, imt, me, si, ta, ph, delta):
-    """
-    :param delta:
-        A delta to be applied to phi across all IMTs (IMT-constant)
-    """
-    # First check if adjusted phi would be negative
-    new_phi = np.sqrt(ph**2 + np.sign(delta) * delta**2)
-    if np.any(np.isnan(new_phi)):
-        raise ValueError(
-            f"delta={delta} produces a negative phi - "
-            f"minimum phi would be {new_phi.min():.3f}"
-        )
-
-    # Adjust phi
-    ph[:] = new_phi
-
-    # Need to adjust total sig too after adjusting phi
-    si[:] = np.sqrt(ta**2 + ph**2)
-
-
-def add_delta_to_total_std_vector(ctx, imt, me, si, ta, ph, delta):
-    """
-    :param delta:
-        A dictionary of IMT-dependent deltas to be applied to total GMM
-        sigma for a given IMT. 
-    """
-    # First check if adjusted sigma would be negative for given IMT
-    sig_delta = delta[imt.string]
-    new_sig = np.sqrt(si**2 + np.sign(sig_delta) * sig_delta**2)
-    if np.any(np.isnan(new_sig)):
-        raise ValueError(
-            f"delta={sig_delta} for {imt} produces a negative total sigma "
-            f"- minimum sigma for {imt} would be {new_sig.min():.6f}"
-        )
-
-    # Adjust total sigma for given IMT
-    si[:] = new_sig
-
-
-def add_delta_to_tau_std_vector(ctx, imt, me, si, ta, ph, delta):
-    """
-    :param delta:
-        A dictionary of IMT-dependent deltas to be applied to tau for
-        a given IMT.
-    """
-    # First check if adjusted tau would be negative for given IMT
-    delta = delta[imt.string]
-    new_tau = np.sqrt(ta**2 + np.sign(delta) * delta**2)
-    if np.any(np.isnan(new_tau)):
-        raise ValueError(
-            f"delta={delta} for {imt} produces a negative tau - "
-            f"minimum tau for {imt} would be {new_tau.min():.3f}"
-        )
-
-    # Adjust tau for given IMT
-    ta[:] = new_tau
-
-    # Need to adjust total sig too after adjusting tau for given IMT
-    si[:] = np.sqrt(ta**2 + ph**2)
-
-
-def add_delta_to_phi_std_vector(ctx, imt, me, si, ta, ph, delta):
-    """
-    :param delta:
-        A dictionary of IMT-dependent deltas to be applied to phi for
-        a given IMT.
-    """
-    # First check if adjusted phi would be negative for given IMT
-    delta = delta[imt.string]
-    new_phi = np.sqrt(ph**2 + np.sign(delta) * delta**2)
-    if np.any(np.isnan(new_phi)):
-        raise ValueError(
-            f"delta={delta} for {imt} produces a negative phi - "
-            f"minimum phi for {imt} would be {new_phi.min():.3f}"
-        )
-
-    # Adjust phi for given IMT
-    ph[:] = new_phi
-
-    # Need to adjust total sig too after adjusting phi for given IMT
-    si[:] = np.sqrt(ta**2 + ph**2)
-
-
-def set_total_std_as_tau_plus_delta(ctx, imt, me, si, ta, ph, delta):
+def set_total_std_as_tau_plus_delta(ctx, imt, mean_stds, delta):
     """
     :param delta:
         A delta std e.g. a phi SS to be combined with between std, tau.
     """
-    si[:] = (ta[2]**2 + np.sign(delta) * delta**2)**0.5
-
-
-# ################ FUNCTIONS FOR SETUP ################## #
-
-
-def set_ref_ctx(ctx, params):
-    """
-    Return a ctx with vs30 replaced by a rock reference Vs30 when a site
-    term is specified or the original ctx unchanged if no site term is
-    configured.
-    """
-    if not any(sm in params for sm in SITE_TERMS):
-        return ctx
-    ctx_copy = ctx.copy()
-    rock_vs30 = 1130. if 'cy14_site_term' in params else 760.
-    ctx_copy.vs30 = np.full_like(ctx.vs30, rock_vs30)  # rock
-
-    return ctx_copy
+    _, sig, tau, _ = mean_stds
+    sig[:] = _std_with_delta(tau, delta, "tau", imt)
 
 
 def _dict_to_coeffs_table(input_dict, name):
@@ -632,49 +303,168 @@ def _dict_to_coeffs_table(input_dict, name):
     return {name: CoeffsTable.fromdict(coeff_dict)}
 
 
-def init_underlying_gmpes(cond_gmpe_by_imt):
+@dataclass(frozen=True)
+class Adjustment:
     """
-    :param cond_gmpe_by_imt: dictionary describing a conditional GMPE
-    """
-    # NB: in classical/case_90 cond_gmpe_by_imt is the dictionary
-    # {'IA': {'gmpe': {'MacedoEtAl2019SInter': {'region': 'Japan'}}},
-    #  'PGV': {'gmpe': {'AbrahamsonBhasin2020PGA': {}}}}
+    Configuration for a function that updates computed predictions.
 
-    # Get each conditional GMM's required IMTs and also instantiate them
-    imts_req = set()
-    for imt in cond_gmpe_by_imt:
-        if imt == "base_preds":
+    For example, bind a median scaling factor for each IMT::
+
+        spec = ADJUSTMENTS['set_scale_median_vector']
+        adj = spec.bind(
+            {'scaling_factor': {'PGA': 1.2, 'SA(1.0)': 1.1}})
+        adj.apply(ctx, imts, mean_stds)
+
+    ``bind`` converts the factors to a coefficient table. The bound
+    function uses the factor for ``imt`` to update its log mean in place.
+    The configured adjustment also records the required site parameters.
+    """
+
+    apply_imt: Callable
+    site_params: tuple = ()
+    rup_params: tuple = ()
+    dist_params: tuple = ()
+    requires_stddevs: tuple = ()
+    provides_stddevs: tuple = ()
+    advertise_stddevs: bool = True
+    coefficients: str = ''
+    prepare: Callable | None = None
+    rock_vs30: float = 0.
+    branch_scaling: bool = False
+
+    def bind(self, options):
+        """Prepare coefficients and bind configuration before computation."""
+        site_params = self.site_params
+        # Resolve arguments and option-dependent site fields once, before
+        # applying the adjustment across IMTs.
+        if self.prepare is not None:
+            options, required = self.prepare(**options)
+            site_params += required
+        coefficients = options.get(self.coefficients)
+        if self.coefficients and isinstance(coefficients, dict):
+            table = _dict_to_coeffs_table(coefficients, self.coefficients)
+            options = {**options, **table}
+        signature(self.apply_imt).bind(
+            ctx=None, imt=None, mean_stds=None, **options)
+        return replace(self, apply_imt=partial(self.apply_imt, **options),
+                       site_params=site_params)
+
+    def apply(self, ctx, imts, mean_stds):
+        """Update the predictions for each IMT."""
+        for imt, ms in zip(imts, zip(*mean_stds)):
+            self.apply_imt(ctx, imt, ms)
+
+
+INTER = StdDev.INTER_EVENT
+INTRA = StdDev.INTRA_EVENT
+COMPONENTS = (INTER, INTRA)
+ALL_STDDEVS = (StdDev.TOTAL, *COMPONENTS)
+ADJUSTMENTS = {
+    'ba08_site_term': Adjustment(
+        ba08_site_term, site_params=('vs30',), rup_params=('rake',),
+        dist_params=('rjb',), rock_vs30=760.),
+    'bssa14_site_term': Adjustment(
+        bssa14_site_term, site_params=('vs30',), rup_params=('rake',),
+        dist_params=('rjb',), rock_vs30=760.),
+    'cy14_site_term': Adjustment(
+        cy14_site_term, site_params=('vs30',), rock_vs30=1130.),
+    'nrcan15_site_term': Adjustment(
+        nrcan15_site_term, site_params=('vs30',), rock_vs30=760.),
+    'cb14_basin_term': Adjustment(
+        cb14_basin_term, site_params=('vs30', 'z2pt5')),
+    'm9_basin_term': Adjustment(m9_basin_term, site_params=('z2pt5',)),
+    'apply_swiss_amplification': Adjustment(
+        apply_swiss_amplification, site_params=('amplfactor',)),
+    'apply_swiss_amplification_sa': Adjustment(
+        apply_swiss_amplification_sa, site_params=tuple(
+            field for period in (0.3, 0.6) for field in
+            swiss_amplification.SWISS_SITE_SPECIFIC_FIELDS[period])),
+    'apply_swiss_site_specific_amplification_sa': Adjustment(
+        apply_swiss_site_specific_amplification_sa, requires_stddevs=(INTER,),
+        prepare=swiss_amplification.prepare_site_specific),
+    'sigma_model_alatik2015': Adjustment(
+        sigma_model_alatik2015, rup_params=('mag',),
+        provides_stddevs=ALL_STDDEVS, advertise_stddevs=False,
+        prepare=alatik2015_setup),
+    'add_between_within_stds': Adjustment(
+        add_between_within_stds, provides_stddevs=ALL_STDDEVS),
+    'set_between_epsilon': Adjustment(
+        set_between_epsilon, requires_stddevs=COMPONENTS),
+    'set_total_std_as_tau_plus_delta': Adjustment(
+        set_total_std_as_tau_plus_delta, requires_stddevs=(INTER,)),
+    'set_scale_median_scalar': Adjustment(scale_median, branch_scaling=True),
+    'set_scale_median_vector': Adjustment(
+        scale_median, coefficients='scaling_factor', branch_scaling=True),
+    'set_scale_total_sigma_scalar': Adjustment(
+        scale_total_sigma, branch_scaling=True),
+    'set_scale_total_sigma_vector': Adjustment(
+        scale_total_sigma, coefficients='scaling_factor', branch_scaling=True),
+    'set_fixed_total_sigma': Adjustment(
+        set_fixed_total_sigma, coefficients='total_sigma'),
+}
+for _component, _name in enumerate(('total', 'tau', 'phi'), 1):
+    _requires = () if _name == 'total' else COMPONENTS
+    for _form in ('scalar', 'vector'):
+        ADJUSTMENTS[f'add_delta_to_{_name}_std_{_form}'] = Adjustment(
+            partial(add_delta_to_std, _component, _name),
+            requires_stddevs=_requires)
+
+
+def _build_adjustments(mgmpe, options):
+    gmpe = mgmpe.gmpe
+    if ('apply_swiss_amplification_sa' in options and
+            'apply_swiss_site_specific_amplification_sa' in options):
+        raise ValueError('Swiss and Swiss site-specific SA amplification '
+                         'cannot be applied together')
+
+    adjustments = []
+    available = mgmpe.DEFINED_FOR_STANDARD_DEVIATION_TYPES
+    for name, config in options.items():
+        if name == 'conditional_gmpe':
+            conditional = mgmpe.conditional_model = ConditionalGMPE(
+                gmpe, config)
+            mgmpe.DEFINED_FOR_INTENSITY_MEASURE_TYPES = conditional.imt_types
+            for model in conditional.models.values():
+                for attr in ('REQUIRES_SITES_PARAMETERS',
+                             'REQUIRES_RUPTURE_PARAMETERS',
+                             'REQUIRES_DISTANCES', 'REQUIRES_ATTRIBUTES'):
+                    required = getattr(mgmpe, attr) | getattr(model, attr)
+                    setattr(mgmpe, attr, required)
+            adjustments.append(conditional)
             continue
-
-        # Instantiate here and store for later
-        [(gmpe_name, kw)] = cond_gmpe_by_imt[imt]["gmpe"].items()
-        cond = registry[gmpe_name](**kw)
-        cond.from_mgmpe = True
-        if not hasattr(cond, "REQUIRES_IMTS"):
-            raise ValueError(f"{cond.__class__.__name__} lacks the "
-                             f"REQUIRES_IMTS attribute - this is "
-                             f"required for a conditional GMPE's "
-                             f"OpenQuake Engine implementation.")
-        if not cond.conditional:
-            raise ValueError(f"{cond.__class__.__name__} is not a "
-                             f"conditional GMPE - it cannot be used "
-                             f"in ModifiableGMPE as a GMPE to predict "
-                             f"conditioned ground-motions for {imt}.")
-
-        cond_gmpe_by_imt[imt]["gsim"] = cond
-
-        # Add each required IMT so we compute all using underlying GMM once
-        imts_req.update(cond.REQUIRES_IMTS)
-
-    return sorted(imts_req)
+        if name == 'ceus2020_site_term':
+            mgmpe.REQUIRES_SITES_PARAMETERS |= {'vs30'}
+            mgmpe.rock_vs30 = max(mgmpe.rock_vs30, 760.)
+            adjustments.append(CEUS2020SiteTerm(**config))
+            continue
+        try:
+            spec = ADJUSTMENTS[name]
+        except KeyError:
+            raise ValueError(f'Unknown {name!r} in ModifiableGMPE') from None
+        adj = spec.bind(config)
+        # All site terms share the backbone. CY14 uses 1130 m/s even when
+        # combined with site terms that ordinarily use 760 m/s.
+        mgmpe.rock_vs30 = max(mgmpe.rock_vs30, adj.rock_vs30)
+        for stddev in adj.requires_stddevs:
+            if stddev not in available:
+                raise ValueError(f'{gmpe} does not have {stddev} std '
+                                 f'when applying {name}')
+        provided = frozenset(adj.provides_stddevs)
+        available = available | provided
+        # Al Atik makes components available to the following adjustments.
+        # Preserve job-level with_betw_ratio behavior for total-only models.
+        if adj.advertise_stddevs:
+            mgmpe.DEFINED_FOR_STANDARD_DEVIATION_TYPES |= provided
+        mgmpe.REQUIRES_SITES_PARAMETERS |= set(adj.site_params)
+        mgmpe.REQUIRES_RUPTURE_PARAMETERS |= set(adj.rup_params)
+        mgmpe.REQUIRES_DISTANCES |= set(adj.dist_params)
+        adjustments.append(adj)
+    return tuple(adjustments)
 
 
 class ModifiableGMPE(GMPE):
-    """
-    This is a class to modify an underlying GMPE.
-    It should NEVER be instantiated directly; users should call
-    hazardlib.valid.modifiable_gmpe(gmpe, **kwargs) instead.
-    """
+    """Configure an underlying GMPE and an ordered sequence of adjustments."""
+
     REQUIRES_SITES_PARAMETERS = set()
     REQUIRES_DISTANCES = set()
     REQUIRES_RUPTURE_PARAMETERS = set()
@@ -684,100 +474,38 @@ class ModifiableGMPE(GMPE):
     DEFINED_FOR_TECTONIC_REGION_TYPE = ''
     DEFINED_FOR_REFERENCE_VELOCITY = None
 
-    def __init__(self, **kwargs):
-        # Create the original GMPE
-        _toml = toml.dumps(kwargs['gmpe'])
-        [(gmpe_name, kw)] = kwargs.pop('gmpe').items()
-        self.params = kwargs  # non-gmpe parameters
-        g = globals()
-        for k in self.params:
-            if k not in g:
-                raise ValueError('Unknown %r in ModifiableGMPE' % k)
+    central_key_exclusions = frozenset(
+        name for name, spec in ADJUSTMENTS.items() if spec.branch_scaling)
+
+    def __init__(self, gmpe, **options):
+        [(gmpe_name, kw)] = gmpe.items()
         self.gmpe = registry[gmpe_name](**kw)
-        self.gmpe._toml = _toml
+        self.gmpe._toml = dump_gsim_toml(gmpe)
         if hasattr(self.gmpe, 'gmpe_table'):
             self.gmpe_table = self.gmpe.gmpe_table
         self.set_parameters()
+        self.share_central = self.central_key_exclusions.issuperset(options)
+        self.conditional_model = None
+        self.rock_vs30 = 0.
+        self.adjustments = _build_adjustments(self, options)
 
-        self.REQUIRES_SITES_PARAMETERS |= (
-            swiss_amplification.get_site_parameters(self.params))
+    def compute_adj(self, ctx: np.recarray, imts, mean_stds):
+        """Compute the base predictions before applying output adjustments."""
+        if self.rock_vs30:
+            ctx = ctx.copy()
+            ctx.vs30 = self.rock_vs30
+        if self.conditional_model is not None:
+            return self.conditional_model.compute_base(ctx, imts, mean_stds)
+        self.gmpe.compute(ctx, imts, *mean_stds)
+        return {}
 
-        # Validate the underlying GMPE against per-adjustment requirements
-        for meth in self.params:
-            req_stddev = ADJUSTMENT_REQUIREMENTS.get(
-                meth, {}).get('requires_gmpe_stddev')
-            if (req_stddev is not None and req_stddev not in
-                    self.gmpe.DEFINED_FOR_STANDARD_DEVIATION_TYPES):
-                raise ValueError(
-                    f'{self.gmpe} does not have {req_stddev} std')
-
-        # Apply per-adjustment ctx and model requirements
-        for meth in self.params:
-            reqs = ADJUSTMENT_REQUIREMENTS.get(meth, {})
-            if 'gmpe_sites' in reqs:
-                self.gmpe.REQUIRES_SITES_PARAMETERS = reqs['gmpe_sites']
-            for sp in reqs.get('sites', ()):
-                if sp not in self.gmpe.REQUIRES_SITES_PARAMETERS:
-                    self.REQUIRES_SITES_PARAMETERS |= {sp}
-            for rp in reqs.get('rupture', ()):
-                if rp not in self.gmpe.REQUIRES_RUPTURE_PARAMETERS:
-                    self.REQUIRES_RUPTURE_PARAMETERS |= {rp}
-            for dp in reqs.get('distances', ()):
-                if dp not in self.gmpe.REQUIRES_DISTANCES:
-                    self.REQUIRES_DISTANCES |= {dp}
-            if 'stddev_types' in reqs:
-                self.DEFINED_FOR_STANDARD_DEVIATION_TYPES = (
-                    reqs['stddev_types'])
-
-        # Resolve tau and phi_ss coefficient tables for Al Atik (2015)
-        if 'sigma_model_alatik2015' in self.params:
-            alatik2015_setup(self.params)
-
-        # Set params
-        for key in self.params:
-            if key in IMT_DEPENDENT_ADJ:
-                # If the modification is period-dependent
-                for subkey in self.params[key]:
-                    if isinstance(self.params[key][subkey], dict):
-                        self.params[key] = _dict_to_coeffs_table(
-                            self.params[key][subkey], subkey)
-
-    def compute(self, ctx: np.recarray, imts, mean, sig, tau, phi):
-        """
-        See :meth:`superclass method
-        <.base.GroundShakingIntensityModel.compute>`
-        for spec of input and result values.
-        """
-        # Set reference Vs30 if required
-        ctx_copy = set_ref_ctx(ctx, self.params)
-
-        # If necessary, compute the means and std devs for the required
-        # IMTs that are not going to be calculated using conditional GMPEs 
-        if "conditional_gmpe" in self.params:
-            if not hasattr(self, 'imts_req'):
-                self.imts_req = init_underlying_gmpes(
-                    self.params["conditional_gmpe"])
-            conditional_gmpe_compute(self, imts, ctx_copy, mean, sig, tau, phi)
-        else:
-            # otherwise, compute the original mean and std devs for all IMTs
-            self.gmpe.compute(ctx_copy, imts, mean, sig, tau, phi)
-
-        # Compute reference PGA for the CEUS2020 site term
-        if 'ceus2020_site_term' in self.params:
-            ref = ceus2020_setup(self.gmpe, ctx, self.params, len(sig[0]))
-
-        # Apply sequentially the modifications
-        g = globals()
-        for methname, kw in self.params.items():
-
-            # CEUS 2020 site term needs ref PGA stored
-            if methname in ['ceus2020_site_term']:
-                kw['ref_pga'] = np.exp(ref)
-
-            # Conditional GMPEs
-            if methname in ["conditional_gmpe"]:
-                kw['base_preds'] = self.params["conditional_gmpe"]["base_preds"]
-                
-            for m, imt in enumerate(imts):
-                me, si, ta, ph = mean[m], sig[m], tau[m], phi[m]
-                g[methname](ctx, imt, me, si, ta, ph, **kw)
+    def apply_adj(self, ctx, imts, mean_stds, adj):
+        """Apply each adjustment to all its IMTs in declaration order."""
+        for adjustment in self.adjustments:
+            if isinstance(adjustment, CEUS2020SiteTerm):
+                adjustment = Adjustment(
+                    adjustment.bind_reference_pga(self.gmpe, ctx))
+            elif isinstance(adjustment, ConditionalGMPE):
+                adjustment = Adjustment(
+                    apply_imt=partial(adjustment.override_mean_stds, base=adj))
+            adjustment.apply(ctx, imts, mean_stds)
