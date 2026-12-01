@@ -29,7 +29,6 @@ from h5py._hl.group import Group
 from openquake.baselib.general import DictArray, AccumDict
 from openquake.baselib import hdf5, writers
 from openquake.baselib.general import decode
-from openquake.hazardlib.site import store_sitecol
 from openquake.commonlib import calc, util, datastore
 from openquake.calculators import base
 from openquake.calculators.views import view, text_table
@@ -145,7 +144,7 @@ def export_aelo_csv(key, dstore):
     # in AELO mode there is a single site and a single statistics, the mean
     assert key in ('hcurves', 'uhs')
     oq = dstore['oqparam']
-    sitecol = dstore.read_sitecol()
+    sitecol = dstore['sitecol']
     lon, lat = sitecol.lons[0], sitecol.lats[0]
     fname = hazard_name(dstore, (key, 'csv'), 'mean')
     comment = dstore.metadata
@@ -237,7 +236,7 @@ def export_hcurves_csv(ekey, dstore):
     oq = dstore['oqparam']
     info = get_info(dstore)
     R = len(base.get_weights(oq, dstore))
-    sitecol = dstore.read_sitecol()
+    sitecol = dstore['sitecol']
     sitemesh = get_sites(sitecol)
     key, kind, fmt = get_kkf(ekey)
     fnames = []
@@ -282,7 +281,7 @@ def export_hmaps_stats_csv(ekey, dstore):
     """
     key, fmt = ekey
     oq = dstore['oqparam']
-    sitecol = dstore.read_sitecol()
+    sitecol = dstore['sitecol']
     sitemesh = get_sites(sitecol)
     fnames = []
     comment = dstore.metadata
@@ -380,7 +379,7 @@ def get_metadata(rlzs, kind):
 
 @export.add(('cs-stats', 'csv'))
 def export_cond_spectra(ekey, dstore):
-    sitecol = dstore.read_sitecol()
+    sitecol = dstore['sitecol']
     aw = dstore[ekey[0]]  # shape (N, P, K, M, 2)
     dframe = aw.to_dframe()
     writer = writers.CsvWriter(fmt=writers.FIVEDIGITS)
@@ -401,7 +400,7 @@ def export_cond_spectra(ekey, dstore):
 @export.add(('median_spectra', 'csv'))
 def export_median_spectra(ekey, dstore):
     oq = dstore['oqparam']
-    sitecol = dstore.read_sitecol()
+    sitecol = dstore['sitecol']
     writer = writers.CsvWriter(fmt=writers.FIVEDIGITS)
     fnames = []
     for n in sitecol.sids:
@@ -431,7 +430,7 @@ def export_median_spectra(ekey, dstore):
 @export.add(('median_spectrum_disagg', 'csv'))
 def export_median_spectrum_disagg(ekey, dstore):
     oq = dstore['oqparam']
-    sitecol = dstore.read_sitecol()
+    sitecol = dstore['sitecol']
     writer = writers.CsvWriter(fmt=writers.FIVEDIGITS)
     fnames = []
     totw = AccumDict(accum=0)
@@ -491,7 +490,7 @@ def export_gmf_data_csv(ekey, dstore):
 
     # exporting sitemesh
     f = dstore.build_fname('sitemesh', '', 'csv')
-    complete = dstore.read_sitecol(used_for='gmf_data').complete
+    complete = dstore['sitecol'].complete
     # check the consistency before writing anything
     df = dstore.read_df('gmf_data').sort_values(['eid', 'sid'])
     check_gmf_sites(dstore, df.sid.to_numpy(), complete)
@@ -539,7 +538,7 @@ def export_gmf_data_csv(ekey, dstore):
 
 @export.add(('site_model', 'csv'))
 def export_site_model_csv(ekey, dstore):
-    sitecol = dstore.read_sitecol()
+    sitecol = dstore['sitecol']
     if os.environ.get('OQ_APPLICATION_MODE') == 'AELO':
         core_params = ('custom_site_id', 'site_id', 'sids', 'lat', 'lon',
                        'depth', 'vs30', 'vs30measured', 'z1pt0', 'z2pt5')
@@ -557,11 +556,11 @@ def export_site_model_csv(ekey, dstore):
 @export.add(('gmf_data', 'hdf5'))
 def export_gmf_data_hdf5(ekey, dstore):
     # check the consistency before writing anything
-    complete = dstore.read_sitecol(used_for='gmf_data').complete
+    complete = dstore['sitecol'].complete
     check_gmf_sites(dstore, dstore['gmf_data/sid'][:], complete)
     fname = dstore.build_fname('gmf', 'data', 'hdf5')
     with hdf5.File(fname, 'w') as f:
-        store_sitecol(f, complete)
+        f['sitecol'] = complete
         gd = dstore['gmf_data']
         grp = f.create_group('gmf_data')
         grp.attrs.update(gd.attrs)
@@ -587,7 +586,7 @@ def export_relevant_gmfs(ekey, dstore):
     fname = dstore.build_fname('gmf', 'data', 'hdf5')
     thr = os.environ.get('OQ_THRESHOLD', '1.')
     with hdf5.File(fname, 'w') as f:
-        store_sitecol(f, dstore.read_sitecol(used_for='gmf_data').complete)
+        f['sitecol'] = dstore['sitecol'].complete
         df = extract(dstore, 'relevant_gmfs?threshold=' + thr)
         f.create_df('gmf_data', df, effective_time=attrs['effective_time'],
                     investigation_time=attrs['investigation_time'],
@@ -657,7 +656,7 @@ def _add_iml(df, imtls):
 @export.add(('mean_rates_by_src', 'csv'))
 def export_mean_rates_by_src(ekey, dstore):
     oq = dstore['oqparam']
-    sitecol = dstore.read_sitecol()
+    sitecol = dstore['sitecol']
     rates_df = _add_iml(dstore['mean_rates_by_src'].to_dframe(), oq.imtls)
     fnames = []
     writer = writers.CsvWriter(fmt=writers.FIVEDIGITS)
@@ -682,7 +681,7 @@ def export_mean_rates_by_src(ekey, dstore):
 # tested in LogicTreeTestCase.test_case_05
 @export.add(('mean_disagg_by_src', 'csv'))
 def export_mean_disagg_by_src(ekey, dstore):
-    sitecol = dstore.read_sitecol()
+    sitecol = dstore['sitecol']
     fnames = []
     for site in sitecol:
         try:
@@ -712,7 +711,7 @@ def export_disagg_csv(ekey, dstore):
     name, _ext = ekey
     spec = name[7:]  # rlzs, stats, rlzs-traditional, stats-traditional
     oq = dstore['oqparam']
-    sitecol = dstore.read_sitecol()
+    sitecol = dstore['sitecol']
     ws = dstore['weights'][:]
     best_rlzs = dstore['best_rlzs'][:]
     N = len(best_rlzs)
@@ -872,7 +871,7 @@ def sites_by_xy(sitecol):
 # tested in commands_test:RunSiteTestCase
 @export.add(('asce07', 'csv'), ('asce41', 'csv'))
 def export_asce(ekey, dstore):
-    sitecol = dstore.read_sitecol()
+    sitecol = dstore['sitecol']
     # In the "default" site class case we have 1 actual site, represented
     # as 3 sites with equal coordinates and different site classes, and we
     # have only one asce07 table and one asce41 table
@@ -913,7 +912,7 @@ def _export_mde(writer, dstore, key, sites, descr, suffix=''):
 def export_mag_dst_eps_sig(ekey, dstore):
     site_ids = list(dstore[ekey[0]])
     oq = dstore['oqparam']
-    sitecol = dstore.read_sitecol()
+    sitecol = dstore['sitecol']
     writer = writers.CsvWriter(fmt='%.5f')
     if len(site_ids) == 1:
         return _export_mde(writer, dstore, ekey[0], sitecol, oq.description)

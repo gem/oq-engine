@@ -33,7 +33,7 @@ def main(calc_id: int, calculation_mode=None, pdb=False):
     log, dstore = datastore.create_job_dstore(oq.description, parent)
     with dstore, log:
         calc = base.calculators(oq, log.calc_id)
-        calc.sitecol = parent.read_sitecol()
+        calc.sitecol = parent['sitecol']
         try:
             calc.execute()
         except Exception as exc:

@@ -1051,10 +1051,10 @@ def export_job_zip(ekey, dstore):
         writer = writers.CsvWriter(fmt=writers.FIVEDIGITS)
         inputs['site_model'] = dstore.export_path('sites.csv')
         if 'gmfs' in inputs:
-            sitecol = dstore.read_sitecol(used_for='gmf_data').complete
+            sitecol = dstore['sitecol'].complete
         else:
             # A fresh run from the exported sites gets its own IDs.
-            sitecol = dstore.read_sitecol().reindexed()
+            sitecol = dstore['sitecol'].reindexed()
         writer.save(sitecol.array, inputs['site_model'])
         # the exported sites are the hazard sites of the calculation: the
         # grid must not be recomputed when rerunning the exported job, since

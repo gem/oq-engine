@@ -861,8 +861,7 @@ def get_site_collection(oqparam, h5=None):
         an :class:`openquake.commonlib.oqvalidation.OqParam` instance
     """
     if h5 and 'sitecol' in h5:
-        return (h5.read_sitecol() if hasattr(h5, 'read_sitecol')
-                else site.read_sitecol(h5))
+        return h5['sitecol']
     mesh, exp = get_mesh_exp(oqparam, h5)
     if mesh is None and oqparam.ground_motion_fields:
         if (oqparam.hazard_calculation_id is None and
@@ -948,10 +947,7 @@ def _get_sitecol(sitecol, exp, oqparam, h5):
     sitecol = debug_site(oqparam, sitecol)
     sitecol.exposure = exp
     if h5:
-        if hasattr(h5, 'store_sitecol'):
-            h5.store_sitecol(sitecol)
-        else:
-            site.store_sitecol(h5, sitecol)
+        h5['sitecol'] = sitecol
     return sitecol
 
 

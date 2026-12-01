@@ -71,6 +71,10 @@ calculators = general.CallableDict(operator.attrgetter('calculation_mode'))
 U8 = numpy.uint8
 U16 = numpy.uint16
 U32 = numpy.uint32
+# datasets depending on the site IDs: a child calculation reading them
+# from its parent cannot change the sites, see check_child_sites
+SITE_KEYED = ('gmf_data', 'station_data', 'avg_gmf', 'rup', '_rates',
+              'hcurves-rlzs', 'hcurves-stats')
 F32 = numpy.float32
 TWO16 = 2 ** 16
 TWO32 = 2 ** 32
@@ -610,7 +614,7 @@ class HazardCalculator(BaseCalculator):
             return len(self.sitecol) if self.sitecol else 0
         if 'sitecol' not in self.datastore:
             return 0
-        return len(self.datastore.read_sitecol())
+        return len(self.datastore['sitecol'])
 
     @property
     def few_sites(self):
@@ -756,9 +760,8 @@ class HazardCalculator(BaseCalculator):
                     eids = import_gmfs_csv(self.datastore, oq, self.sitecol)
                 elif oq.inputs['gmfs'][0].endswith('.hdf5'):
                     eids = import_gmfs_hdf5(
-                        self.datastore, oq, self.sitecol,
-                        source=self._gmf_source)
-                    del self._gmf_source
+                        self.datastore, oq, self._gmf_convs)
+                    del self._gmf_convs
                 else:
                     raise NotImplementedError(
                         'Importer for %s' % oq.inputs['gmfs'])
@@ -913,7 +916,7 @@ class HazardCalculator(BaseCalculator):
                 oq, haz_sitecol, inp_types, self.datastore)
 
         # this is overriding the sitecol in test_case_miriam
-        self.datastore.store_sitecol(self.sitecol)
+        self.datastore['sitecol'] = self.sitecol
         if len(discarded):
             self.datastore['discarded'] = discarded
             if 'scenario' in oq.calculation_mode:
@@ -1030,6 +1033,7 @@ class HazardCalculator(BaseCalculator):
         oq = self.oqparam
         if oq.hazard_calculation_id:
             child = readinput.get_site_collection(oq, self.datastore.hdf5)
+            check_child_sites(oq, child, self.datastore.parent)
             # associate the child sitecol (if any) to the parent sitecol
             # NB: this is tested in event_based case_27 and case_31
             assoc_dist = (oq.region_grid_spacing * 1.414
@@ -1039,7 +1043,7 @@ class HazardCalculator(BaseCalculator):
             if 'site_model' not in oq.inputs:
                 child.assoc(haz_sitecol.array, assoc_dist, 'warn')
             self.sitecol = child
-            self.datastore.store_sitecol(child)
+            self.datastore['sitecol'] = child
         else:  # base case
             self.sitecol = haz_sitecol
         if self.sitecol and oq.imtls:
@@ -1066,11 +1070,9 @@ class HazardCalculator(BaseCalculator):
             haz_sitecol = read_parent_sitecol(oq, self.datastore)
         else:
             if 'gmfs' in oq.inputs and oq.inputs['gmfs'][0].endswith('.hdf5'):
-                sites, converters = site.merge_sitecols(
+                # the mappings are used when importing the GMFs
+                haz_sitecol, self._gmf_convs = site.merge_sitecols(
                     oq.inputs['gmfs'], oq.mosaic_model, check_gmfs=True)
-                haz_sitecol = sites.complete
-                self._gmf_source = (
-                    _gmf_grid_snapshot(haz_sitecol), converters)
             else:
                 haz_sitecol = readinput.get_site_collection(
                     oq, self.datastore.hdf5)
@@ -1289,7 +1291,7 @@ class HazardCalculator(BaseCalculator):
             gsims = readinput.get_gsim_lt(oq).values.values()
             check_sites(sum(gsims, []), self.sitecol)
 
-            self.datastore.store_sitecol(self.sitecol)
+            self.datastore['sitecol'] = self.sitecol
 
     def _set_amplifier(self):
         """
@@ -1349,14 +1351,13 @@ class HazardCalculator(BaseCalculator):
 
     def add_sec_perils(self, oq):
         self.sec_perils = oq.get_sec_perils()
-        sites = self.sitecol if self.sec_perils else None
-        complete = sites.complete if sites is not None else None
         added = 0
         for sp in self.sec_perils:
-            added += sp.prepare(complete) or 0  # add columns as needed
+            # add columns as needed to the complete site collection
+            added += sp.prepare(self.sitecol.complete) or 0
         if added:
-            self.sitecol = sites.select_sids(sites.sids)
-            self.datastore.store_sitecol(self.sitecol)
+            self.sitecol = self.sitecol.select_sids(self.sitecol.sids)
+            self.datastore['sitecol'] = self.sitecol
 
     def store_rlz_info(self, rel_ruptures):
         """
@@ -1626,41 +1627,12 @@ def _gmf_event_counts(fnames):
     return num_events
 
 
-# Keep only the original site IDs and coordinates. Input preparation can
-# change site parameters and append station sites to the working grid.
-def _gmf_grid_snapshot(grid):
-    array = grid.array
-    names = ('sids', 'lon', 'lat', 'depth', 'custom_site_id')
-    fields = [name for name in names if name in array.dtype.names]
-    return site.SiteCollection.from_(array[fields].copy())
-
-
-# GMF rows are keyed by the source grid. Extra station sites may be appended.
-def _check_imported_grid(source, selected):
-    source.check()
-    if selected is None:
-        return
-    grid = selected.complete
-    nsites = len(source)
-    fields = ['lons', 'lats', 'depths']
-    if 'custom_site_id' in source.names:
-        fields.append('custom_site_id')
-    for name in fields:
-        column = getattr(grid, name, None)
-        if column is None or not numpy.array_equal(
-                getattr(source, name), column[:nsites]):
-            raise InvalidFile('The selected site collection changes the '
-                              'site ID mapping of the imported GMF grid')
-
-
 def import_sites_hdf5(dstore, fnames):
     """
     Store the sites from one file or a merged grid from several files.
     Return the site ID mappings used when merging GMFs.
     """
-    sites, convs = site.merge_sitecols(fnames)
-    h5 = getattr(dstore, 'hdf5', dstore)
-    site.store_sitecol(h5, sites)
+    dstore['sitecol'], convs = site.merge_sitecols(fnames)
     return convs
 
 
@@ -1757,14 +1729,15 @@ def _import_gmf_rows(dstore, fname, conv, covered, event_offset):
     covered |= present
 
 
-def import_gmfs_hdf5(dstore, oq, sitecol=None, *, source=None):
+def import_gmfs_hdf5(dstore, oq, convs=None):
     """
     Import in the datastore a ground motion field HDF5 file.
 
     :param dstore: the datastore
     :param oq: an OqParam instance
-    :param sitecol: the sites already selected from the imported GMF grid
-    :param source: the original grid and mappings from input preparation
+    :param convs: the site ID mappings returned by site.merge_sitecols,
+        when the selected sites are already stored; if None, the merged
+        sites are computed and stored here
     :returns: event_ids
     """
     # NB: we tried to use ExternalLinks to avoid copying the GMFs,
@@ -1784,14 +1757,10 @@ def import_gmfs_hdf5(dstore, oq, sitecol=None, *, source=None):
                     len(fnames), general.humansize(size))
     num_events = _gmf_event_counts(fnames)
     E = sum(num_events)
+    if convs is None:
+        dstore['sitecol'], convs = site.merge_sitecols(
+            fnames, oq.mosaic_model, check_gmfs=True)
     h5 = getattr(dstore, 'hdf5', dstore)
-    if source is None:
-        source = site.merge_sitecols(fnames, oq.mosaic_model, check_gmfs=True)
-    sites, convs = source
-    _check_imported_grid(sites.complete, sitecol)
-    if sitecol is not None:
-        sites = sitecol
-    site.store_sitecol(h5, sites)
     if not convs:  # a single file with site IDs 0..N-1
         with hdf5.File(fnames[0], 'r') as f:
             if 'gmv_0' in f['gmf_data']:  # old format <= v3.23
@@ -1810,7 +1779,7 @@ def import_gmfs_hdf5(dstore, oq, sitecol=None, *, source=None):
     else:  # renumber or merge the sites, tested in scenario/case_33
         create_gmf_data(dstore, oq.all_imts(), E=E,
                         R=oq.number_of_logic_tree_samples)
-        covered = numpy.zeros(len(sites.complete), bool)
+        covered = numpy.zeros(len(dstore['sitecol'].complete), bool)
         nE = 0
         for fname, conv, ne in zip(fnames, convs, num_events):
             _import_gmf_rows(dstore, fname, conv, covered, nE)
@@ -1876,15 +1845,7 @@ def create_gmf_data(dstore, prim_imts, sec_imts=(), data=None,
             df.pop('eid')
             df.pop('sid')
             avg_gmf[:, sid] = stats.avg_std(df.to_numpy())
-        store_avg_gmf(dstore, avg_gmf)
-
-
-def store_avg_gmf(dstore, avg_gmf):
-    """
-    Store average GMFs with the site ID as the column index.
-    """
-    dstore['avg_gmf'] = avg_gmf
-    dstore['avg_gmf'].attrs['site_axis'] = 'sid'
+        dstore['avg_gmf'] = avg_gmf
 
 
 def create_exposure_by_lse(dstore):
@@ -1980,7 +1941,7 @@ def _save_correlation_info(calc, shakemap, gmf_dict, strategy):
 def _store_shakemap_sites(calc, sites, assetcol):
     dstore = calc.datastore
     calc.sitecol = sites.reindexed()
-    dstore.store_sitecol(calc.sitecol)
+    dstore['sitecol'] = calc.sitecol
     if assetcol is not None:
         assetcol.remap_sites(sites)
         logging.info('Extracted %d assets', len(assetcol))
@@ -2116,67 +2077,69 @@ def store_gmfs_from_shakemap(calc, haz_sitecol, assetcol):
 def check_site_ids(dstore):
     """
     Check the consistency of the site IDs in the datastore, including
-    the datasets inherited from the parent, if any: the complete site
-    collection must have site IDs 0..N-1, the site collection must be a
-    subset of it. GMF and station IDs refer to the complete collection
-    of the file that stores them. Asset IDs refer to the active site
-    collection. Raise a ValueError listing the inconsistencies.
+    the datasets inherited from the parent, if any: the site collection
+    must satisfy SiteCollection.check, the GMF and station IDs must refer
+    to the complete collection, the asset IDs to the site collection.
+    Raise a ValueError at the first inconsistency.
     """
     try:
-        sitecol = dstore.read_sitecol()
+        sitecol = dstore['sitecol']
     except KeyError:
         return
     if not len(sitecol):
         return
-    errors = []
-    try:
-        sitecol.check()
-    except ValueError as exc:
-        errors.append(str(exc))
-    for group, field in [('gmf_data', 'sid'), ('station_data', 'site_id')]:
-        key = '%s/%s' % (group, field)
-        sids = dstore.get(key, None)
-        if sids is not None and len(sids):
-            complete = dstore.read_sitecol(used_for=group).complete
-            for slc in general.gen_slices(0, len(sids), 1_000_000):
-                if sids[slc].max() >= len(complete):
-                    errors.append(
-                        '%s outside the complete site collection' % key)
-                    break
-    assetcol = dstore.get('assetcol/array', None)
-    if assetcol is not None and len(assetcol):
-        errors.extend(_asset_errors(dstore['oqparam'], assetcol[()], sitecol))
-    if errors:
-        raise ValueError('%s: %s' % (dstore.filename, ' | '.join(errors)))
+    sitecol.check()
+    N = len(sitecol.complete)
+    for key in ('gmf_data/sid', 'station_data/site_id'):
+        sids = dstore.get(key, ())
+        if len(sids) and any(sids[slc].max() >= N for slc in
+                             general.gen_slices(0, len(sids), 1_000_000)):
+            raise ValueError('%s: %s outside the complete site collection'
+                             % (dstore.filename, key))
+    if 'assetcol' in dstore:
+        _check_assets(dstore, sitecol)
 
 
 # the site IDs of the assets must be in the site collection and the
 # assets must be close to their sites: a wrong renumbering of the site
 # IDs can produce valid but wrong site IDs, like in the bug fixed by #12168
-def _asset_errors(oq, assets, sitecol):
-    asset_sids = assets['site_id']
+def _check_assets(dstore, sitecol):
+    oq = dstore['oqparam']
+    fields = ['site_id', 'lon', 'lat']
+    assets = dstore['assetcol/array'].fields(fields)[:]
+    sids = assets['site_id']
+    if not numpy.isin(sids, sitecol.sids).all():
+        raise ValueError('%s: assetcol site_id outside the site collection'
+                         % dstore.filename)
     complete = sitecol.complete
-    invalid = ['assetcol site_id outside the site collection']
-    if max(asset_sids.max(), sitecol.sids.max()) >= len(complete):
-        return invalid
-    if sitecol is not complete:
-        present = numpy.zeros(len(complete), dtype=bool)
-        present[sitecol.sids] = True
-        if not present[asset_sids].all():
-            return invalid
-    lons = complete.lons[asset_sids]
-    lats = complete.lats[asset_sids]
-    if numpy.isnan(lons).any():
-        return invalid
     dists = geodetic_distance(assets['lon'], assets['lat'],
-                              lons, lats)
+                              complete.lons[sids], complete.lats[sids])
     maxdist = max(oq.get_haz_distance(),
                   max(oq.asset_hazard_distance.values())) + 1  # km
     far = dists > maxdist
     if far.any():
-        return ['%d assets farther than %d km from their site, up to '
-                '%d km' % (far.sum(), maxdist, dists.max())]
-    return []
+        raise ValueError(
+            '%s: %d assets farther than %d km from their site, up to %d km'
+            % (dstore.filename, far.sum(), maxdist, dists.max()))
+
+
+def check_child_sites(oq, child, parent):
+    """
+    A child calculation can have sites different from the parent sites
+    only if the parent contains just ruptures, since the other parent
+    datasets refer to the parent site IDs. Raise an InvalidFile otherwise.
+    """
+    keyed = [key for key in SITE_KEYED if key in parent]
+    if not keyed or child is None:
+        return
+    grid = parent['sitecol'].complete
+    if not (len(child) == len(grid) and
+            numpy.allclose(child.lons, grid.lons, atol=1E-5) and
+            numpy.allclose(child.lats, grid.lats, atol=1E-5)):
+        raise InvalidFile(
+            '%s: the sites are different from the sites of the parent '
+            'calculation #%d, which has %s' % (
+                oq.inputs['job_ini'], parent.calc_id, ', '.join(keyed)))
 
 
 def read_parent_sitecol(oq, dstore):
@@ -2187,7 +2150,7 @@ def read_parent_sitecol(oq, dstore):
         return readinput.get_site_collection(oq, dstore.hdf5)
     with datastore.read(oq.hazard_calculation_id) as parent:
         if 'sitecol' in parent:
-            haz_sitecol = parent.read_sitecol()
+            haz_sitecol = parent['sitecol']
         else:
             haz_sitecol = readinput.get_site_collection(oq, dstore.hdf5)
         if (oq.has_amplification and

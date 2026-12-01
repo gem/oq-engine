@@ -42,7 +42,7 @@ def main(calc_id: int = -1, site_model=False,
         region = oq.region
     except KeyError:
         region = None
-    sitecol = dstore.read_sitecol()
+    sitecol = dstore['sitecol']
     assetcol = get_assetcol(calc_id)
     _fig, ax = p.subplots(figsize=(10, 10))
     if region:
@@ -74,7 +74,7 @@ def main(calc_id: int = -1, site_model=False,
             p.scatter(disc['lon'], disc['lat'], marker='x', color='red',
                       label='discarded', s=markersize_discarded)
     if 'station_data' in dstore:
-        complete = dstore.read_sitecol(used_for='station_data').complete
+        complete = dstore['sitecol'].complete
         station_ids = dstore['station_data/site_id'][:]
         station_sites = numpy.isin(complete.sids, station_ids)
         stations = complete[station_sites]

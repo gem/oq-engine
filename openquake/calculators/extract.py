@@ -437,8 +437,8 @@ def extract_sitecol(dstore, what):
     qdict = parse(what)
     if 'field' in qdict:
         [f] = qdict['field']
-        return dstore.read_sitecol()[f]
-    return dstore.read_sitecol().array
+        return dstore['sitecol'][f]
+    return dstore['sitecol'].array
 
 
 def _items(dstore, name, what, info):
@@ -469,7 +469,7 @@ def extract_hcurves(dstore, what):
     """
     info = get_info(dstore)
     if what == '':  # npz exports for QGIS
-        sitecol = dstore.read_sitecol()
+        sitecol = dstore['sitecol']
         sites = get_sites(sitecol)
         dic = _get_dict(dstore, 'hcurves-stats', info['imtls'], info['stats'])
         yield from hazard_items(
@@ -485,7 +485,7 @@ def extract_hmaps(dstore, what):
     """
     info = get_info(dstore)
     if what == '':  # npz exports for QGIS
-        sitecol = dstore.read_sitecol()
+        sitecol = dstore['sitecol']
         sites = get_sites(sitecol)
         dic = _get_dict(dstore, 'hmaps-stats',
                         {imt: info['poes'] for imt in info['imtls']},
@@ -504,7 +504,7 @@ def extract_uhs(dstore, what):
     """
     info = get_info(dstore)
     if what == '':  # npz exports for QGIS
-        sitecol = dstore.read_sitecol()
+        sitecol = dstore['sitecol']
         sites = get_sites(sitecol)
         dic = {}
         for stat, s in info['stats'].items():
@@ -587,7 +587,7 @@ def extract_mean_by_rup(dstore, what):
     Example:
     http://127.0.0.1:8800/v1/calc/30/extract/mean_by_rup
     """
-    N = len(dstore.read_sitecol())
+    N = len(dstore['sitecol'])
     assert N == 1
     out = []
     ctx_by_grp = read_ctx_by_grp(dstore)
@@ -1188,7 +1188,7 @@ def extract_losses_by_site(dstore, what):
     """
     :returns: a DataFrame (lon, lat, number, structural, ...)
     """
-    sitecol = dstore.read_sitecol()
+    sitecol = dstore['sitecol']
     sitecol.make_complete()  # tested in test_impact_mode
     array = dstore['assetcol/array'][:][['site_id', 'lon', 'lat']]
     ok_sids = sitecol.sids[numpy.unique(array['site_id'])]
@@ -1326,7 +1326,7 @@ def extract_gmf_scenario(dstore, what):
     eids = eids[ok]
     gmvs = dstore[f'gmf_data/{imt}'][ok]
     sids = dstore['gmf_data/sid'][ok]
-    complete = dstore.read_sitecol(used_for='gmf_data').complete
+    complete = dstore['sitecol'].complete
     check_gmf_sites(dstore, sids, complete)
     N = len(complete)
     E = len(rlzs) // info['num_rlzs']
@@ -1344,7 +1344,7 @@ def extract_gmf_npz(dstore, what):
     qdict = parse(what)
     [eid] = qdict.get('event_id', [0])  # there must be a single event
     rlzi = dstore['events'][eid]['rlz_id']
-    complete = dstore.read_sitecol(used_for='gmf_data').complete
+    complete = dstore['sitecol'].complete
     sites = get_sites(complete)
     n = len(sites)
     imt_list = dstore['gmf_data'].attrs['imts'].split()
@@ -1385,13 +1385,11 @@ def extract_relevant_gmfs(dstore, what):
 def extract_avg_gmf(dstore, what):
     qdict = parse(what)
     info = get_info(dstore)
-    sitecol = dstore.read_sitecol(used_for='avg_gmf')
+    sitecol = dstore['sitecol']
     [imt] = qdict['imt']
     imti = info['imt'][imt]
-    data = dstore['avg_gmf']
-    avg_gmf = data[0, :, imti]
-    # Older event based results used only the active site rows.
-    if data.attrs.get('site_axis') == 'sid' or len(avg_gmf) != len(sitecol):
+    avg_gmf = dstore['avg_gmf'][0, :, imti]
+    if len(avg_gmf) != len(sitecol):  # one column per complete site
         avg_gmf = avg_gmf[sitecol.sids]
 
     # Check if filtering zero values is disabled via 'filter_zeros=0'
@@ -1687,7 +1685,7 @@ def extract_disagg_layer(dstore, what):
         kinds = qdict['kind']
     else:
         kinds = oq.disagg_outputs
-    sitecol = dstore.read_sitecol()
+    sitecol = dstore['sitecol']
     poes_disagg = oq.poes_disagg or (None,)
     full_lt = dstore['full_lt'].init()
     oq.mags_by_trt = dstore['source_mags']

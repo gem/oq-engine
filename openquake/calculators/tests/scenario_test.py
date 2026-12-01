@@ -64,7 +64,7 @@ def test_merge_gmf_site_ids(tmp_path):
         path = str(tmp_path / f'sites-{i}.hdf5')
         paths.append(path)
         with hdf5.File(path, 'w') as h5:
-            site.store_sitecol(h5, sites.filtered(numpy.unique(sids)))
+            h5['sitecol'] = sites.filtered(numpy.unique(sids))
             h5.create_df(
                 'gmf_data',
                 [('sid', numpy.array(sids, 'u4')),
@@ -225,7 +225,7 @@ class ScenarioTestCase(CalculatorTestCase):
     def test_case_10(self):
         # test importing an exposure with automatic gridding
         self.run_calc(case_10.__file__, 'job.ini')
-        self.assertEqual(len(self.calc.datastore.read_sitecol()), 66)
+        self.assertEqual(len(self.calc.datastore['sitecol']), 66)
 
     def test_case_11(self):
         # importing exposure + site model with duplicate sites
@@ -339,7 +339,7 @@ class ScenarioTestCase(CalculatorTestCase):
         ds = self.calc.datastore
 
         # check the 4 sites and 4x10 GMVs were imported correctly
-        self.assertEqual(len(ds.read_sitecol()), 4)
+        self.assertEqual(len(ds['sitecol']), 4)
         self.assertEqual(len(ds['gmf_data/sid']), 40)
         df1 = self.calc.datastore.read_df('gmf_data')
         for gmv in 'PGA SA(0.3) SA(0.6) SA(1.0)'.split():
@@ -360,7 +360,7 @@ class ScenarioTestCase(CalculatorTestCase):
                          '<SiteCollection with 1/1 sites>')
         ds = self.calc.datastore
         # check the 4 of 5 sites and 4x10 GMVs were imported correctly
-        self.assertEqual(len(ds.read_sitecol()), 1)
+        self.assertEqual(len(ds['sitecol']), 1)
         self.assertEqual(len(ds['gmf_data/sid']), 10)
         df1 = self.calc.datastore.read_df('gmf_data')
         for gmv in 'PGA SA(0.3) SA(0.6) SA(1.0)'.split():
@@ -452,12 +452,12 @@ class ScenarioTestCase(CalculatorTestCase):
         # merge gmfs and events
         self.run_calc(case_33.__file__, 'job1.ini')
         ds1 = self.calc.datastore
-        self.assertEqual(len(ds1.read_sitecol()), 45)
+        self.assertEqual(len(ds1['sitecol']), 45)
         self.assertEqual(len(ds1['gmf_data/sid']), 45)
 
         self.run_calc(case_33.__file__, 'job2.ini')
         ds2 = self.calc.datastore
-        self.assertEqual(len(ds2.read_sitecol()), 27)
+        self.assertEqual(len(ds2['sitecol']), 27)
         self.assertEqual(len(ds2['gmf_data/sid']), 27)
 
         oq = ds1['oqparam']

@@ -95,7 +95,7 @@ def build_hcurves(dstore):
     # compute and save statistics; this is done in process and can
     # be very slow if there are thousands of realizations
     weights = base.get_weights(oq, dstore)
-    sitecol = dstore.read_sitecol()
+    sitecol = dstore['sitecol']
     # NB: in the future we may want to save to individual hazard
     # curves if oq.individual_rlzs is set; for the moment we
     # save the statistical curves only
@@ -300,7 +300,7 @@ def event_based(allrups, cmakers, sids, secperils, dstore, monitor):
     umon = monitor('updating gmfs', measuremem=False)
     with smon:
         with dstore:
-            sites = dstore.read_sitecol().select_sids(sids)
+            sites = dstore['sitecol'].select_sids(sids)
     kdt = KDTree(sites.xyz)  # instantiated once per task
     for rups, cmaker in zip(allrups, cmakers):
         if not hasattr(cmaker, 'gmf_mon'):  # not already initialized
@@ -983,7 +983,7 @@ class EventBasedCalculator(base.HazardCalculator):
         self.store_rlz_info(eff_ruptures)
         imp = RuptureImporter(self.datastore)
         if self.sitecol:
-            self.datastore.store_sitecol(self.sitecol)
+            self.datastore['sitecol'] = self.sitecol
         with self.monitor('saving ruptures and events'):
             imp.import_rups_events(self.datastore.getitem('ruptures')[()])
 
@@ -1215,7 +1215,7 @@ class EventBasedCalculator(base.HazardCalculator):
             gmf_df, self.weights, min_iml)
         for sid, values in avgstd.items():
             avg_gmf[:, sid] = values
-        base.store_avg_gmf(self.datastore, avg_gmf)
+        self.datastore['avg_gmf'] = avg_gmf
         # make avg_gmf plots only if running via the webui
         if oq.impact:
             imts = list(self.oqparam.imtls)

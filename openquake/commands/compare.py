@@ -529,8 +529,8 @@ def compare_sitecol(calc_ids: int):
     """
     ds0 = datastore.read(calc_ids[0])
     ds1 = datastore.read(calc_ids[1])
-    array0 = ds0.read_sitecol().array
-    array1 = ds1.read_sitecol().array
+    array0 = ds0['sitecol'].array
+    array1 = ds1['sitecol'].array
     check_column_names(array0, array1, 'sitecol', *calc_ids)
     fields = set(array0.dtype.names) & set(array1.dtype.names) - {'sids'}
     if 'custom_site_id' in fields:

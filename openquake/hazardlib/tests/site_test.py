@@ -19,11 +19,12 @@ import unittest
 import tempfile
 
 import numpy
+import pytest
 from shapely import wkt
 
 from openquake.baselib import hdf5
 from openquake.hazardlib.site import (
-    Site, SiteCollection, read_sids, read_sitecol, store_sitecol)
+    Site, SiteCollection, read_sids, read_sitecol)
 from openquake.hazardlib.geo.point import Point
 from openquake.hazardlib.geo.mesh import Mesh
 
@@ -410,7 +411,7 @@ def test_store_filtered_sitecol(tmp_path):
     active = sites.filtered([1, 3])
     path = str(tmp_path / 'sites.hdf5')
     with hdf5.File(path, 'w') as h5:
-        store_sitecol(h5, active)
+        h5['sitecol'] = active
     with hdf5.File(path, 'r') as h5:
         # the complete collection is stored once, with the active IDs
         assert list(h5['sitecol/lon'][()]) == [0, 1, 2, 3]
@@ -427,7 +428,7 @@ def test_store_complete_sitecol(tmp_path):
     sites = SiteCollection.from_points([0, 1, 2], [0, 0, 0])
     path = str(tmp_path / 'sites.hdf5')
     with hdf5.File(path, 'w') as h5:
-        store_sitecol(h5, sites)
+        h5['sitecol'] = sites
     with hdf5.File(path, 'r') as h5:
         assert 'active' not in h5.getitem('sitecol')
         assert list(read_sids(h5)) == [0, 1, 2]
@@ -449,3 +450,15 @@ def test_read_legacy_sitecol(tmp_path):
     assert list(sitecol.sids) == [0, 2]
     assert sitecol.complete == sites
     sitecol.check()
+
+
+def test_check_inconsistent_subset():
+    sites = SiteCollection.from_points([0, 1, 2], [0, 0, 0],
+                                       req_site_params={'vs30'})
+    subset = sites.filtered([0, 2])
+    subset.check()
+    subset.array['vs30'] = 400  # changed in the subset only
+    with pytest.raises(ValueError, match=r"\['vs30'\] differ"):
+        subset.check()
+    with pytest.raises(ValueError, match="duplicated site IDs"):
+        sites.filtered([1, 1]).check()

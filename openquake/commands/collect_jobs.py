@@ -33,7 +33,7 @@ def collect(job_ids, dstore):
     nsites = 0
     for tileno, job_id in enumerate(job_ids):
         with datastore.read(job_id) as ds:
-            arr = ds.read_sitecol().array
+            arr = ds['sitecol'].array
             nsites += len(arr)
             fields = sorted(arr.dtype.names)
             sitecols.append(arr[fields])
@@ -46,7 +46,7 @@ def collect(job_ids, dstore):
     array = numpy.concatenate(sitecols)
     array['sids'] = numpy.concatenate(allsids)
     idxs = array.argsort(order='sids')
-    dstore.store_sitecol(SiteCollection.from_(array[idxs]))
+    dstore['sitecol'] = SiteCollection.from_(array[idxs])
     dstore['oqparam'] = last['oqparam']
     if 'source_info' in last:
         dstore['source_info'] = last['source_info'][:]

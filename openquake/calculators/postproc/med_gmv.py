@@ -38,7 +38,7 @@ def calc_med_gmv(src_frags, sitecol, cmaker, monitor):
 
 def main(dstore, csm):
     oq = dstore['oqparam']
-    sitecol = dstore.read_sitecol()
+    sitecol = dstore['sitecol']
     cmakers = read_cmakers(dstore, csm.full_lt).to_array()
     oq.mags_by_trt = {
         trt: general.decode(dset[:])

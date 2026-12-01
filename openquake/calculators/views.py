@@ -986,7 +986,7 @@ def view_gmvs_to_hazard(token, dstore):
         sid = 0
     elif len(args) == 1:  # only sid specified
         sid = int(args[0])
-    assert sid in dstore.read_sitecol().sids
+    assert sid in dstore['sitecol'].sids
     oq = dstore['oqparam']
     num_ses = oq.ses_per_logic_tree_path
     data = dstore.read_df('gmf_data', 'sid').loc[sid]
@@ -1007,7 +1007,7 @@ def view_gmvs(token, dstore):
     Show the GMVs on a given site ID
     """
     sid = int(token.split(':')[1])  # called as view_gmvs:sid
-    assert sid in dstore.read_sitecol().sids
+    assert sid in dstore['sitecol'].sids
     data = dstore.read_df('gmf_data', 'sid')
     return data.loc[sid]
 
@@ -1052,7 +1052,7 @@ def view_extreme(token, dstore):
     """
     mean = dstore.sel('hmaps-stats', stat='mean')[:, 0, 0, -1]  # shape N1MP
     site_ids, = numpy.where(mean == mean.max())
-    return dstore.read_sitecol()[site_ids]
+    return dstore['sitecol'][site_ids]
 
 
 @view.add('zero_losses')
@@ -1082,7 +1082,7 @@ def view_zero_losses(token, dstore):
     msg = 'Site #%d is suspicious:\navg_gmf=%s\navg_loss=%s\nvalues=%s'
     for idx in bad:
         sid = sids[idx]
-        logging.warning(msg, sid, dict(zip(oq.all_imts(), avg_gmf[sid])),
+        logging.warning(msg, sid, dict(zip(oq.all_imts(), avg_gmf[idx])),
                         _get(losses_df, sid), _get(values_df, sid))
     return bad
 
@@ -1578,7 +1578,7 @@ def view_mean_perils(token, dstore):
     pdcols = dstore.get_attr('gmf_data', '__pdcolumns__').split()
     # FIXME
     perils = [col for col in pdcols[2:] if not col.startswith('gmv_')]
-    N = len(dstore.read_sitecol(used_for='gmf_data').complete)
+    N = len(dstore['sitecol'].complete)
     sid = dstore['gmf_data/sid'][:]
     out = numpy.zeros(N, [(per, float) for per in perils])
     if oq.number_of_logic_tree_samples:
@@ -1774,7 +1774,7 @@ def compare_disagg_rates(token, dstore):
 
 @view.add('gh3')
 def view_gh3(token, dstore):
-    sitecol = dstore.read_sitecol()
+    sitecol = dstore['sitecol']
     gh3 = geo.utils.geohash3(sitecol.lons, sitecol.lats)
     _uni, cnt = numpy.unique(gh3, return_counts=True)
     # print(sorted(cnt))
@@ -1788,7 +1788,7 @@ def view_sites_by_country(token, dstore):
     Returns a table with the number of sites per country. The countries
     are defined as in the file geoBoundariesCGAZ_ADM0.gpkg
     """
-    return dstore.read_sitecol().by_country()
+    return dstore['sitecol'].by_country()
 
 
 @view.add('aggrisk')

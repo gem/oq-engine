@@ -553,13 +553,10 @@ class SiteCollection(object):
         :returns:
            a SiteCollection with the requested rows in the given order
         """
-        if indices is None:
+        # NB: a permutation or a boolean mask is not the identity
+        if indices is None or len(indices) == len(self) and (
+                numpy.array_equal(indices, numpy.arange(len(self)))):
             return self
-        if len(indices) == len(self):
-            idx = numpy.asarray(indices)
-            if idx.dtype.kind in 'iu' and numpy.array_equal(
-                    idx, numpy.arange(len(self))):
-                return self
         new = object.__new__(self.__class__)
         new.array = self.array[indices]
         new.complete = self.complete
@@ -703,7 +700,7 @@ class SiteCollection(object):
     def check(self):
         """
         Check the invariants of the site collection, raising a ValueError
-        listing the violated ones:
+        if one of them is violated:
 
         1. the complete site collection has site IDs 0..N-1, so that a
            site ID is a position in the complete site collection;
@@ -712,46 +709,27 @@ class SiteCollection(object):
         """
         complete = self.complete
         N = len(complete)
-        errors = []
-        if (complete.sids != numpy.arange(N)).any():
-            errors.append('rule 1: the complete site collection has site '
-                          'IDs not in the form 0..N-1')
-        if self is not complete:
-            errors.extend(self._subset_errors(complete))
-        if errors:
-            raise ValueError('SiteCollection invariant: %s, %s' % (
-                self, '; '.join(errors)))
-
-    # errors found when comparing a filtered site collection with the
-    # complete site collection, used by .check
-    def _subset_errors(self, complete):
         sids = self.sids
-        if len(numpy.unique(sids)) < len(sids):
-            return ['rule 2: duplicated site IDs']
-        if len(sids) and sids.max() >= len(complete):
-            return ['rule 2: site IDs outside the complete site collection']
-        errors = []
-        names = self.array.dtype.names
-        cnames = complete.array.dtype.names
-        missing = [n for n in names if n not in cnames]
-        if missing:
-            errors.append('rule 2: missing %s in the complete site '
-                          'collection' % missing)
-        carray = complete.array[sids]
-        if not (numpy.array_equal(self.lons, carray['lon']) and
-                numpy.array_equal(self.lats, carray['lat'])):
-            errors.append('rule 2: different lon, lat')
-        different = []
-        for name in names:
-            if name in ('sids', 'lon', 'lat') or name not in cnames:
-                continue
-            arr, carr = self.array[name], carray[name]
-            nan = arr.dtype.kind == 'f'
-            if not numpy.array_equal(arr, carr, equal_nan=nan):
-                different.append(name)
-        if different:
-            errors.append('rule 2: different %s' % different)
-        return errors
+        if (complete.sids != numpy.arange(N)).any():
+            err = 'the complete site IDs are not 0..N-1'
+        elif self is complete:
+            return
+        elif len(numpy.unique(sids)) < len(sids):
+            err = 'duplicated site IDs'
+        elif len(sids) and sids.max() >= N:
+            err = 'site IDs outside the complete site collection'
+        else:
+            carray = complete.array[sids]
+            cnames = carray.dtype.names
+            # NB: equal_nan works only for float fields
+            diff = [n for n in self.array.dtype.names
+                    if n not in cnames or not numpy.array_equal(
+                        self.array[n], carray[n],
+                        equal_nan=self.array[n].dtype.kind == 'f')]
+            if not diff:
+                return
+            err = 'the fields %s differ from the complete ones' % diff
+        raise ValueError('Inconsistent %s: %s' % (self, err))
 
     def one(self):
         """
@@ -1230,23 +1208,6 @@ def read_sitecol(h5):
     if sitecol is sitecol.complete and 'complete' in h5:
         sitecol.complete = h5['complete']
     return sitecol
-
-
-def store_sitecol(h5, sitecol):
-    """
-    Replace the site collection in one file.
-    """
-    try:
-        h5['sitecol_tmp'] = sitecol
-    except Exception:
-        if 'sitecol_tmp' in h5:
-            del h5['sitecol_tmp']
-        raise
-    if 'sitecol' in h5:
-        del h5['sitecol']
-    h5.move('sitecol_tmp', 'sitecol')
-    if 'complete' in h5:
-        del h5['complete']
 
 
 def merge_sitecols(hdf5fnames, mosaic_model='', check_gmfs=False):

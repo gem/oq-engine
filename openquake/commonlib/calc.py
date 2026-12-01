@@ -234,7 +234,7 @@ class RuptureImporter(object):
         self.model_lts = get_model_lts(dstore)
         self.scenario = 'scenario' in self.oqparam.calculation_mode
         try:
-            self.N = len(dstore.read_sitecol())
+            self.N = len(dstore['sitecol'])
         except KeyError:  # missing sitecol
             self.N = 0
 
@@ -480,7 +480,7 @@ def starmap_from_gmfs(task_func, oq, dstore, mon):
     logging.info('gmvs_per_task =~ {:_d}'.format(gmvs_per_task))
     nbytes = sum(data[k].nbytes for k in data)
     logging.info('There are %.1f GB of GMFs', nbytes / 1024 ** 3)
-    N = len(dstore.read_sitecol(used_for='gmf_data').complete)
+    N = len(dstore['sitecol'].complete)
     with mon('computing event impact', measuremem=True):
         num_assets = get_counts(dstore['assetcol/array']['site_id'], N)
         try:

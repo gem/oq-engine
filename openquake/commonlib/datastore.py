@@ -27,7 +27,6 @@ import numpy
 import h5py
 
 from openquake.baselib import hdf5, performance, general
-from openquake.hazardlib import site
 from openquake.commonlib import dbapi, logs
 from openquake.commonlib import get_datadir
 
@@ -595,26 +594,6 @@ class DataStore(collections.abc.MutableMapping):
             else:
                 raise KeyError('No %r found in %s' % (key, self))
         return val
-
-    def read_sitecol(self, used_for='sitecol'):
-        """
-        Read the site collection from the datastore that owns ``used_for``.
-        A filtered collection is stored with its complete collection.
-        """
-        has_dataset = used_for in self.hdf5
-        if not has_dataset or 'sitecol' not in self.hdf5:
-            if self.parent != ():
-                self.parent.open('r')
-                return self.parent.read_sitecol(
-                    used_for='sitecol' if has_dataset else used_for)
-            raise KeyError(used_for)
-        return site.read_sitecol(self.hdf5)
-
-    def store_sitecol(self, sitecol):
-        """
-        Store the site collection, replacing the existing one, if any.
-        """
-        site.store_sitecol(self.hdf5, sitecol)
 
     def __setitem__(self, key, val):
         if key in self.hdf5:

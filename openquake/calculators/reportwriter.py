@@ -74,7 +74,7 @@ class ReportWriter(object):
         versions = sorted(dstore['/'].attrs.items())
         self.text += '\n\n' + views.text_table(versions, ext=self.fmt)
         self.text += '\n\nnum_sites = %d, num_levels = %d, num_rlzs = %s' % (
-            len(dstore.read_sitecol()), oq.imtls.size if oq.imtls else 0,
+            len(dstore['sitecol']), oq.imtls.size if oq.imtls else 0,
             num_rlzs)
 
     def add(self, name, obj=None):

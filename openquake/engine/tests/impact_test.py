@@ -161,7 +161,7 @@ def test_impact_shakemap():
                         correlation_strategy='circulant_embedding')
     dstore = calc.datastore
     assert dstore['correlation_strategy_used'][0] == b'circulant_embedding'
-    sitecol = dstore.read_sitecol()
+    sitecol = dstore['sitecol']
     assert 'complete' not in dstore.hdf5
     aac(sitecol.sids, numpy.arange(len(sitecol)))
     aac(numpy.unique(dstore['gmf_data/sid'][:]), sitecol.sids)
