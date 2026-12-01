@@ -33,20 +33,23 @@ from openquake.hazardlib.gsim.bahrampouri_2021 import (
 MEAN_DISCREP = 0.1
 
 
-class _Ctx:
+def _make_ctx(hypo_lon, hypo_lat, lon, lat, rrup):
     """
-    Minimal duck-typed ctx accepted by _compute_volcanic_distances.
+    Build a minimal duck-typed context object exposing the fields that
+    :func:`_compute_volcanic_distances` reads (``hypo_lon``, ``hypo_lat``,
+    ``lon``, ``lat``, ``rrup``) plus ``__len__``. Each input is coerced to a
+    float ndarray so scalars or per-row lists both work.
     """
-
-    def __init__(self, hypo_lon, hypo_lat, lon, lat, rrup):
-        self.hypo_lon = np.asarray(hypo_lon, float)
-        self.hypo_lat = np.asarray(hypo_lat, float)
-        self.lon = np.asarray(lon, float)
-        self.lat = np.asarray(lat, float)
-        self.rrup = np.asarray(rrup, float)
-
-    def __len__(self):
-        return len(self.rrup)
+    class _Ctx:
+        pass
+    ctx = _Ctx()
+    ctx.hypo_lon = np.asarray(hypo_lon, float)
+    ctx.hypo_lat = np.asarray(hypo_lat, float)
+    ctx.lon = np.asarray(lon, float)
+    ctx.lat = np.asarray(lat, float)
+    ctx.rrup = np.asarray(rrup, float)
+    _Ctx.__len__ = lambda self: len(self.rrup)
+    return ctx
 
 
 class VolcanicPathTracingTestCase(unittest.TestCase):
@@ -58,9 +61,9 @@ class VolcanicPathTracingTestCase(unittest.TestCase):
 
     def test_both_points_backarc_no_crossing(self):
         # Source and site both well west of the Honshu arc (west of 138E).
-        ctx = _Ctx(hypo_lon=[135.0], hypo_lat=[35.0],
-                   lon=[130.0], lat=[33.5],
-                   rrup=[600.0])
+        ctx = _make_ctx(hypo_lon=[135.0], hypo_lat=[35.0],
+                        lon=[130.0], lat=[33.5],
+                        rrup=[600.0])
         rrup_f, rrup_b, cm, ck = _compute_volcanic_distances(ctx)
         self.assertEqual(cm[0], 0)
         self.assertAlmostEqual(rrup_f[0], 0.0, places=6)
@@ -68,9 +71,9 @@ class VolcanicPathTracingTestCase(unittest.TestCase):
 
     def test_both_points_forearc_no_crossing(self):
         # Source and site both east of the Honshu arc.
-        ctx = _Ctx(hypo_lon=[143.0], hypo_lat=[37.0],
-                   lon=[145.0], lat=[38.0],
-                   rrup=[200.0])
+        ctx = _make_ctx(hypo_lon=[143.0], hypo_lat=[37.0],
+                        lon=[145.0], lat=[38.0],
+                        rrup=[200.0])
         rrup_f, rrup_b, cm, ck = _compute_volcanic_distances(ctx)
         self.assertEqual(cm[0], 0)
         self.assertAlmostEqual(rrup_b[0], 0.0, places=6)
@@ -79,9 +82,9 @@ class VolcanicPathTracingTestCase(unittest.TestCase):
     def test_path_crosses_honshu_front(self):
         # Hypocenter east (forearc) and site west (backarc) of the arc at
         # latitude ~38N; the ray crosses the Honshu front once.
-        ctx = _Ctx(hypo_lon=[144.0], hypo_lat=[38.0],
-                   lon=[138.0], lat=[37.0],
-                   rrup=[500.0])
+        ctx = _make_ctx(hypo_lon=[144.0], hypo_lat=[38.0],
+                        lon=[138.0], lat=[37.0],
+                        rrup=[500.0])
         rrup_f, rrup_b, cm, ck = _compute_volcanic_distances(ctx)
         self.assertEqual(cm[0], 1)
         self.assertGreater(rrup_f[0], 0.0)
@@ -90,9 +93,9 @@ class VolcanicPathTracingTestCase(unittest.TestCase):
     def test_path_split_sums_to_horizontal_distance(self):
         # When the path crosses the arc, Rrup_f + Rrup_b must equal the
         # horizontal hypocenter-to-site distance.
-        ctx = _Ctx(hypo_lon=[147.0], hypo_lat=[43.5],
-                   lon=[140.0], lat=[41.0],
-                   rrup=[850.0])
+        ctx = _make_ctx(hypo_lon=[147.0], hypo_lat=[43.5],
+                        lon=[140.0], lat=[41.0],
+                        rrup=[850.0])
         rrup_f, rrup_b, cm, ck = _compute_volcanic_distances(ctx)
         self.assertEqual(cm[0], 1)
         # Horizontal hypo-to-site distance from the orthographic projection.
@@ -103,9 +106,9 @@ class VolcanicPathTracingTestCase(unittest.TestCase):
 
     def test_kyushu_crossing_sets_ck(self):
         # Path across the Kyushu arc near latitude 31N sets Ck=1.
-        ctx = _Ctx(hypo_lon=[127.5], hypo_lat=[31.5],
-                   lon=[131.0], lat=[32.0],
-                   rrup=[450.0])
+        ctx = _make_ctx(hypo_lon=[127.5], hypo_lat=[31.5],
+                        lon=[131.0], lat=[32.0],
+                        rrup=[450.0])
         rrup_f, rrup_b, cm, ck = _compute_volcanic_distances(ctx)
         self.assertEqual(ck[0], 1)
 
@@ -120,9 +123,9 @@ class VolcanicPathTracingTestCase(unittest.TestCase):
         lat = rng.uniform(28.0, 44.0, n)
         rrup = rng.uniform(50.0, 500.0, n)
         batch = _compute_volcanic_distances(
-            _Ctx(hypo_lon, hypo_lat, lon, lat, rrup))
+            _make_ctx(hypo_lon, hypo_lat, lon, lat, rrup))
         for i in range(n):
-            one = _compute_volcanic_distances(_Ctx(
+            one = _compute_volcanic_distances(_make_ctx(
                 hypo_lon[i:i+1], hypo_lat[i:i+1],
                 lon[i:i+1], lat[i:i+1], rrup[i:i+1]))
             for j in range(4):

@@ -205,7 +205,9 @@ def _compute_distance(ctx, C, trt):
     """
     Compute Fpath per Eq. 8 for ASC or Eq. 10 for subduction, combining the
     magnitude-dependent saturation term, the forearc/backarc path portions
-    (Rrup_f, Rrup_b), and the volcanic-front crossing dummies (Cm, Ck).
+    (Rrup_f, Rrup_b) and the volcanic-front crossing dummies (Cm, Ck).
+    The ``f`` and ``b`` suffixes on the local variables and the b3f / b3b
+    coefficients stand for forearc and backarc respectively.
     """
     rrup_f, rrup_b, cm, ck = _compute_volcanic_distances(ctx)
     sst = _get_source_saturation_term(ctx, C)
@@ -239,8 +241,8 @@ def _get_arias_intensity_term(ctx, C, trt):
 
 def _get_arias_intensity_second_term(ctx, C, linear_term):
     """
-    Compute the Vs30-dependent nonlinear site term of Eq. 5 that is added to
-    ln(Ia)_l to obtain the mean ln(Ia).
+    Compute the second term of Eq. 5: the Vs30-dependent nonlinear site term
+    that is added to ln(Ia)_l to obtain the mean ln(Ia).
     """
     # the Vs30 is capped at 1100 m/s before computing the site factor
     t1 = np.exp(C['c3']*(np.minimum(ctx.vs30, 1100)-280))
