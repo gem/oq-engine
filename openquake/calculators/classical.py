@@ -181,7 +181,7 @@ def read_groups_sitecol(dstore, grp_keys):
     """
     :returns: source groups associated to the keys and site collection
     """
-    with dstore.keep_open():
+    with dstore.borrow():
         grp = [read_src_group(dstore, grp_id) for grp_id in grp_keys]
         sitecol = dstore['sitecol']
     return grp, sitecol
@@ -200,7 +200,7 @@ def baseclassical(grp, tgetter, cmaker, remove_zeros, gids, dstore=None,
     if monitor:
         cmaker.init_monitoring(monitor)
     if dstore:
-        with dstore.keep_open():
+        with dstore.borrow():
             sites = tgetter(dstore['sitecol'], cmaker.ilabel)
     else:
         sites = tgetter

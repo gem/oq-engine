@@ -198,7 +198,7 @@ class DataStore(collections.abc.MutableMapping):
     42
 
     A with block closes the datastore on exit. When borrowing a datastore
-    from a caller, use ``with dstore.keep_open():`` to keep its original
+    from a caller, use ``with dstore.borrow():`` to keep its original
     open or closed state.
 
     When reading the items, the DataStore will return a generator. The
@@ -620,7 +620,7 @@ class DataStore(collections.abc.MutableMapping):
         self.close()
 
     @contextmanager
-    def keep_open(self):
+    def borrow(self):
         """Open for this block, keeping a caller's open datastore open."""
         if self.hdf5 == ():
             with self:

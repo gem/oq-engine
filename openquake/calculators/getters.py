@@ -312,7 +312,7 @@ class DeltaRatesGetter(object):
         self.dstore = dstore
 
     def __call__(self, src_id):
-        with self.dstore.keep_open():
+        with self.dstore.borrow():
             return self.dstore['delta_rates'][src_id]
 
 

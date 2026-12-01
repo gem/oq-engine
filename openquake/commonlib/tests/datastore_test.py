@@ -28,16 +28,16 @@ from openquake.hazardlib.site import SiteCollection
 DATA = os.path.join(os.path.dirname(__file__), 'data')
 
 
-def test_keep_open(tmp_path):
+def test_borrow(tmp_path):
     with datastore.DataStore(str(tmp_path / 'store.hdf5'), mode='w') as ds:
         ds['value'] = 42
-        with ds.keep_open():
+        with ds.borrow():
             dataset = ds['value']
         assert dataset[()] == 42
     assert not dataset.id.valid
 
-    with ds.keep_open():
-        with ds.keep_open():
+    with ds.borrow():
+        with ds.borrow():
             dataset = ds['value']
         assert dataset[()] == 42
     assert not dataset.id.valid
