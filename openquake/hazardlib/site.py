@@ -31,7 +31,8 @@ except ImportError:  # old version
 from scipy.spatial import KDTree, distance
 from shapely import geometry
 from openquake.baselib import hdf5, general
-from openquake.baselib.general import not_equal, get_duplicates, cached_property
+from openquake.baselib.general import (not_equal, get_duplicates,
+                                       cached_property)
 from openquake.hazardlib.geo.utils import (
     fix_lon, cross_idl, _GeographicObjects, geohash, geohash3, CODE32,
     spherical_to_cartesian, get_middle_point, geolocate)
@@ -335,7 +336,8 @@ site_param_dt = {
     'custom_site_id': (numpy.bytes_, 8),
     'region': numpy.uint32, # K20 ESHM20 residual attenuation region
     'in_cshm': bool,  # used in mcverry
-    'is_aftershock': bool, # Flag for some GMMs with aftershock terms to use them
+    # flag for the GMMs with aftershock terms
+    'is_aftershock': bool,
     'crjb': numpy.float64  # Used in ASK14 GMM's aftershock term
 }
 
@@ -565,6 +567,14 @@ class SiteCollection(object):
     def select_sids(self, sids):
         """
         Select site IDs from the complete collection in the requested order.
+
+        >>> from openquake.hazardlib.site import SiteCollection
+        >>> sites = SiteCollection.from_points([0, 1, 2, 3], [0, 0, 0, 0])
+        >>> active = sites.filtered([1, 3])  # the rows of the sites 1 and 3
+        >>> active.sids.tolist()
+        [1, 3]
+        >>> active.select_sids([3, 0]).sids.tolist()  # IDs, not rows
+        [3, 0]
         """
         return self.complete.filtered(sids)
 
@@ -965,7 +975,8 @@ class SiteCollection(object):
             if param in ignore:
                 continue
             if param.startswith(PERMIT_ZERO_SITE_PARAMS):
-                continue # Some are permitted e.g. swiss 2026 site spec amp params
+                # some are permitted, e.g. swiss 2026 site spec amp params
+                continue
             dt = site_param_dt[param]
             if dt is numpy.float64 and (self.array[param] == 0.).all():
                 raise ValueError('The site parameter %s is always zero: please'
