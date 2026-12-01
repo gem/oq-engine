@@ -1837,6 +1837,45 @@ class BranchSetFilterTestCase(unittest.TestCase):
 
 
 class GsimLogicTreeTestCase(unittest.TestCase):
+    def test_existing_data_files(self):
+        # Reuse original files only while they match the stored contents.
+        custom_tmp = config.directory.custom_tmp
+        with TemporaryDirectory() as tmp:
+            os.mkdir(os.path.join(tmp, 'tables'))
+            original_table = os.path.join(tmp, 'tables',
+                                          'Wcrust_rjb_med.hdf5')
+            shutil.copy(GMPE_TABLE, original_table)
+            xml = os.path.join(tmp, 'gmpe_logic_tree.xml')
+            with open(xml, 'w') as f:
+                f.write(GMPE_TABLE_LT)
+            tree = gsim_lt.GsimLogicTree(xml, ['*'])
+            h5path = os.path.join(tmp, 'lt.hdf5')
+            with hdf5.File(h5path, 'w') as h5:
+                h5['gsim_lt'] = tree
+            cache = os.path.join(tmp, 'cache')
+            config.directory.custom_tmp = cache
+            try:
+                # The original table matches the datastore, so it is reused.
+                with hdf5.File(h5path, 'r') as h5:
+                    restored = h5['gsim_lt']
+                restored_table = restored.branches[0].gsim.kwargs[
+                    'gmpe_table']
+                self.assertEqual(restored_table, original_table)
+                self.assertFalse(os.path.exists(cache))
+                # A changed original must be replaced by the saved table.
+                with open(original_table, 'ab') as f:
+                    f.write(b'changed')
+                with hdf5.File(h5path, 'r') as h5:
+                    restored = h5['gsim_lt']
+                restored_table = restored.branches[0].gsim.kwargs[
+                    'gmpe_table']
+                self.assertTrue(restored_table.startswith(cache + os.sep))
+                numpy.testing.assert_array_equal(
+                    restored.branches[0].gsim.m_w,
+                    tree.branches[0].gsim.m_w)
+            finally:
+                config.directory.custom_tmp = custom_tmp
+
     def test_empty_file_option(self):
         model = valid.registry['ZhaoEtAl2016Asc'](volc_arc_file='')
         tree = gsim_lt.GsimLogicTree.from_(model)

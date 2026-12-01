@@ -218,6 +218,23 @@ def get_digest(files):
     return digest.hexdigest()
 
 
+def original_data_files(dirname, files, digest):
+    """Return whether the original files match the datastore contents."""
+    if not digest:
+        digest = get_digest({name: _tobytes(data)
+                             for name, data in files.items()})
+    original = hashlib.sha256()
+    try:
+        for name in sorted(files):
+            original.update(f'{name}\0'.encode())
+            with open(os.path.join(dirname, name), 'rb') as f:
+                for chunk in iter(lambda: f.read(1024 * 1024), b''):
+                    original.update(chunk)
+    except OSError:
+        return False
+    return original.hexdigest() == digest
+
+
 def write_data_files(files, digest=None):
     """
     Write the data files of a saved logic tree in the directory
@@ -503,10 +520,9 @@ class GsimLogicTree(lt.AbstractLogicTree):
             files = {k.split(':', 1)[1]: v
                      for k, v in attrs.items() if ':' in k}
             digest = None
-        if files:
+        dirname = os.path.dirname(attrs['filename'])
+        if files and not original_data_files(dirname, files, digest):
             dirname = write_data_files(files, digest)
-        else:
-            dirname = os.path.dirname(attrs['filename'])
         self.bsetdict = json.loads(attrs['bsetdict'])
         self.filename = attrs['filename']
         self.branches = []
