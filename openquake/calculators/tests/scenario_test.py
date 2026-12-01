@@ -87,6 +87,11 @@ def test_merge_gmf_site_ids(tmp_path):
         aae(df.PGA, [.0, .11, .12, .13, .14, .11, .25, .26])
 
 
+# A child calculation inherits the GMFs and the station data of its parent,
+# whose site IDs refer to the complete grid of the parent (3 sites here). The
+# child uses only the site 0 of the grid: check_site_ids must accept IDs in
+# the grid and raise for IDs outside it. The GMF IDs are checked only when the
+# GMFs are imported from a file, i.e. when 'gmfs' is among the inputs
 def test_check_inherited_site_ids(tmp_path):
     grid = SiteCollection.from_points([1, 2, 3], [0, 0, 0])
     parent = DataStore(str(tmp_path / 'parent.hdf5'), mode='w')
