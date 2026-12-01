@@ -25,10 +25,12 @@ import collections
 from tempfile import TemporaryDirectory
 from xml.parsers.expat import ExpatError
 from copy import deepcopy
+from urllib.parse import quote_plus
+import h5py
 import numpy
 import pandas
 
-from openquake.baselib import parallel, hdf5
+from openquake.baselib import parallel, hdf5, config
 from openquake.baselib.general import gettemp
 import openquake.hazardlib
 from openquake.hazardlib import geo, lt, gsim_lt, logictree, valid, nrml
@@ -43,6 +45,28 @@ from openquake.hazardlib.mfd import AlternativeCharacteristicMFD
 
 
 DATADIR = os.path.join(os.path.dirname(__file__), 'data')
+GMPE_TABLE = os.path.join(
+    os.path.dirname(openquake.hazardlib.__file__), 'tests', 'gsim', 'data',
+    'gsimtables', 'Wcrust_rjb_med.hdf5')
+# a logic tree with a data file in a subdirectory
+GMPE_TABLE_LT = '''<?xml version="1.0" encoding="UTF-8"?>
+<nrml xmlns="http://openquake.org/xmlns/nrml/0.4">
+  <logicTree logicTreeID="lt1">
+    <logicTreeBranchingLevel branchingLevelID="bl1">
+      <logicTreeBranchSet uncertaintyType="gmpeModel" branchSetID="bs1"
+                          applyToTectonicRegionType="Active Shallow Crust">
+        <logicTreeBranch branchID="b1">
+          <uncertaintyModel>
+            [GMPETable]
+            gmpe_table = "tables/Wcrust_rjb_med.hdf5"
+          </uncertaintyModel>
+          <uncertaintyWeight>1.0</uncertaintyWeight>
+        </logicTreeBranch>
+      </logicTreeBranchSet>
+    </logicTreeBranchingLevel>
+  </logicTree>
+</nrml>
+'''
 
 
 class SmltTestCase(unittest.TestCase):
@@ -1813,6 +1837,45 @@ class BranchSetFilterTestCase(unittest.TestCase):
 
 
 class GsimLogicTreeTestCase(unittest.TestCase):
+    def test_existing_data_files(self):
+        # Reuse original files only while they match the stored contents.
+        custom_tmp = config.directory.custom_tmp
+        with TemporaryDirectory() as tmp:
+            os.mkdir(os.path.join(tmp, 'tables'))
+            original_table = os.path.join(tmp, 'tables',
+                                          'Wcrust_rjb_med.hdf5')
+            shutil.copy(GMPE_TABLE, original_table)
+            xml = os.path.join(tmp, 'gmpe_logic_tree.xml')
+            with open(xml, 'w') as f:
+                f.write(GMPE_TABLE_LT)
+            tree = gsim_lt.GsimLogicTree(xml, ['*'])
+            h5path = os.path.join(tmp, 'lt.hdf5')
+            with hdf5.File(h5path, 'w') as h5:
+                h5['gsim_lt'] = tree
+            cache = os.path.join(tmp, 'cache')
+            config.directory.custom_tmp = cache
+            try:
+                # The original table matches the datastore, so it is reused.
+                with hdf5.File(h5path, 'r') as h5:
+                    restored = h5['gsim_lt']
+                restored_table = restored.branches[0].gsim.kwargs[
+                    'gmpe_table']
+                self.assertEqual(restored_table, original_table)
+                self.assertFalse(os.path.exists(cache))
+                # A changed original must be replaced by the saved table.
+                with open(original_table, 'ab') as f:
+                    f.write(b'changed')
+                with hdf5.File(h5path, 'r') as h5:
+                    restored = h5['gsim_lt']
+                restored_table = restored.branches[0].gsim.kwargs[
+                    'gmpe_table']
+                self.assertTrue(restored_table.startswith(cache + os.sep))
+                numpy.testing.assert_array_equal(
+                    restored.branches[0].gsim.m_w,
+                    tree.branches[0].gsim.m_w)
+            finally:
+                config.directory.custom_tmp = custom_tmp
+
     def test_empty_file_option(self):
         model = valid.registry['ZhaoEtAl2016Asc'](volc_arc_file='')
         tree = gsim_lt.GsimLogicTree.from_(model)
@@ -1825,6 +1888,66 @@ class GsimLogicTreeTestCase(unittest.TestCase):
             restored = object.__new__(gsim_lt.GsimLogicTree)
             restored.__fromh5__(*tree.__toh5__())
         self.assertEqual(restored.branches[0].gsim, model)
+
+    def _save_table_lt(self, h5path):
+        # save a logic tree with a GMPE table in a subdirectory, then remove
+        # the original files; returns the magnitudes of the table
+        with TemporaryDirectory() as tmp:
+            os.mkdir(os.path.join(tmp, 'tables'))
+            shutil.copy(GMPE_TABLE, os.path.join(tmp, 'tables'))
+            xml = os.path.join(tmp, 'gmpe_logic_tree.xml')
+            with open(xml, 'w') as f:
+                f.write(GMPE_TABLE_LT)
+            tree = gsim_lt.GsimLogicTree(xml, ['*'])
+            with hdf5.File(h5path, 'w') as h5:
+                h5['gsim_lt'] = tree
+            return tree.branches[0].gsim.m_w
+
+    def test_data_files_stored_as_datasets(self):
+        # the data files are stored in the datastore and written back when
+        # the logic tree is read, so that it works even if the original
+        # files are gone, as when the datastore is moved to another machine
+        custom_tmp = config.directory.custom_tmp
+        with TemporaryDirectory() as out:
+            h5path = os.path.join(out, 'lt.hdf5')
+            m_w = self._save_table_lt(h5path)
+            config.directory.custom_tmp = out
+            try:
+                with hdf5.File(h5path, 'r') as h5:
+                    self.assertEqual(
+                        list(h5['gsim_lt/files']),
+                        [quote_plus('tables/Wcrust_rjb_med.hdf5')])
+                    restored = h5['gsim_lt']
+            finally:
+                config.directory.custom_tmp = custom_tmp
+            path = restored.branches[0].gsim.kwargs['gmpe_table']
+            self.assertTrue(path.startswith(out + os.sep), path)
+            self.assertTrue(path.endswith(os.path.join(
+                'tables', 'Wcrust_rjb_med.hdf5')), path)
+            numpy.testing.assert_array_equal(
+                restored.branches[0].gsim.m_w, m_w)
+
+    def test_data_files_stored_as_attributes(self):
+        # datastores of previous versions store the files as attributes
+        custom_tmp = config.directory.custom_tmp
+        with TemporaryDirectory() as out:
+            h5path = os.path.join(out, 'lt.hdf5')
+            m_w = self._save_table_lt(h5path)
+            with h5py.File(h5path, 'r') as h5:  # raw access, no __pyclass__
+                array = h5['gsim_lt/branches'][()]
+                attrs = dict(h5['gsim_lt'].attrs)
+                data = h5['gsim_lt/files'][
+                    quote_plus('tables/Wcrust_rjb_med.hdf5')][()].tobytes()
+            del attrs['files_digest'], attrs['__pyclass__']
+            attrs['gmpe_table:tables/Wcrust_rjb_med.hdf5'] = data
+            config.directory.custom_tmp = out
+            try:
+                restored = object.__new__(gsim_lt.GsimLogicTree)
+                restored.__fromh5__(array, attrs)
+            finally:
+                config.directory.custom_tmp = custom_tmp
+            numpy.testing.assert_array_equal(
+                restored.branches[0].gsim.m_w, m_w)
 
     def parse_invalid(self, xml, errorclass, errormessage=None):
         if hasattr(xml, 'encode'):

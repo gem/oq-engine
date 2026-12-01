@@ -1,4 +1,5 @@
   [Michele Simionato]
+  * Internal: the data files of the GSIMs are stored as datasets
   * Internal: declare ModifiableGMPE adjustments and their requirements
     in one place and use GSIM metadata for context and IMT validation
   * Fixed Al Atik quantile options in ModifiableGMPE
