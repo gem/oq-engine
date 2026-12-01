@@ -50,15 +50,16 @@ def _make_ctx(hypo_lon, hypo_lat, lon, lat, rrup):
     return ctx
 
 
-class VolcanicPathTracingTestCase(unittest.TestCase):
+class VolcanicPathsTestCase(unittest.TestCase):
     """
-    Unit tests for the forearc/backarc path split used by the Bahrampouri
-    et al. 2021 GMMs. Coordinates are picked so each case exercises one
-    geometric branch of :func:`_compute_volcanic_distances`.
+    Tests for the forearc/backarc path split in Bahrampouri et al. 2021.
     """
 
+    # Vertical arc walked north-to-south: west = backarc, east = forearc.
+    ARC = LineString([(0.0, 10.0), (0.0, -10.0)])
+
     def test_both_points_backarc_no_crossing(self):
-        # Source and site both well west of the Honshu arc (west of 138E).
+        # Hypo and site both west of Honshu.
         ctx = _make_ctx(hypo_lon=[135.0], hypo_lat=[35.0],
                         lon=[130.0], lat=[33.5],
                         rrup=[600.0])
@@ -68,7 +69,7 @@ class VolcanicPathTracingTestCase(unittest.TestCase):
         self.assertGreater(rrup_b[0], 0.0)
 
     def test_both_points_forearc_no_crossing(self):
-        # Source and site both east of the Honshu arc.
+        # Hypo and site both east of Honshu.
         ctx = _make_ctx(hypo_lon=[143.0], hypo_lat=[37.0],
                         lon=[145.0], lat=[38.0],
                         rrup=[200.0])
@@ -78,8 +79,7 @@ class VolcanicPathTracingTestCase(unittest.TestCase):
         self.assertGreater(rrup_f[0], 0.0)
 
     def test_path_crosses_honshu_front(self):
-        # Hypocenter east (forearc) and site west (backarc) of the arc at
-        # latitude ~38N; the ray crosses the Honshu front once.
+        # Hypo east, site west -> ray crosses Honshu.
         ctx = _make_ctx(hypo_lon=[144.0], hypo_lat=[38.0],
                         lon=[138.0], lat=[37.0],
                         rrup=[500.0])
@@ -89,7 +89,7 @@ class VolcanicPathTracingTestCase(unittest.TestCase):
         self.assertGreater(rrup_b[0], 0.0)
 
     def test_path_split_sums_to_rrup(self):
-        # When the path crosses the arc, Rrup_f + Rrup_b must equal Rrup.
+        # Crossing path: Rrup_f + Rrup_b == Rrup.
         ctx = _make_ctx(hypo_lon=[147.0], hypo_lat=[43.5],
                         lon=[140.0], lat=[41.0],
                         rrup=[850.0])
@@ -98,7 +98,7 @@ class VolcanicPathTracingTestCase(unittest.TestCase):
         self.assertAlmostEqual(rrup_f[0] + rrup_b[0], ctx.rrup[0], places=6)
 
     def test_kyushu_crossing_sets_ck(self):
-        # Path across the Kyushu arc near latitude 31N sets Ck=1.
+        # Ray across the Kyushu front sets Ck = 1.
         ctx = _make_ctx(hypo_lon=[127.5], hypo_lat=[31.5],
                         lon=[131.0], lat=[32.0],
                         rrup=[450.0])
@@ -106,8 +106,7 @@ class VolcanicPathTracingTestCase(unittest.TestCase):
         self.assertEqual(ck[0], 1)
 
     def test_vectorized_matches_per_row(self):
-        # The vectorized call on N rows must match N independent one-row
-        # calls on the same inputs.
+        # Batched call must match per-row calls.
         rng = np.random.default_rng(42)
         n = 8
         hypo_lon = rng.uniform(130.0, 147.0, n)
@@ -124,32 +123,31 @@ class VolcanicPathTracingTestCase(unittest.TestCase):
             for j in range(4):
                 self.assertAlmostEqual(batch[j][i], one[j][0], places=6)
 
-
-class BackarcFractionTestCase(unittest.TestCase):
-    """
-    Numerical checks for :func:`_ray_backarc_fraction` on synthetic arcs.
-    The arc is a vertical line walked north-to-south, so east is forearc
-    (left) and west is backarc (right of the directed polyline).
-    """
-
-    ARC = LineString([(0.0, 10.0), (0.0, -10.0)])
-
-    def test_symmetric_single_crossing(self):
+    def test_ray_symmetric_single_crossing(self):
+        # Ray split in half by the arc -> 0.5.
         ray = LineString([(-5.0, 0.0), (5.0, 0.0)])
         self.assertAlmostEqual(_ray_backarc_fraction(ray, self.ARC), 0.5)
 
-    def test_asymmetric_single_crossing(self):
-        # Ray spans [-2, 6] on x-axis; 2/8 = 0.25 of its length is west (backarc).
+    def test_ray_asymmetric_single_crossing(self):
+        # 2 of 8 units lie west of the arc -> 0.25.
         ray = LineString([(-2.0, 0.0), (6.0, 0.0)])
         self.assertAlmostEqual(_ray_backarc_fraction(ray, self.ARC), 0.25)
 
-    def test_reversing_ray_preserves_fraction(self):
-        # Reversing hypocenter and site must not change the backarc portion.
+    def test_ray_reversed_preserves_fraction(self):
+        # Reversing the ray must not change the backarc portion.
         ray = LineString([(-2.0, 0.0), (6.0, 0.0)])
         reversed_ray = LineString(list(ray.coords)[::-1])
         self.assertAlmostEqual(
             _ray_backarc_fraction(ray, self.ARC),
             _ray_backarc_fraction(reversed_ray, self.ARC))
+
+    def test_ray_multi_crossing_V_arc(self):
+        # V-shaped arc crossed twice: outer two sub-segments are backarc,
+        # middle one is forearc -> 3/6 = 0.5. Mirrors real Honshu cases
+        # where a near-N-S ray threads the polyline's east-west wobbles.
+        arc = LineString([(0.0, 10.0), (3.0, -10.0), (6.0, 10.0)])
+        ray = LineString([(0.0, 0.0), (6.0, 0.0)])
+        self.assertAlmostEqual(_ray_backarc_fraction(ray, arc), 0.5)
 
 
 class BahrampouriEtAl2021IAAscTestCase(BaseGSIMTestCase):

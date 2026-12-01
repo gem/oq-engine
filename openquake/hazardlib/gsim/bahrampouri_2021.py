@@ -83,7 +83,6 @@ def _get_source_saturation_term(ctx, C):
     """
     Compute the near source saturation as described in Eq. 11
     """
-    h = np.zeros_like(ctx.mag)
     h = (C['b9'] + C['b10'] * (ctx.mag - C['b7']) +
          C['b11'] * (ctx.mag - C['b7'])**2 +
          C['b12'] * (ctx.mag - C['b7'])**3)
