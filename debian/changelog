@@ -1,3 +1,8 @@
+  [Christopher Brooks]
+  * Fixed volcanic path tracing unit issues (mixing decimal degrees and km)
+    in bahrampouriEtAl2021. Added some unit tests and updated against the
+    published erratum on this GMM.
+
   [Michele Simionato]
   * Fixed the extraction of `losses_by_site` in rupture-based impact
     calculations, where the sites with assets are a subset of the grid
