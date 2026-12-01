@@ -9,6 +9,8 @@
     term.
 
   [Michele Simionato]
+  * Datastore context managers now close the file on exit, including
+    failed exports. Use borrow() when borrowing a datastore.
   * Reject unsupported class C at Vs30 = 180 m/s in TusaLanger2016
   * Fixed the extraction of `losses_by_site` in rupture-based impact
     calculations, where the sites with assets are a subset of the grid
