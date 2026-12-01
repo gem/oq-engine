@@ -24,7 +24,7 @@ class:`bahrampouriEtAl2021SSlab`,
 class:`bahrampouriEtAl2021SInter`,
 """
 import numpy as np
-import shapely.geometry as sg
+import shapely
 from shapely.geometry import LineString
 
 from openquake.hazardlib.gsim.base import GMPE, CoeffsTable
@@ -44,6 +44,8 @@ honshu = LineString([(148.583, 45.417), (146.917, 44.450), (144.717, 43.683),
                      (140.583, 39.033), (140.133, 37.733), (138.367, 36.600),
                      (138.733, 35.383), (139.750, 33.133), (140.300, 30.483),
                      (140.567, 28.317), (141.267, 25.417)])
+HONSHU_BUFFER = honshu.buffer(-3.0, single_sided=True)
+KYUSHU_BUFFER = kyushu.buffer(-3.0, single_sided=True)
 
 
 def _compute_magnitude(ctx, C, trt):
@@ -108,20 +110,15 @@ def _check_cm_ck(kyushu, honshu, ctx):
     - There is a possibility that the path may not cross either of the volcanic
         fronts. In such cases, these coefficients are taken as 0.
     """
-    tmp = np.array([kyushu.crosses(LineString(
-                        [(hypo_lon, hypo_lat), (lon, lat)]))
-                    for hypo_lon, hypo_lat, lon, lat in
-                    zip(ctx.hypo_lon, ctx.hypo_lat, ctx.lon, ctx.lat)])
-    tmp_1 = np.array([honshu.crosses(LineString(
-                         [(hypo_lon, hypo_lat), (lon, lat)]))
-                     for hypo_lon, hypo_lat, lon, lat in
-                     zip(ctx.hypo_lon, ctx.hypo_lat, ctx.lon, ctx.lat)])
-    ck = tmp.astype(int)
-    cm = tmp_1.astype(int)
+    coords = np.stack((np.column_stack((ctx.hypo_lon, ctx.hypo_lat)),
+                       np.column_stack((ctx.lon, ctx.lat))), axis=1)
+    paths = shapely.linestrings(coords)
+    ck = shapely.crosses(kyushu, paths).astype(int)
+    cm = shapely.crosses(honshu, paths).astype(int)
     return cm, ck
 
 
-def _compute_volcanic_distances(ctx, kyushu, honshu):
+def _compute_volcanic_distances(ctx):
     cm, ck = _check_cm_ck(kyushu, honshu, ctx)
     """
     the buffer regions have been chosen in such a way that
@@ -132,38 +129,22 @@ def _compute_volcanic_distances(ctx, kyushu, honshu):
     for improvement in the future when more information is made
     available about the backarc and forearc of the volcanic fronts.
     """
-    buffer_region = honshu.buffer(-3.0, single_sided=True)  # backarc
-    buffer_region_1 = kyushu.buffer(-3.0, single_sided=True)  # forearc
-
-    for m, k, lon, lat in zip(cm, ck, ctx.lon, ctx.lat):
-        if m == 1:  # the site is in either the forearc or back arc of Honshu
-            dst = honshu.distance(sg.Point(lon, lat))
-            rrup_b = np.where(sg.Point(lon, lat).within(buffer_region),
-                              dst, ctx.rrup - dst)
-            rrup_f = np.where(sg.Point(lon, lat).within(buffer_region),
-                              ctx.rrup - dst, dst)
-        elif k == 1:  # the site is in either the forearc or back arc of Kyushu
-            dst = kyushu.distance(sg.Point(lon, lat))
-            rrup_f = np.where(sg.Point(lon, lat).within(buffer_region_1),
-                              dst, ctx.rrup - dst)
-            rrup_b = np.where(sg.Point(lon, lat).within(buffer_region_1),
-                              ctx.rrup - dst, dst)
-        else:
-            # the source to site path does not cross any volcanic front but the site
-            # can still be in the backarc of honshu or forearc of Kyushu volcanic front
-            tmp = sg.Point(lon, lat).within(buffer_region)
-            tmp_1 = sg.Point(lon, lat).within(buffer_region_1)
-            if tmp:  # check if the site is in the backarc region of honshu
-                rrup_b = honshu.distance(sg.Point(lon, lat))
-                rrup_f = ctx.rrup - rrup_b
-            elif tmp_1:  # check if the site is in the forearcarc region of Kyushu
-                rrup_f = kyushu.distance(sg.Point(lon, lat))
-                rrup_b = ctx.rrup - rrup_f
-            else:
-                # a neutral case wherein the site is not located in the vicinity of
-                # either of the volcanic fronts
-                rrup_f = 0
-                rrup_b = 0
+    points = shapely.points(ctx.lon, ctx.lat)
+    in_honshu = shapely.within(points, HONSHU_BUFFER)
+    in_kyushu = shapely.within(points, KYUSHU_BUFFER)
+    # A crossing takes precedence; otherwise classify sites in the buffers.
+    use_honshu = (cm != 0) | ((ck == 0) & in_honshu)
+    use_kyushu = ~use_honshu & ((ck != 0) | in_kyushu)
+    rrup_f = np.zeros(len(ctx))
+    rrup_b = np.zeros(len(ctx))
+    dst = shapely.distance(honshu, points[use_honshu])
+    back = in_honshu[use_honshu]
+    rrup_b[use_honshu] = np.where(back, dst, ctx.rrup[use_honshu] - dst)
+    rrup_f[use_honshu] = np.where(back, ctx.rrup[use_honshu] - dst, dst)
+    dst = shapely.distance(kyushu, points[use_kyushu])
+    fore = in_kyushu[use_kyushu]
+    rrup_f[use_kyushu] = np.where(fore, dst, ctx.rrup[use_kyushu] - dst)
+    rrup_b[use_kyushu] = np.where(fore, ctx.rrup[use_kyushu] - dst, dst)
     return rrup_f, rrup_b, cm, ck
 
 
@@ -172,7 +153,7 @@ def _compute_distance(ctx, C, trt):
     f = forearc
     b = backarc
     """
-    rrup_b, rrup_f, cm, ck = _compute_volcanic_distances(ctx, kyushu, honshu)
+    rrup_f, rrup_b, cm, ck = _compute_volcanic_distances(ctx)
     sst = _get_source_saturation_term(ctx, C)
     tmp = (10**sst)**2
     if trt == const.TRT.ACTIVE_SHALLOW_CRUST:
@@ -195,20 +176,20 @@ def _get_arias_intensity_term(ctx, C, trt):
     """
     Implementing Eq. 6
     """
-    ia_l = (_compute_magnitude(ctx, C, trt) +
-            _compute_distance(ctx, C, trt) +
-            _get_site_term(ctx, C))
-    return ia_l
+    linear_term = (_compute_magnitude(ctx, C, trt) +
+                   _compute_distance(ctx, C, trt) +
+                   _get_site_term(ctx, C))
+    return linear_term
 
 
-def _get_arias_intensity_second_term(ctx, C, trt):
+def _get_arias_intensity_second_term(ctx, C, linear_term):
     """
     This is the second term in Eq. 5
     """
     # the Vs30 is capped at 1100 m/s before computing the site factor
     t1 = np.exp(C['c3']*(np.minimum(ctx.vs30, 1100)-280))
     t2 = np.exp(C['c3']*(1100-280))
-    tmp = (np.exp(_get_arias_intensity_term(ctx, C, trt))+C['c4'])/C['c4']
+    tmp = (np.exp(linear_term) + C['c4']) / C['c4']
     t3 = np.log(tmp)
     ia_2 = C['c2'] * (t1 - t2) * t3
     return ia_2
@@ -259,8 +240,9 @@ class BahrampouriEtAl2021Asc(GMPE):
         for m, imt in enumerate(imts):
             C = self.COEFFS[imt]
             # Implements mean model (equation 12)
-            mean[m] = (_get_arias_intensity_term(ctx, C, trt) +
-                       _get_arias_intensity_second_term(ctx, C, trt))
+            linear_term = _get_arias_intensity_term(ctx, C, trt)
+            mean[m] = (linear_term +
+                       _get_arias_intensity_second_term(ctx, C, linear_term))
             sig[m], tau[m], phi[m] = _get_stddevs(C)
 
     #: For Ia, coefficients are taken from table 3
@@ -313,8 +295,9 @@ class BahrampouriEtAl2021SInter(GMPE):
         for m, imt in enumerate(imts):
             C = self.COEFFS[imt]
             # Implements mean model (equation 12)
-            mean[m] = (_get_arias_intensity_term(ctx, C, trt) +
-                       _get_arias_intensity_second_term(ctx, C, trt))
+            linear_term = _get_arias_intensity_term(ctx, C, trt)
+            mean[m] = (linear_term +
+                       _get_arias_intensity_second_term(ctx, C, linear_term))
             sig[m], tau[m], phi[m] = _get_stddevs(C)
 
     #: For Ia, coefficients are taken from table 3
@@ -367,8 +350,9 @@ class BahrampouriEtAl2021SSlab(GMPE):
         for m, imt in enumerate(imts):
             C = self.COEFFS[imt]
             # Implements mean model (equation 12)
-            mean[m] = (_get_arias_intensity_term(ctx, C, trt) +
-                       _get_arias_intensity_second_term(ctx, C, trt))
+            linear_term = _get_arias_intensity_term(ctx, C, trt)
+            mean[m] = (linear_term +
+                       _get_arias_intensity_second_term(ctx, C, linear_term))
             sig[m], tau[m], phi[m] = _get_stddevs(C)
 
     #: For Ia, coefficients are taken from table 3
