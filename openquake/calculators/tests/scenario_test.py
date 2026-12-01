@@ -18,7 +18,9 @@
 
 import os
 import sys
+from contextlib import closing
 import numpy
+import pytest
 from numpy.testing import assert_almost_equal as aae
 from openquake.qa_tests_data.scenario import (
     case_1, case_2, case_3, case_4, case_5, case_6, case_7, case_8,
@@ -29,6 +31,7 @@ from openquake.qa_tests_data.scenario import (
 from openquake.baselib import hdf5
 from openquake.baselib.general import gettemp
 from openquake.commonlib import readinput
+from openquake.commonlib.datastore import DataStore
 from openquake.hazardlib import InvalidFile, nrml, site
 from openquake.hazardlib.site import SiteCollection
 from openquake.calculators import base, getters
@@ -82,6 +85,31 @@ def test_merge_gmf_site_ids(tmp_path):
         aae(df.eid, [0, 1, 1, 1, 1, 2, 3, 3])
         aae(merged['sitecol'].lons[df.sid], [0, 1, 2, 3, 4, 1, 5, 6])
         aae(df.PGA, [.0, .11, .12, .13, .14, .11, .25, .26])
+
+
+def test_check_inherited_site_ids(tmp_path):
+    grid = SiteCollection.from_points([1, 2, 3], [0, 0, 0])
+    parent = DataStore(str(tmp_path / 'parent.hdf5'), mode='w')
+    child = DataStore(str(tmp_path / 'child.hdf5'), mode='w')
+    job_ini = os.path.join(os.path.dirname(case_33.__file__), 'job1.ini')
+    with closing(parent), closing(child):
+        child.parent = parent
+        # the site IDs of the GMFs are checked only for imported GMFs
+        oq = readinput.get_oqparam(job_ini)
+        oq.inputs['gmfs'] = ['gmfs.hdf5']
+        parent['oqparam'] = oq
+        parent['sitecol'] = grid
+        child['sitecol'] = grid.filtered([0])
+        parent['gmf_data/sid'] = numpy.array([2], dtype='u4')
+        parent['station_data/site_id'] = numpy.array([2], dtype='u4')
+        base.check_site_ids(child)
+        parent.hdf5['station_data/site_id'][0] = 3
+        with pytest.raises(ValueError, match='station_data/site_id'):
+            base.check_site_ids(child)
+        parent.hdf5['station_data/site_id'][0] = 2
+        parent.hdf5['gmf_data/sid'][0] = 3
+        with pytest.raises(ValueError, match='gmf_data/sid'):
+            base.check_site_ids(child)
 
 
 # write a GMF file as done by older versions of the engine, with the active

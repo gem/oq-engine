@@ -759,9 +759,7 @@ class HazardCalculator(BaseCalculator):
                 if oq.inputs['gmfs'][0].endswith('.csv'):
                     eids = import_gmfs_csv(self.datastore, oq, self.sitecol)
                 elif oq.inputs['gmfs'][0].endswith('.hdf5'):
-                    eids = import_gmfs_hdf5(
-                        self.datastore, oq, self._gmf_convs)
-                    del self._gmf_convs
+                    eids = import_gmfs_hdf5(self.datastore, oq)
                 else:
                     raise NotImplementedError(
                         'Importer for %s' % oq.inputs['gmfs'])
@@ -1070,8 +1068,7 @@ class HazardCalculator(BaseCalculator):
             haz_sitecol = read_parent_sitecol(oq, self.datastore)
         else:
             if 'gmfs' in oq.inputs and oq.inputs['gmfs'][0].endswith('.hdf5'):
-                # the mappings are used when importing the GMFs
-                haz_sitecol, self._gmf_convs = site.merge_sitecols(
+                haz_sitecol, _ = site.merge_sitecols(
                     oq.inputs['gmfs'], oq.mosaic_model, check_gmfs=True)
             else:
                 haz_sitecol = readinput.get_site_collection(
@@ -1728,15 +1725,14 @@ def _import_gmf_rows(dstore, fname, conv, covered, event_offset):
     covered |= present
 
 
-def import_gmfs_hdf5(dstore, oq, convs=None):
+def import_gmfs_hdf5(dstore, oq):
     """
-    Import in the datastore a ground motion field HDF5 file.
+    Import in the datastore a ground motion field HDF5 file. The merged
+    site collection is stored, unless the datastore already contains the
+    sites selected from it, as it happens in the calculators.
 
     :param dstore: the datastore
     :param oq: an OqParam instance
-    :param convs: the site ID mappings returned by site.merge_sitecols,
-        when the selected sites are already stored; if None, the merged
-        sites are computed and stored here
     :returns: event_ids
     """
     # NB: we tried to use ExternalLinks to avoid copying the GMFs,
@@ -1756,9 +1752,10 @@ def import_gmfs_hdf5(dstore, oq, convs=None):
                     len(fnames), general.humansize(size))
     num_events = _gmf_event_counts(fnames)
     E = sum(num_events)
-    if convs is None:
-        dstore['sitecol'], convs = site.merge_sitecols(
-            fnames, oq.mosaic_model, check_gmfs=True)
+    sites, convs = site.merge_sitecols(
+        fnames, oq.mosaic_model, check_gmfs=True)
+    if 'sitecol' not in dstore:
+        dstore['sitecol'] = sites
     h5 = getattr(dstore, 'hdf5', dstore)
     if not convs:  # a single file with site IDs 0..N-1
         with hdf5.File(fnames[0], 'r') as f:
@@ -1778,7 +1775,7 @@ def import_gmfs_hdf5(dstore, oq, convs=None):
     else:  # renumber or merge the sites, tested in scenario/case_33
         create_gmf_data(dstore, oq.all_imts(), E=E,
                         R=oq.number_of_logic_tree_samples)
-        covered = numpy.zeros(len(dstore['sitecol'].complete), bool)
+        covered = numpy.zeros(len(sites), bool)
         nE = 0
         for fname, conv, ne in zip(fnames, convs, num_events):
             _import_gmf_rows(dstore, fname, conv, covered, nE)
