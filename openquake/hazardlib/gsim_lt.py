@@ -268,6 +268,8 @@ def write_data_files(files, digest=None):
             try:
                 with os.fdopen(fd, 'wb') as f:
                     f.write(_tobytes(data))
+                # Publish atomically so readers see a complete file.
+                # Writers sharing this digest publish identical bytes.
                 os.replace(tmp, fname)
             finally:
                 if os.path.exists(tmp):
