@@ -31,7 +31,8 @@ except ImportError:  # old version
 from scipy.spatial import KDTree, distance
 from shapely import geometry
 from openquake.baselib import hdf5, general
-from openquake.baselib.general import not_equal, get_duplicates, cached_property
+from openquake.baselib.general import (not_equal, get_duplicates,
+                                       cached_property)
 from openquake.hazardlib.geo.utils import (
     fix_lon, cross_idl, _GeographicObjects, geohash, geohash3, CODE32,
     spherical_to_cartesian, get_middle_point, geolocate)
@@ -139,7 +140,7 @@ def rnd5(lons):
 
 class TileGetter:
     """
-    An extractor complete->tile
+    Select one tile while keeping the original site IDs.
     """
     def __init__(self, tileno, ntiles):
         self.tileno = tileno
@@ -151,17 +152,13 @@ class TileGetter:
         """
         return int(numpy.ceil(len(complete) / self.ntiles))
 
-    def __call__(self, complete, ilabel=None):
+    def __call__(self, sites, ilabel=None):
         if self.ntiles == 1 and ilabel is None:
-            return complete
-        sc = SiteCollection.__new__(SiteCollection)
-        array = complete.array[complete.sids % self.ntiles == self.tileno]
+            return sites
+        mask = sites.sids % self.ntiles == self.tileno
         if ilabel is not None:
-            sc.array = array[array['ilabel'] == ilabel]
-        else:
-            sc.array = array
-        sc.complete = complete
-        return sc
+            mask &= sites['ilabel'] == ilabel
+        return sites.filtered(numpy.flatnonzero(mask))
 
     def __repr__(self):
         return  '<%s %d of %d>' % (self.__class__.__name__,
@@ -196,6 +193,9 @@ class Site(object):
 
         :class:`Sites <Site>` are pickleable
     """
+    # the site ID; the sites of a SiteCollection get their real ID when
+    # iterating, while a site built by hand is the first site
+    id = 0
 
     def __init__(self, location, vs30=numpy.nan,
                  z1pt0=numpy.nan, z2pt5=numpy.nan, **extras):
@@ -336,7 +336,8 @@ site_param_dt = {
     'custom_site_id': (numpy.bytes_, 8),
     'region': numpy.uint32, # K20 ESHM20 residual attenuation region
     'in_cshm': bool,  # used in mcverry
-    'is_aftershock': bool, # Flag for some GMMs with aftershock terms to use them
+    # flag for the GMMs with aftershock terms
+    'is_aftershock': bool,
     'crjb': numpy.float64  # Used in ASK14 GMM's aftershock term
 }
 
@@ -367,6 +368,13 @@ class SiteCollection(object):
     following parameters:
 
 %s
+
+    In a complete collection, each site ID is its row position. A
+    filtered collection keeps those IDs and a reference to the complete
+    collection, which can also contain sites without assets and stations.
+    Use `filtered` for row positions, `select_sids` for site IDs, and
+    `reindexed` to start a new set of IDs. Any data keyed by the old IDs
+    must be remapped when reindexing.
 
     .. note::
 
@@ -543,16 +551,40 @@ class SiteCollection(object):
     def filtered(self, indices):
         """
         :param indices:
-           a subset of indices in the range [0 .. tot_sites - 1]
+           row positions in this collection
         :returns:
-           a filtered SiteCollection instance if `indices` is a proper subset
-           of the available indices, otherwise returns the full SiteCollection
+           a SiteCollection with the requested rows in the given order
         """
-        if indices is None or len(indices) == len(self):
+        # NB: a permutation or a boolean mask is not the identity
+        if indices is None or len(indices) == len(self) and (
+                numpy.array_equal(indices, numpy.arange(len(self)))):
             return self
         new = object.__new__(self.__class__)
         new.array = self.array[indices]
         new.complete = self.complete
+        return new
+
+    def select_sids(self, sids):
+        """
+        Select site IDs from the complete collection in the requested order.
+
+        >>> from openquake.hazardlib.site import SiteCollection
+        >>> sites = SiteCollection.from_points([0, 1, 2, 3], [0, 0, 0, 0])
+        >>> active = sites.filtered([1, 3])  # the rows of the sites 1 and 3
+        >>> active.sids.tolist()
+        [1, 3]
+        >>> active.select_sids([3, 0]).sids.tolist()  # IDs, not rows
+        [3, 0]
+        """
+        return self.complete.filtered(sids)
+
+    def reindexed(self):
+        """
+        Return a complete copy with IDs assigned in the current row order.
+        """
+        new = self.from_(self.array.copy())
+        new.req_site_params = self.req_site_params
+        new.make_complete()
         return new
 
     # tested in classical/case_38
@@ -561,9 +593,9 @@ class SiteCollection(object):
                      [b'E', b'DE', b'D', b'CD', b'C', b'BC', b'B', b'A']),
                  soil_values=F64([152, 213, 305, 442, 640, 914, 1500])):
         """
-        Multiply a site collection with the given vs30 values.
-        NB: if there are multiple values the sites with vs30 = -999. are
-        multiplied, otherwise the given value is applied to all sites.
+        Multiply the sites with vs30 = -999. by the given vs30 values,
+        adding the soil class to their custom_site_id; the other sites
+        are kept as they are. Return a new complete site collection.
         """
         classes = general.find_among(soil_classes, soil_values, vs30s)
         n = len(vs30s)
@@ -584,9 +616,8 @@ class SiteCollection(object):
         tot = sites_to_multiply * n + (N - sites_to_multiply)
         array = numpy.empty(tot, dt)
         j = 0
-        multi_vs30 = len(vs30s) > 1
         for i, orig_rec in enumerate(self.array):
-            if multi_vs30 and not ok[i]:  # do not multiply
+            if not ok[i]:  # do not multiply
                 rec = array[j]
                 for name in names:
                     if name == 'custom_site_id':
@@ -609,14 +640,11 @@ class SiteCollection(object):
                         rec[name] = add(orig_rec[name][:5], b':' + cl, 8)
                     elif name == 'vs30':
                         rec[name] = vs30
-                    elif name == 'sids':
-                        rec[name] = j
                     else:
                         rec[name] = orig_rec[name]
                 j += 1
-        new = object.__new__(self.__class__)
-        new.array = array
-        new.complete = new
+        new = self.from_(array)
+        new.make_complete()
         return new
 
     def get_around(self, lon, lat, digits=5):
@@ -641,7 +669,7 @@ class SiteCollection(object):
         if n <= 1:
             return self
         idx = numpy.sort(numpy.argsort(self.geohash(8))[::n])
-        return self.filtered(self.sids[idx])
+        return self.filtered(idx)
 
     def add_col(self, colname, dtype, values=None):
         """
@@ -678,6 +706,40 @@ class SiteCollection(object):
         self.array['sids'] = numpy.arange(len(self), dtype=numpy.uint32)
         self.complete = self
 
+    def check(self):
+        """
+        Check the invariants of the site collection, raising a ValueError
+        if one of them is violated:
+
+        1. the complete site collection has site IDs 0..N-1, so that a
+           site ID is a position in the complete site collection;
+        2. a filtered site collection is a subset of the complete one,
+           i.e. its array is equal to complete.array[sids].
+        """
+        complete = self.complete
+        N = len(complete)
+        sids = self.sids
+        if (complete.sids != numpy.arange(N)).any():
+            err = 'the complete site IDs are not 0..N-1'
+        elif self is complete:
+            return
+        elif len(numpy.unique(sids)) < len(sids):
+            err = 'duplicated site IDs'
+        elif len(sids) and sids.max() >= N:
+            err = 'site IDs outside the complete site collection'
+        else:
+            carray = complete.array[sids]
+            cnames = carray.dtype.names
+            # NB: equal_nan works only for float fields
+            diff = [n for n in self.array.dtype.names
+                    if n not in cnames or not numpy.array_equal(
+                        self.array[n], carray[n],
+                        equal_nan=self.array[n].dtype.kind == 'f')]
+            if not diff:
+                return
+            err = 'the fields %s differ from the complete ones' % diff
+        raise ValueError('Inconsistent %s: %s' % (self, err))
+
     def one(self):
         """
         :returns: a SiteCollection with a site of the minimal vs30
@@ -686,7 +748,7 @@ class SiteCollection(object):
             idx = self.array['vs30'].argmin()
         else:
             idx = 0
-        return self.filtered([self.sids[idx]])
+        return self.filtered([idx])
 
     # used in preclassical
     def get_cdist(self, rec_or_loc):
@@ -710,9 +772,10 @@ class SiteCollection(object):
         dtlist = [(p, site_param_dt[p])
                   for p in ('sids', 'lon', 'lat', 'depth')] + extra
         self.array = arr = numpy.zeros(len(sites), dtlist)
+        # a complete collection has site IDs 0..N-1, whatever the site.id
+        arr['sids'] = numpy.arange(len(sites))
         self.complete = self
         for i, site in enumerate(sites):
-            arr['sids'][i] = getattr(site, 'id', i)
             arr['lon'][i] = site.location.longitude
             arr['lat'][i] = site.location.latitude
             arr['depth'][i] = site.location.depth
@@ -730,17 +793,28 @@ class SiteCollection(object):
         return not_equal(self.array, other.array)
 
     def __toh5__(self):
-        names = self.array.dtype.names
-        cols = ' '.join(names)
-        return {n: self.array[n] for n in names}, {'__pdcolumns__': cols}
+        self.check()  # every stored site collection must be consistent
+        # a filtered collection is stored as its complete collection plus
+        # the IDs of the active sites, so that no site is stored twice
+        complete = self.complete
+        names = complete.array.dtype.names
+        dic = {n: complete.array[n] for n in names}
+        if self is not complete:
+            dic['active'] = self.sids
+        return dic, {'__pdcolumns__': ' '.join(names)}
 
     def __fromh5__(self, dic, attrs):
         params = attrs['__pdcolumns__'].split()
         dtype = numpy.dtype([(p, site_param_dt[p]) for p in params])
-        self.array = numpy.zeros(len(dic['sids']), dtype)
-        for p in dic:
-            self.array[p] = dic[p][()]
-        self.complete = self
+        array = numpy.zeros(len(dic['sids']), dtype)
+        for p in params:
+            array[p] = dic[p][()]
+        if 'active' in dic:  # filtered collection
+            self.array = array[dic['active'][()]]
+            self.complete = self.__class__.from_(array)
+        else:
+            self.array = array
+            self.complete = self
 
     @property
     def names(self):
@@ -876,9 +950,10 @@ class SiteCollection(object):
     def assoc(self, site_model, assoc_dist, mode, ignore=(),
               station_sids=None):
         """
-        Associate the `site_model` parameters to the sites.
-        Log a warning if the site parameters are more distant than
-        `assoc_dist`.
+        Associate the `site_model` parameters to the sites. A site more
+        distant than `assoc_dist` from the site model raises an error in
+        'strict' mode (unless it is a station) while in 'warn' mode it gets
+        the closest parameters anyway and a warning is logged.
 
         :param station_sids:
             set of site ids that should bypass 'strict' distance checks
@@ -900,7 +975,8 @@ class SiteCollection(object):
             if param in ignore:
                 continue
             if param.startswith(PERMIT_ZERO_SITE_PARAMS):
-                continue # Some are permitted e.g. swiss 2026 site spec amp params
+                # some are permitted, e.g. swiss 2026 site spec amp params
+                continue
             dt = site_param_dt[param]
             if dt is numpy.float64 and (self.array[param] == 0.).all():
                 raise ValueError('The site parameter %s is always zero: please'
@@ -954,7 +1030,7 @@ class SiteCollection(object):
         lons, lats = zip(*sorted(new))
         N1 = len(complete)
         N2 = len(new)
-        array = numpy.zeros(N1 + N2, self.array.dtype)
+        array = numpy.zeros(N1 + N2, complete.array.dtype)
         array[:N1] = complete.array
         array[N1:]['sids'] = numpy.arange(N1, N1+N2)
         array[N1:]['lon'] = lons
@@ -1124,6 +1200,26 @@ def merge_without_dupl(array1, array2, uniquefield):
     return array, dupl
 
 
+def read_sids(h5):
+    """
+    Read the IDs of the active sites without reading the site parameters.
+    """
+    grp = h5.getitem('sitecol')
+    return grp['active' if 'active' in grp else 'sids'][()]
+
+
+def read_sitecol(h5):
+    """
+    Read the site collection from one HDF5 file, including the files
+    written by older versions of the engine, where a filtered collection
+    was stored in `sitecol` and the complete one in `complete`.
+    """
+    sitecol = h5['sitecol']
+    if sitecol is sitecol.complete and 'complete' in h5:
+        sitecol.complete = h5['complete']
+    return sitecol
+
+
 def merge_sitecols(hdf5fnames, mosaic_model='', check_gmfs=False):
     """
     Merge site collections by custom site ID. Return the merged collection
@@ -1136,33 +1232,36 @@ def merge_sitecols(hdf5fnames, mosaic_model='', check_gmfs=False):
     attrs = []
     for fname in hdf5fnames:
         with hdf5.File(fname, 'r') as f:
-            sitecol = f['sitecol']
-            sitecols.append(sitecol)
+            sitecol = read_sitecol(f)
+            sitecols.append(sitecol.complete if check_gmfs else sitecol)
             if check_gmfs:
                 attrs.append(dict(f['gmf_data'].attrs))
+    # a single file is renumbered too, since files written by older
+    # versions of the engine can have gaps in the site IDs
     sitecol = sitecols[0]
+    if len(sitecols) == 1 and numpy.array_equal(
+            sitecol.complete.sids, numpy.arange(len(sitecol.complete))):
+        return sitecol, []
     converters = [{sid: i for i, sid in enumerate(sitecol.sids)}]
-    if len(sitecols) == 1:
-        return sitecol, converters
-
-    if attrs:
-        check_all_equal(mosaic_model, attrs, '__pdcolumns__', 'effective_time',
-                        'investigation_time')
-
     array = sitecol.array
-    merged_ids = {}
-    for sid, custom_id in enumerate(sitecol.custom_site_id):
-        merged_ids.setdefault(custom_id, sid)
-    for sc in sitecols[1:]:
-        offset = len(array)
-        array, dupl = merge_without_dupl(array, sc.array, 'custom_site_id')
-        conv = {sid: merged_ids[custom_id] for sid, custom_id in
-                zip(sc.sids[dupl], sc.custom_site_id[dupl])}
-        for sid, (local_id, custom_id) in enumerate(
-                zip(sc.sids[~dupl], sc.custom_site_id[~dupl]), offset):
-            conv[local_id] = sid
+    if len(sitecols) > 1:
+        if attrs:
+            check_all_equal(mosaic_model, attrs, '__pdcolumns__',
+                            'effective_time', 'investigation_time')
+        merged_ids = {}
+        for sid, custom_id in enumerate(sitecol.custom_site_id):
             merged_ids.setdefault(custom_id, sid)
-        converters.append(conv)
+        for sc in sitecols[1:]:
+            offset = len(array)
+            array, dupl = merge_without_dupl(
+                array, sc.array, 'custom_site_id')
+            conv = {sid: merged_ids[custom_id] for sid, custom_id in
+                    zip(sc.sids[dupl], sc.custom_site_id[dupl])}
+            for sid, (local_id, custom_id) in enumerate(
+                    zip(sc.sids[~dupl], sc.custom_site_id[~dupl]), offset):
+                conv[local_id] = sid
+                merged_ids.setdefault(custom_id, sid)
+            converters.append(conv)
     new = sitecol.from_(array)
     new.make_complete()
     return new, converters

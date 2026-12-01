@@ -20,11 +20,41 @@ import re
 import os
 import unittest
 import tempfile
+from contextlib import closing
 import numpy
 from openquake.baselib import hdf5
 from openquake.commonlib import datastore, logs
+from openquake.hazardlib.site import SiteCollection
 
 DATA = os.path.join(os.path.dirname(__file__), 'data')
+
+
+def test_sitecol_with_parent(tmp_path):
+    grid = SiteCollection.from_points([1, 2, 3], [0, 0, 0])
+    subset = grid.filtered([1, 2])
+    parent = datastore.DataStore(str(tmp_path / 'parent.hdf5'), mode='w')
+    child = datastore.DataStore(str(tmp_path / 'child.hdf5'), mode='w')
+    with closing(parent), closing(child):
+        child.parent = parent
+        parent['sitecol'] = subset
+
+        # the child reads the filtered sites of the parent, with its grid
+        inherited = child['sitecol']
+        numpy.testing.assert_equal(inherited.array, subset.array)
+        numpy.testing.assert_equal(inherited.complete.array, grid.array)
+
+        # a child storing a subset of the parent sites keeps the grid
+        child['sitecol'] = inherited.filtered([1])
+        active = child['sitecol']
+        numpy.testing.assert_equal(active.sids, [2])
+        numpy.testing.assert_equal(active.complete.array, grid.array)
+
+        # the stored collection can be replaced by a complete one
+        new_grid = SiteCollection.from_points([8, 9], [0, 0])
+        child['sitecol'] = new_grid
+        active = child['sitecol']
+        assert active.complete is active
+        numpy.testing.assert_equal(active.array, new_grid.array)
 
 
 class DataStoreTestCase(unittest.TestCase):

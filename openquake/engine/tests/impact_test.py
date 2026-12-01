@@ -29,6 +29,7 @@ from openquake.calculators.base import run_calc, expose_outputs
 from openquake.calculators.views import text_table
 from openquake.calculators.checkers import check, assert_close
 from openquake.calculators.export import export
+from openquake.calculators.extract import extract
 from openquake.engine import impact
 
 cd = pathlib.Path(__file__).parent
@@ -117,6 +118,14 @@ def test_impact(n):
                     'aggrisk-stats-ID_0.csv',
                     'aggrisk-stats-ID_2.csv']
 
+                # test losses_by_site, where the site IDs of the assets
+                # are site IDs of the grid, with gaps
+                ds = calc.datastore
+                sids = numpy.unique(ds['assetcol/array']['site_id'])
+                assert sids.max() >= len(ds['sitecol'])
+                df = extract(ds, 'losses_by_site')
+                assert len(df) == len(sids)
+
                 # [job.ini, exposure.xml, rupture.csv, ...]
                 fnames = check_export_job_zip(calc.datastore)
 
@@ -156,8 +165,11 @@ def test_impact_shakemap():
     if not os.path.exists(expo := cd.parent.parent.parent / 'exposure.hdf5'):
         raise unittest.SkipTest(f'Missing {expo}')
     with patch.dict(os.environ, {'OQ_SAMPLE_ASSETS': SAMPLE_ASSETS}):
-        calc = run_calc(cd / 'impact6/job.ini')
+        calc = run_calc(cd / 'impact6/job.ini',
+                        within_event_correlation_model='LothBaker2013',
+                        correlation_strategy='circulant_embedding')
     dstore = calc.datastore
+    assert dstore['correlation_strategy_used'][0] == b'circulant_embedding'
     sitecol = dstore['sitecol']
     assert 'complete' not in dstore.hdf5
     aac(sitecol.sids, numpy.arange(len(sitecol)))
@@ -179,12 +191,14 @@ def test_impact_shakemap():
             os.remove(fname)
 
     # emulate a datastore produced before the fix, with the sitecol
-    # referring to a larger grid: the GMF export must be refused
+    # referring to a larger grid: the GMF export must be refused. The
+    # legacy state is written directly in the HDF5 file, since storing it
+    # through the datastore is refused by the consistency check of the
+    # site collection (SiteCollection.check)
     calc_id = dstore.calc_id
     dstore.close()
     with datastore.read(calc_id, mode='r+') as ds:
-        sitecol.array['sids'] += 1000
-        ds['sitecol'] = sitecol
+        ds.hdf5['sitecol/sids'][:] += 1000
         with pytest.raises(ValueError, match='do not match the stored site'):
             export(('gmf_data', 'csv'), ds)
 

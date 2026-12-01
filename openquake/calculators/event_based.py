@@ -96,8 +96,6 @@ def build_hcurves(dstore):
     # be very slow if there are thousands of realizations
     weights = base.get_weights(oq, dstore)
     sitecol = dstore['sitecol']
-    if dstore.parent:
-        sitecol.complete = dstore.parent['sitecol']
     # NB: in the future we may want to save to individual hazard
     # curves if oq.individual_rlzs is set; for the moment we
     # save the statistical curves only
@@ -110,6 +108,8 @@ def build_hcurves(dstore):
     L1 = oq.imtls.size // M
     gmf_df = dstore.read_df('gmf_data', 'eid').join(
         dstore.read_df('events', 'id')[['rlz_id']])
+    if sitecol is not sitecol.complete:
+        gmf_df = gmf_df[gmf_df.sid.isin(sitecol.sids)]
     imtls = {imt: imls for imt, imls in oq.imtls.items()}
     for sec_imt in oq.sec_imts:
         min_ = gmf_df[sec_imt].min() + 1E-10  # to ensure min_ > 0
@@ -192,7 +192,7 @@ def get_computer(cmaker, ebr, sites, sec_perils=(),
             observed_imts = sorted(conditionable_imts(
                 imt.from_string(imt_str) for imt_str in oq.observed_imts))
             return ConditionedGmfComputer(
-                ebr, sites, sites.complete.filtered(station_sids),
+                ebr, sites, sites.select_sids(station_sids),
                 station_data.loc[station_sids],
                 observed_imts, cmaker,
                 oq.get_within_event_correlation_model(),
@@ -299,12 +299,8 @@ def event_based(allrups, cmakers, sids, secperils, dstore, monitor):
     cmon = monitor('computing gmfs', measuremem=False)
     umon = monitor('updating gmfs', measuremem=False)
     with smon:
-        with dstore as f:
-            try:
-                complete = f['complete']  # the current dstore
-            except KeyError:
-                complete = f['sitecol']
-        sites = complete.filtered(sids)
+        with dstore:
+            sites = dstore['sitecol'].select_sids(sids)
     kdt = KDTree(sites.xyz)  # instantiated once per task
     for rups, cmaker in zip(allrups, cmakers):
         if not hasattr(cmaker, 'gmf_mon'):  # not already initialized
@@ -402,7 +398,7 @@ def read_cmaker_rups(oq, rup_acc, dstore):
     """
     :returns: dictionary {model: [(cmaker, rups), ...]}
     """
-    siteparams = list(dstore.getitem('sitecol'))
+    siteparams = dstore.getitem('sitecol').attrs['__pdcolumns__'].split()
     trts = {model: full_lt.trts for model, full_lt in get_model_lts(dstore)}
     rlzs_by_gsim = {}
     for model, full_lt in get_model_lts(dstore):
@@ -1186,7 +1182,7 @@ class EventBasedCalculator(base.HazardCalculator):
         Compute and save avg_gmf, unless there are too many GMFs
         """
         oq = self.oqparam
-        N = len(self.sitecol)
+        N = len(self.sitecol.complete)
         C = len(self.oqparam.all_imts())
         size = self.datastore.getsize('gmf_data')
         maxsize = self.oqparam.gmf_max_gb * 1024 ** 3
@@ -1217,8 +1213,8 @@ class EventBasedCalculator(base.HazardCalculator):
         min_iml[:M] = self.oqparam.min_iml
         avgstd = compute_avg_gmf(
             gmf_df, self.weights, min_iml)
-        for i, sid in enumerate(self.sitecol.sids):
-            avg_gmf[:, i] = avgstd.get(sid, 0)
+        for sid, values in avgstd.items():
+            avg_gmf[:, sid] = values
         self.datastore['avg_gmf'] = avg_gmf
         # make avg_gmf plots only if running via the webui
         if oq.impact:

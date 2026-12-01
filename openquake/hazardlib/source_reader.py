@@ -790,10 +790,10 @@ def store_data(oq, smdict, csm, dstore):
 
     # add rupids_by_tag to multifault sources if there is a single site
     try:
-        sitecol = dstore['sitecol']
-    except (KeyError, TypeError):  # 'NoneType' object is not subscriptable
+        sitecol = dstore['sitecol'] if dstore is not None else None
+    except KeyError:
         sitecol = None
-    else:
+    if sitecol is not None:
         # NB: in AELO we can have multiple vs30 on the same location
         lonlats = set(zip(sitecol.lons, sitecol.lats))
         if len(lonlats) > 1:

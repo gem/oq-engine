@@ -145,7 +145,7 @@ def main(dstore, csm):
     # consistency checks
     oq = dstore["oqparam"]
     periods = [imt.period for imt in oq.imt_periods()]
-    N = len(dstore["sitecol"])
+    N = len(dstore['sitecol'])
     M = len(oq.imtls)
     assert oq.investigation_time == 1, oq.investigation_time
     assert len(periods) == M, 'IMTs different from PGA, SA'

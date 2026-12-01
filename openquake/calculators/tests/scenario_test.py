@@ -18,7 +18,9 @@
 
 import os
 import sys
+from contextlib import closing
 import numpy
+import pytest
 from numpy.testing import assert_almost_equal as aae
 from openquake.qa_tests_data.scenario import (
     case_1, case_2, case_3, case_4, case_5, case_6, case_7, case_8,
@@ -29,7 +31,9 @@ from openquake.qa_tests_data.scenario import (
 from openquake.baselib import hdf5
 from openquake.baselib.general import gettemp
 from openquake.commonlib import readinput
+from openquake.commonlib.datastore import DataStore
 from openquake.hazardlib import InvalidFile, nrml, site
+from openquake.hazardlib.site import SiteCollection
 from openquake.calculators import base, getters
 from openquake.calculators.export import export
 from openquake.calculators.extract import extract
@@ -51,36 +55,110 @@ def count_close(gmf_value, gmvs_site_one, gmvs_site_two, delta=0.1):
                for v1, v2 in zip(gmvs_site_one, gmvs_site_two))
 
 
-def test_merge_gmfs_with_sparse_sites(tmp_path):
-    files = []
+def test_merge_gmf_site_ids(tmp_path):
+    paths = []
     inputs = [
         ([0, 1], [0], [0]),
         ([1, 2, 3, 4], [0, 1, 2, 3, 0], [0, 0, 0, 0, 1]),
         ([4, 5, 6], [0, 1, 2], [0, 0, 0])]
     for i, (lons, sids, eids) in enumerate(inputs):
-        path = str(tmp_path / f'gmf-{i}.hdf5')
-        files.append(path)
-        sites = site.SiteCollection.from_points(lons, numpy.zeros(len(lons)))
+        sites = SiteCollection.from_points(lons, numpy.zeros(len(lons)))
         sites.ensure_custom_site_id(8)
+        path = str(tmp_path / f'sites-{i}.hdf5')
+        paths.append(path)
         with hdf5.File(path, 'w') as h5:
-            h5['sitecol'] = sites
+            h5['sitecol'] = sites.filtered(numpy.unique(sids))
             h5.create_df(
                 'gmf_data',
                 [('sid', numpy.array(sids, 'u4')),
                  ('eid', numpy.array(eids, 'u4')),
-                 ('PGA', (10 * i + sites.lons[sids]).astype('f4'))],
+                 ('PGA', (10 * i + sites.lons[sids]).astype('f4') / 100)],
                 num_events=max(eids) + 1, imts='PGA', effective_time=0,
                 investigation_time=0)
 
-    ini = os.path.join(os.path.dirname(case_33.__file__), 'job1.ini')
-    oq = readinput.get_oqparam(ini)
-    oq.inputs['gmfs'] = files
-    with hdf5.File(str(tmp_path / 'merged.hdf5'), 'w') as h5:
-        base.import_gmfs_hdf5(h5, oq)
-        df = h5.read_df('gmf_data')
+    job_ini = os.path.join(os.path.dirname(case_33.__file__), 'job1.ini')
+    oq = readinput.get_oqparam(job_ini)
+    oq.inputs['gmfs'] = paths
+    with hdf5.File(str(tmp_path / 'merged.hdf5'), 'w') as merged:
+        base.import_gmfs_hdf5(merged, oq)
+        df = merged.read_df('gmf_data')
         aae(df.eid, [0, 1, 1, 1, 1, 2, 3, 3])
-        aae(h5['sitecol'].lons[df.sid], [0, 1, 2, 3, 4, 1, 5, 6])
-        aae(df.PGA, [0, 11, 12, 13, 14, 11, 25, 26])
+        aae(merged['sitecol'].lons[df.sid], [0, 1, 2, 3, 4, 1, 5, 6])
+        aae(df.PGA, [.0, .11, .12, .13, .14, .11, .25, .26])
+
+
+# A child calculation inherits the GMFs and the station data of its parent,
+# whose site IDs refer to the complete grid of the parent (3 sites here). The
+# child uses only the site 0 of the grid: check_site_ids must accept IDs in
+# the grid and raise for IDs outside it. The GMF IDs are checked only when the
+# GMFs are imported from a file, i.e. when 'gmfs' is among the inputs
+def test_check_inherited_site_ids(tmp_path):
+    grid = SiteCollection.from_points([1, 2, 3], [0, 0, 0])
+    parent = DataStore(str(tmp_path / 'parent.hdf5'), mode='w')
+    child = DataStore(str(tmp_path / 'child.hdf5'), mode='w')
+    job_ini = os.path.join(os.path.dirname(case_33.__file__), 'job1.ini')
+    with closing(parent), closing(child):
+        child.parent = parent
+        # the site IDs of the GMFs are checked only for imported GMFs
+        oq = readinput.get_oqparam(job_ini)
+        oq.inputs['gmfs'] = ['gmfs.hdf5']
+        parent['oqparam'] = oq
+        parent['sitecol'] = grid
+        child['sitecol'] = grid.filtered([0])
+        parent['gmf_data/sid'] = numpy.array([2], dtype='u4')
+        parent['station_data/site_id'] = numpy.array([2], dtype='u4')
+        base.check_site_ids(child)
+        parent.hdf5['station_data/site_id'][0] = 3
+        with pytest.raises(ValueError, match='station_data/site_id'):
+            base.check_site_ids(child)
+        parent.hdf5['station_data/site_id'][0] = 2
+        parent.hdf5['gmf_data/sid'][0] = 3
+        with pytest.raises(ValueError, match='gmf_data/sid'):
+            base.check_site_ids(child)
+
+
+# write a GMF file as done by older versions of the engine, with the active
+# sites in `sitecol` and, for calculation files, the complete ones in
+# `complete`; the active sites have gaps in the site IDs
+def _write_legacy_gmfs(path, sites, active, with_complete):
+    with hdf5.File(path, 'w') as h5:
+        for key, sc in [('sitecol', active), ('complete', sites)]:
+            if key == 'complete' and not with_complete:
+                continue
+            names = sc.array.dtype.names
+            for name in names:
+                h5[f'{key}/{name}'] = sc.array[name]
+            h5.save_attrs(key, {'__pdcolumns__': ' '.join(names)},
+                          __pyclass__=hdf5.cls2dotname(SiteCollection))
+        h5.create_df(
+            'gmf_data',
+            [('sid', numpy.array([1, 3, 3], 'u4')),
+             ('eid', numpy.array([0, 0, 1], 'u4')),
+             ('PGA', numpy.array([.1, .3, .4], 'f4'))],
+            num_events=2, imts='PGA', effective_time=0, investigation_time=0)
+
+
+def test_import_legacy_gmfs(tmp_path):
+    sites = SiteCollection.from_points([0, 1, 2, 3], numpy.zeros(4))
+    active = sites.filtered([1, 3])
+    job_ini = os.path.join(os.path.dirname(case_33.__file__), 'job1.ini')
+    for with_complete in (False, True):
+        path = str(tmp_path / f'legacy-{with_complete}.hdf5')
+        _write_legacy_gmfs(path, sites, active, with_complete)
+        oq = readinput.get_oqparam(job_ini)
+        oq.inputs['gmfs'] = [path]
+        with hdf5.File(str(tmp_path / 'imported.hdf5'), 'w') as h5:
+            base.import_gmfs_hdf5(h5, oq)
+            sitecol = h5['sitecol']
+            df = h5.read_df('gmf_data')
+        if with_complete:  # the GMFs refer to the complete site IDs
+            aae(sitecol.complete.lons, [0, 1, 2, 3])
+            aae(df.sid, [1, 3, 3])
+        else:  # the sites without a complete collection are renumbered
+            aae(sitecol.complete.lons, [1, 3])
+            aae(df.sid, [0, 1, 1])
+        aae(sitecol.complete.lons[df.sid], [1, 3, 3])
+        aae(df.PGA, [.1, .3, .4])
 
 
 class ScenarioTestCase(CalculatorTestCase):
@@ -422,7 +500,7 @@ class ScenarioTestCase(CalculatorTestCase):
         with hdf5.File(fname, 'w') as h5:
             base.import_gmfs_hdf5(h5, oq)
         with hdf5.File(fname, 'r') as ds:
-            sids = ds['sitecol'].sids
+            sids = site.read_sitecol(ds).sids
             g_sids = ds['gmf_data/sid'][:]
             assert 'ruptures' not in ds
         aae(sids, numpy.unique(g_sids))

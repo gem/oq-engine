@@ -99,17 +99,8 @@ def test_real_product_preserves_the_marginals(strategy):
             atol=.025)
 
 
-class _Assets(list):
-    # the asset collection: reduce_also turns the sitecol into a complete
-    # one, as AssetCollection.reduce_also does
-    def reduce_also(self, sitecol):
-        sitecol.make_complete()
-
-
 def test_assoc_to_shakemap_keeps_the_grid():
-    # reduce_also turns the reduced site collection into a complete one:
-    # the same sites must still be found in the regular grid of the
-    # hazard sites, otherwise the circulant embedding is not applicable
+    # Association preserves the original grid for circulant embedding.
     uri = {'kind': 'shake_result_hdf', 'fname': REAL}
     _, points, *_ = get_sitecol_shakemap(uri, ['PGA'])
     grid = regular_grid(Mesh(points['lon'], points['lat']), 1, padding=0)
@@ -118,15 +109,11 @@ def test_assoc_to_shakemap_keeps_the_grid():
     oq = SimpleNamespace(imtls={'PGA': [.1]}, shakemap_id=None, inputs={},
                          shakemap_uri=uri,
                          asset_hazard_distance={'default': 1})
-    assetcol = _Assets()
-    sitecol, _, haz_sites = assoc_to_shakemap(oq, haz_sitecol, assetcol)
-    assert sitecol.complete is sitecol
-    assert list(sitecol.sids) == [0, 1, 2, 3, 4]
-    assert haz_sites.complete is complete
-    assert list(haz_sites.sids) == [3, 11, 40, 41, 77]
-    numpy.testing.assert_array_equal(haz_sites.lons, sitecol.lons)
-    assert circulant_embedding_feasible(haz_sites)
-    assert not circulant_embedding_feasible(sitecol)
+    sitecol, _ = assoc_to_shakemap(oq, haz_sitecol)
+    assert sitecol.complete is complete
+    assert list(sitecol.sids) == [3, 11, 40, 41, 77]
+    assert circulant_embedding_feasible(sitecol)
+    assert not circulant_embedding_feasible(sitecol.reindexed())
 
 
 def test_unused_imt_without_tau(tmp_path, caplog):

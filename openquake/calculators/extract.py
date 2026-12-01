@@ -34,7 +34,7 @@ from scipy.cluster.vq import kmeans2
 from openquake.baselib import config, hdf5, general, performance, writers
 from openquake.baselib.hdf5 import ArrayWrapper
 from openquake.baselib.general import encode, decode
-from openquake.hazardlib import logictree, InvalidFile
+from openquake.hazardlib import logictree, site, InvalidFile
 from openquake.hazardlib.contexts import ContextMaker
 from openquake.hazardlib.rmap_maker import read_cmakers, read_ctx_by_grp
 from openquake.hazardlib.calc import disagg, stochastic, filters
@@ -375,14 +375,13 @@ def extract_asset_tags(dstore, tagname):
         yield tagname, barray(tagcol.gen_tags(tagname))
 
 
-def get_sites(sitecol, complete=True):
+def get_sites(sitecol):
     """
     :returns:
         a lon-lat or lon-lat-depth array depending if the site collection
         is at sea level or not; if there is a custom_site_id, prepend it
     """
-    sc = sitecol.complete if complete else sitecol
-    if sc.at_sea_level():
+    if sitecol.at_sea_level():
         fields = ['lon', 'lat']
     else:
         fields = ['lon', 'lat', 'depth']
@@ -471,7 +470,7 @@ def extract_hcurves(dstore, what):
     info = get_info(dstore)
     if what == '':  # npz exports for QGIS
         sitecol = dstore['sitecol']
-        sites = get_sites(sitecol, complete=False)
+        sites = get_sites(sitecol)
         dic = _get_dict(dstore, 'hcurves-stats', info['imtls'], info['stats'])
         yield from hazard_items(
             dic, sites, investigation_time=info['investigation_time'])
@@ -487,7 +486,7 @@ def extract_hmaps(dstore, what):
     info = get_info(dstore)
     if what == '':  # npz exports for QGIS
         sitecol = dstore['sitecol']
-        sites = get_sites(sitecol, complete=False)
+        sites = get_sites(sitecol)
         dic = _get_dict(dstore, 'hmaps-stats',
                         {imt: info['poes'] for imt in info['imtls']},
                         info['stats'])
@@ -506,7 +505,7 @@ def extract_uhs(dstore, what):
     info = get_info(dstore)
     if what == '':  # npz exports for QGIS
         sitecol = dstore['sitecol']
-        sites = get_sites(sitecol, complete=False)
+        sites = get_sites(sitecol)
         dic = {}
         for stat, s in info['stats'].items():
             hmap = dstore['hmaps-stats'][:, s]  # shape (N, M, P)
@@ -1189,12 +1188,13 @@ def extract_losses_by_site(dstore, what):
     """
     :returns: a DataFrame (lon, lat, number, structural, ...)
     """
-    sitecol = dstore['sitecol']
-    sitecol.make_complete()  # tested in test_impact_mode
-    array = dstore['assetcol/array'][:][['site_id', 'lon', 'lat']]
-    ok_sids = sitecol.sids[numpy.unique(array['site_id'])]
-    dic = {'lon': F32(sitecol.lons[ok_sids]),
-           'lat': F32(sitecol.lats[ok_sids])}
+    # the site IDs of the assets are positions in the complete site
+    # collection and they can have gaps, as in rupture-based impact runs
+    complete = dstore['sitecol'].complete
+    sids, idxs = numpy.unique(dstore['assetcol/array']['site_id'],
+                              return_inverse=True)
+    dic = {'lon': F32(complete.lons[sids]),
+           'lat': F32(complete.lats[sids])}
     try:
         grp = dstore.getitem('avg_losses-stats')
     except KeyError:
@@ -1202,7 +1202,7 @@ def extract_losses_by_site(dstore, what):
         grp = dstore.getitem('avg_losses-rlzs')
     for loss_type in grp:
         losses = grp[loss_type][:, 0]
-        dic[loss_type] = F32(general.fast_agg(array['site_id'], losses))
+        dic[loss_type] = F32(general.fast_agg(idxs, losses))
     return pandas.DataFrame(dic)
 
 
@@ -1287,11 +1287,12 @@ def check_gmf_sites(dstore, gmf_sids, complete):
     msg = ('%s: the site IDs in %s do not match the stored site '
            'collection, so the GMFs cannot be associated to their sites; '
            'please run the calculation again')
-    if len(gmf_sids) and gmf_sids.max() >= len(complete):
+    if (not numpy.array_equal(complete.sids, numpy.arange(len(complete))) or
+            len(gmf_sids) and gmf_sids.max() >= len(complete)):
         raise ValueError(msg % (dstore.filename, 'gmf_data'))
     if 'assetcol' in dstore:
         asset_sids = dstore['assetcol/array']['site_id']
-        sids = dstore['sitecol/sids'][:]
+        sids = site.read_sids(dstore)
         if len(asset_sids) == 0 or len(sids) == 0:
             return
         # check that the asset site IDs are a subset of the sitecol site
@@ -1326,10 +1327,7 @@ def extract_gmf_scenario(dstore, what):
     eids = eids[ok]
     gmvs = dstore[f'gmf_data/{imt}'][ok]
     sids = dstore['gmf_data/sid'][ok]
-    try:
-        complete = dstore['complete']
-    except KeyError:
-        complete = dstore['sitecol']
+    complete = dstore['sitecol'].complete
     check_gmf_sites(dstore, sids, complete)
     N = len(complete)
     E = len(rlzs) // info['num_rlzs']
@@ -1347,10 +1345,7 @@ def extract_gmf_npz(dstore, what):
     qdict = parse(what)
     [eid] = qdict.get('event_id', [0])  # there must be a single event
     rlzi = dstore['events'][eid]['rlz_id']
-    try:
-        complete = dstore['complete']
-    except KeyError:
-        complete = dstore['sitecol']
+    complete = dstore['sitecol'].complete
     sites = get_sites(complete)
     n = len(sites)
     imt_list = dstore['gmf_data'].attrs['imts'].split()
@@ -1395,6 +1390,8 @@ def extract_avg_gmf(dstore, what):
     [imt] = qdict['imt']
     imti = info['imt'][imt]
     avg_gmf = dstore['avg_gmf'][0, :, imti]
+    if len(avg_gmf) != len(sitecol):  # one column per complete site
+        avg_gmf = avg_gmf[sitecol.sids]
 
     # Check if filtering zero values is disabled via 'filter_zeros=0'
     filter_zeros = int(qdict.get('filter_zeros', [1])[0]) != 0

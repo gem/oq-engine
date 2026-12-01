@@ -830,18 +830,19 @@ def debug_site(oqparam, haz_sitecol):
     OQ_DEBUG_SITE. For conditioned GMFs, keep the stations.
     """
     siteid = os.environ.get('OQ_DEBUG_SITE')
-    if siteid:
-        complete = copy.copy(haz_sitecol.complete)
-        ok = haz_sitecol['custom_site_id'] == siteid.encode('ascii')
-        if not ok.any():
-            raise ValueError('There is no custom_site_id=%s', siteid)
-        if 'station_data' in oqparam.inputs:
-            # keep the stations while restricting to the specified site
-            sdata, _imts = get_station_data(oqparam, haz_sitecol)
-            ok |= numpy.isin(haz_sitecol.sids, sdata.site_id.to_numpy())
-        haz_sitecol.array = haz_sitecol[ok]
-        haz_sitecol.complete = complete
-        oqparam.concurrent_tasks = 0
+    if not siteid:
+        return haz_sitecol
+    ok = haz_sitecol['custom_site_id'] == siteid.encode('ascii')
+    if not ok.any():
+        raise ValueError('There is no custom_site_id=%s', siteid)
+    sids = haz_sitecol.sids[ok]
+    if 'station_data' in oqparam.inputs:
+        # keep the stations while restricting to the specified site
+        sdata, _imts = get_station_data(
+            oqparam, haz_sitecol, duplicates_strategy='avg')
+        sids = numpy.union1d(sids, sdata.site_id.to_numpy())
+    oqparam.concurrent_tasks = 0
+    return haz_sitecol.select_sids(sids)
 
 
 def _vs30(dic):
@@ -928,16 +929,13 @@ def _get_sitecol(sitecol, exp, oqparam, h5):
 
     sitecol.array['lon'] = numpy.round(sitecol.lons, 5)
     sitecol.array['lat'] = numpy.round(sitecol.lats, 5)
-    sitecol.exposure = exp
 
     # add custom_site_id in risk calculations (or GMF calculations)
     # or AELO calculations
     if any(x in oqparam.calculation_mode
            for x in ('scenario', 'event_based', 'risk', 'damage')):
-        sitecol.ensure_custom_site_id(size=8)
-        if sitecol is not sitecol.complete:
-            # tested in scenario_risk/test_case_8
-            sitecol.complete.add_custom_site_id(size=8)
+        sitecol.complete.ensure_custom_site_id(size=8)
+        sitecol = sitecol.select_sids(sitecol.sids)
     elif oqparam.postproc_func == 'compute_rtgm.main':
         # add custom_site_id if missing
         if 'custom_site_id' not in sitecol.array.dtype.names:
@@ -946,7 +944,8 @@ def _get_sitecol(sitecol, exp, oqparam, h5):
                     f"{oqparam.inputs['job_ini']}: missing siteid")
             sitecol.add_col('custom_site_id', 'S8', oqparam.siteid)
 
-    debug_site(oqparam, sitecol)
+    sitecol = debug_site(oqparam, sitecol)
+    sitecol.exposure = exp
     if h5:
         h5['sitecol'] = sitecol
     return sitecol
@@ -1248,10 +1247,7 @@ def _check_csm(csm, oqparam, h5):
             % oqparam.filter_sourcecodes)
     check_min_mag(srcs, oqparam.minimum_magnitude)
 
-    if h5 and 'sitecol' in h5:
-        csm.sitecol = h5['sitecol']
-    else:
-        csm.sitecol = get_site_collection(oqparam, h5)
+    csm.sitecol = get_site_collection(oqparam, h5)
     if csm.sitecol is None:  # missing sites.csv (test_case_1_ruptures)
         return
 
@@ -1574,13 +1570,10 @@ def get_station_data(oqparam, sitecol, duplicates_strategy='error'):
     return station_data, imts
 
 
-def assoc_to_shakemap(oq, haz_sitecol, assetcol):
+def assoc_to_shakemap(oq, haz_sitecol):
     """
-    Download the shakemap, reduce the assetcol and returns a reduced sitecol,
-    the shakemap and the same sites in the hazard site collection (with
-    their original site IDs and complete collection, like a regular grid,
-    as needed by the circulant embedding, since the reduced sitecol is
-    turned into a complete one)
+    Return the selected sites and their associated ShakeMap values. The
+    selected sites retain the complete hazard grid for circulant embedding.
     """
     oq.risk_imtls = {imt: list(imls) for imt, imls in oq.imtls.items()}
     logging.info('Getting/reducing shakemap, sitecol, assetcol')
@@ -1595,17 +1588,10 @@ def assoc_to_shakemap(oq, haz_sitecol, assetcol):
         uridict = {'kind': 'file_npy', 'fname': oq.inputs['shakemap']}
     else:
         uridict = oq.shakemap_uri
-    sitecol, shakemap, discarded, *_ = get_sitecol_shakemap(
+    sitecol, shakemap, *_ = get_sitecol_shakemap(
         uridict, oq.risk_imtls, haz_sitecol,
         oq.asset_hazard_distance['default'])
-    # a copy of the sites, before reduce_also changes their IDs
-    haz_sites = sitecol.complete.filtered(sitecol.sids)
-    if haz_sites is sitecol:
-        haz_sites = copy.copy(sitecol)
-        haz_sites.array = sitecol.array.copy()
-    assetcol.reduce_also(sitecol)
-    logging.info('Extracted %d assets', len(assetcol))
-    return sitecol, shakemap, haz_sites
+    return sitecol, shakemap
 
 
 def assoc_exposure(exp, haz_sitecol, oqparam, h5):
@@ -1671,7 +1657,8 @@ def get_sitecol_assetcol(oqparam, haz_sitecol=None, inp_types=(), h5=None):
         # for predefined hazard you cannot reduce the site collection; instead
         # you can in other cases, typically with a grid which is mostly empty
         # (i.e. there are many hazard sites with no assets)
-        assetcol.reduce_also(sitecol)
+        assetcol.remap_sites(sitecol)
+        sitecol = sitecol.reindexed()
     return sitecol, assetcol, discarded, exp
 
 
