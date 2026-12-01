@@ -25,7 +25,6 @@ urlpatterns = [
     re_path(r'^list$', views.calc_list),
     re_path(r'^list/count$', views.calc_count),
     re_path(r'^list_filter_values$', views.calc_filter_values),
-    re_path(r'^jobs_from_inis$', views.jobs_from_inis),
     re_path(r'^(\d+)/status$', views.calc_list),
     re_path(r'^(\d+)$', views.calc, name='calc'),
     re_path(r'^(\d+)/datastore$', views.calc_datastore),
@@ -92,6 +91,9 @@ elif settings.APPLICATION_MODE != 'READ_ONLY':
         re_path(r'^(\d+)/remove$', views.calc_remove),
         re_path(r'^run$', views.calc_run),
         re_path(r'^run_ini$', views.calc_run_ini),
+        # like run_ini, it reads job.ini files given by their path on the
+        # server, so it is mounted only in the modes that can run them
+        re_path(r'^jobs_from_inis$', views.jobs_from_inis),
         re_path(r'^validate_ini$', views.validate_ini),
         re_path(r'^validate_zip$', views.validate_zip),
     ])
