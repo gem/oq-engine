@@ -371,7 +371,7 @@ class BahrampouriEtAl2021SSlab(GMPE):
     Kik-net database'.
     """
 
-    #: Supported tectonic region type is SUBDUCTION INTERSLAB, see title!
+    #: Supported tectonic region type is SUBDUCTION INTRASLAB
     DEFINED_FOR_TECTONIC_REGION_TYPE = const.TRT.SUBDUCTION_INTRASLAB
 
     #: Supported intensity measure type is Arias intensity
