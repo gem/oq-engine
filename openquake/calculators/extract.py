@@ -1184,12 +1184,16 @@ def extract_losses_by_site(dstore, what):
     """
     :returns: a DataFrame (lon, lat, number, structural, ...)
     """
-    sitecol = dstore['sitecol']
-    sitecol.make_complete()  # tested in test_impact_mode
-    array = dstore['assetcol/array'][:][['site_id', 'lon', 'lat']]
-    ok_sids = sitecol.sids[numpy.unique(array['site_id'])]
-    dic = {'lon': F32(sitecol.lons[ok_sids]),
-           'lat': F32(sitecol.lats[ok_sids])}
+    # the site IDs of the assets are positions in the complete site
+    # collection and they can have gaps, as in rupture-based impact runs
+    try:
+        complete = dstore['complete']  # the grid of a filtered sitecol
+    except KeyError:
+        complete = dstore['sitecol']
+    sids, idxs = numpy.unique(dstore['assetcol/array']['site_id'],
+                              return_inverse=True)
+    dic = {'lon': F32(complete.lons[sids]),
+           'lat': F32(complete.lats[sids])}
     try:
         grp = dstore.getitem('avg_losses-stats')
     except KeyError:
@@ -1197,7 +1201,7 @@ def extract_losses_by_site(dstore, what):
         grp = dstore.getitem('avg_losses-rlzs')
     for loss_type in grp:
         losses = grp[loss_type][:, 0]
-        dic[loss_type] = F32(general.fast_agg(array['site_id'], losses))
+        dic[loss_type] = F32(general.fast_agg(idxs, losses))
     return pandas.DataFrame(dic)
 
 

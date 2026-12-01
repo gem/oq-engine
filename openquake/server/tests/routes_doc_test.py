@@ -27,6 +27,7 @@ import re
 import sys
 import json
 import pathlib
+import functools
 import subprocess
 
 import pytest
@@ -167,12 +168,17 @@ def _list_table(header, rows, widths):
     return '\n'.join(lines)
 
 
+# the routes of every mode, collected once per test session
+@functools.cache
+def _routes_by_mode():
+    return _collect([('openquake.server.settings', mode) for mode in MODES])
+
+
 def routes_tables():
     """
     :returns: the RST table of the routes of the WebUI in every mode
     """
-    by_mode = _collect([('openquake.server.settings', mode)
-                        for mode in MODES])
+    by_mode = _routes_by_mode()
     entries = {}  # route -> row, in the order of the URL configuration
     for mode, rows in zip(MODES, by_mode):
         for row in rows:
@@ -201,6 +207,22 @@ def test_routes_tables():
     assert text[start:end].strip() == routes_tables().strip(), (
         'The routes tables in %s do not match the URL configurations: '
         'regenerate them with `%s`' % (DOC, UPDATE))
+
+
+# routes that read job.ini files given by their path on the server: they
+# must exist only in the modes where job.ini files can be run
+SERVER_INI_ROUTES = ['/v1/calc/run_ini', '/v1/calc/validate_ini',
+                     '/v1/calc/jobs_from_inis']
+SERVER_INI_MODES = ['PUBLIC', 'RESTRICTED']
+
+
+@pytest.mark.parametrize('route', SERVER_INI_ROUTES)
+def test_server_ini_routes(route):
+    for mode, rows in zip(MODES, _routes_by_mode()):
+        mounted = route in [row['route'] for row in rows]
+        assert mounted == (mode in SERVER_INI_MODES), (
+            '%s is %smounted in %s mode' % (
+                route, '' if mounted else 'not ', mode))
 
 
 def update():

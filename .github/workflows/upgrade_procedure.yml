@@ -1,4 +1,4 @@
-name: Upgrade procedure for engine from 3.23 to Latest Release
+name: Upgrade engine from latest version to master
 
 on:
   workflow_dispatch:
@@ -22,6 +22,7 @@ jobs:
       GITHUB_REF:  ${{ github.ref }}
       GITHUB_HD_REF:  ${{ github.head_ref }}
       GITHUB_BS_REF:  ${{ github.base_ref }}
+      BASELINE_REF: v3.26.2
     strategy:
       matrix:
         os: [ubuntu-24.04]
@@ -46,34 +47,55 @@ jobs:
     - name: Display Python version
       run: python -c "import sys; print(sys.version)"
     # Use script to install engine and not the pip install .
-    - name: Install engine with install script and version latest
+    - name: Install the baseline server
       env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
         sudo env "PATH=$PATH" python -m pip install --default-timeout=100 pip wheel setuptools --upgrade
-        sleep 2
-        sudo env "PATH=$PATH" python install.py server
+        # The baseline installer configures and starts the legacy DbServer.
+        git fetch --depth=1 origin "refs/tags/$BASELINE_REF"
+        git show FETCH_HEAD:install.py > "$RUNNER_TEMP/baseline-install.py"
+        sudo env "PATH=$PATH" GITHUB_TOKEN="$GITHUB_TOKEN" python \
+          "$RUNNER_TEMP/baseline-install.py" server --version="$BASELINE_REF"
       shell: bash
     - name: Run demos to test installation
       run: |
         echo "$RUNNER_OS"
         source /opt/openquake/venv/bin/activate
+        timeout 60 bash -c 'until oq engine --db-version; do sleep 1; done'
+        # Only the service account can read the database. The CI user must
+        # reach its jobs through the legacy DbServer.
+        sudo chmod 0600 /opt/openquake/oqdata/db.sqlite3
+        test ! -r /opt/openquake/oqdata/db.sqlite3
         oq --version
         oq engine --run "https://github.com/gem/oq-engine/blob/master/openquake/server/tests/data/classical.zip?raw=true"
+        test ! -e "$HOME/oqdata/db.sqlite3"
+        oq engine --lhc | awk -F '|' '$3 ~ /^ *complete *$/ {print}' \
+          > "$RUNNER_TEMP/pre-upgrade-jobs"
+        test -s "$RUNNER_TEMP/pre-upgrade-jobs"
       shell: bash
     - name: Upgrade engine to the current master
       env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
-        pwd
-        source /opt/openquake/venv/bin/activate
-        oq --version
-        deactivate
-        sleep 10
-        sudo env "PATH=$PATH" python install.py server --remove
+        # Stop both legacy services while leaving the server database in place.
+        sudo env "PATH=$PATH" python "$RUNNER_TEMP/baseline-install.py" server --remove
+        sudo test -f /opt/openquake/oqdata/db.sqlite3
         sudo env "PATH=$PATH" python install.py server --version=master
         source /opt/openquake/venv/bin/activate
-        sleep 5
+        curl --fail --silent --show-error --max-time 3 --retry 30 \
+          --retry-connrefused --retry-delay 1 --retry-max-time 60 \
+          http://127.0.0.1:8800/v1/engine_version
+        test ! -r /opt/openquake/oqdata/db.sqlite3
         oq --version
+        oq engine --lhc | tee "$RUNNER_TEMP/post-upgrade-jobs"
+        diff -u "$RUNNER_TEMP/pre-upgrade-jobs" \
+          <(awk -F '|' '$3 ~ /^ *complete *$/ {print}' "$RUNNER_TEMP/post-upgrade-jobs")
         oq engine --run "https://github.com/gem/oq-engine/blob/master/openquake/server/tests/data/classical.zip?raw=true"
+      shell: bash
+    - name: Show server diagnostics on failure
+      if: failure()
+      run: |
+        sudo systemctl status openquake-dbserver openquake-webui --no-pager || true
+        sudo journalctl -u openquake-dbserver -u openquake-webui --no-pager -n 100
       shell: bash

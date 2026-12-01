@@ -132,7 +132,7 @@ user level, are described in the section of each route.
      - ✓
      - ✓
      - 
-   * - ``/v1/calc/jobs_from_inis``
+   * - ``/v1/calc/list_filter_values``
      - GET
      - login
      - ✓
@@ -384,6 +384,15 @@ user level, are described in the section of each route.
      - 
      - 
      - 
+   * - ``/v1/calc/jobs_from_inis``
+     - GET
+     - login
+     - ✓
+     - ✓
+     - 
+     - 
+     - 
+     - 
    * - ``/v1/calc/validate_ini``
      - POST
      - login
@@ -610,13 +619,14 @@ Routes are registered according to the Django ``APPLICATION_MODE``:
 
 - ``PUBLIC`` and ``RESTRICTED`` register the generic calculation routes,
   including ``/v1/calc/run``, ``/v1/calc/run_ini``,
-  ``/v1/calc/validate_ini``, ``/v1/calc/validate_zip``,
-  ``/v1/calc/:calc_id/abort`` and ``/v1/calc/:calc_id/remove``;
-- ``READ_ONLY`` does not register those six routes, but it keeps the
+  ``/v1/calc/jobs_from_inis``, ``/v1/calc/validate_ini``,
+  ``/v1/calc/validate_zip``, ``/v1/calc/:calc_id/abort`` and
+  ``/v1/calc/:calc_id/remove``;
+- ``READ_ONLY`` does not register those seven routes, but it keeps the
   sharing and tagging routes and the PAPERS route
   ``/v1/calc/run_scenario_calc_from_ses_rupture/:rup_id``;
 - ``AELO`` and ``IMPACT`` keep only ``abort`` and ``remove`` among those
-  six routes and add their own routes (``/v1/calc/aelo_run`` and the
+  seven routes and add their own routes (``/v1/calc/aelo_run`` and the
   IMPACT routes respectively);
 - ``TOOLS_ONLY`` exposes only ``/v1/valid/``, ``/v1/available_gsims``
   and ``/v1/ini_defaults``.
@@ -828,9 +838,10 @@ permissions and status restrictions apply.
 GET /v1/calc/list_tags
 **********************
 
-List all available tags. Response::
+List all available tags. ``any_tagged_job`` tells whether at least one
+(non-deleted) calculation has a tag. Response::
 
-	{"success": "ok", "tags": ["tag-a", "tag-b"]}
+	{"success": "ok", "tags": ["tag-a", "tag-b"], "any_tagged_job": true}
 
 **********************************
 POST /v1/calc/create_tag/:tag_name
@@ -1168,6 +1179,10 @@ by ``usgs_id`` and optional ``shakemap_version``. Optional parameters include
 ``time_event``, ``maximum_distance``, report options, and form defaults.
 User level 0 is forbidden.
 
+The script ``bin/impact_api_client.py`` is a complete example of a client:
+it logs in, chooses a ShakeMap version, runs the calculation, follows its
+log and retrieves its results.
+
 **************************
 POST /v1/calc/validate_ini
 **************************
@@ -1303,7 +1318,8 @@ GET /v1/calc/jobs_from_inis
 Given repeated ``ini`` query parameters containing server-side INI paths,
 return a JSON object mapping each path to its existing calculation ID, or 0
 if no matching calculation exists. A read/validation error returns HTTP 500
-with an ``error`` field.
+with an ``error`` field. Like ``/v1/calc/run_ini``, it is registered only
+in the ``PUBLIC`` and ``RESTRICTED`` modes.
 
 ********************************
 GET /v1/get_impact_form_defaults

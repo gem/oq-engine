@@ -992,9 +992,10 @@ def impact_get_stations_from_usgs(request):
     station_data_issue = None
     if err:
         station_data_issue = err['error_msg']
-    response_data = dict(station_data_file=station_data_file,
-                         n_stations=n_stations,
-                         station_data_issue=station_data_issue)
+    # the browser sends the signed path back when launching the calculation
+    response_data = dict(
+        station_data_file=services.sign_usgs_file(station_data_file),
+        n_stations=n_stations, station_data_issue=station_data_issue)
     return JsonResponse(response_data)
 
 
@@ -1043,6 +1044,19 @@ def impact_get_nodal_planes_and_info(request):
     return JsonResponse(response_data)
 
 
+def drop_email_file_path(data):
+    """
+    Remove ``email_file_path`` from the data sent by the client, unless
+    running the tests. The field makes the notification emails be written
+    into the given directory instead of being sent: the tests use it to
+    collect the emails of each job, since they cannot change the settings
+    of the WebUI process.
+    """
+    if not settings.TEST:
+        data.pop('email_file_path', None)
+    return data
+
+
 @csrf_exempt
 @cross_domain_ajax
 @require_http_methods(['POST'])
@@ -1062,7 +1076,7 @@ def impact_run(request):
     """
     if request.user.level == 0:
         return HttpResponseForbidden()
-    data = request.POST.dict()
+    data = drop_email_file_path(request.POST.dict())
     data.update(
         user_level=str(request.user.level),
         username=utils.get_username(request),
@@ -1106,6 +1120,7 @@ def impact_run_with_shakemap(request):
     for field in ('make_impact_reports', 'notes', 'email_file_path'):
         if field in request.POST:
             post[field] = request.POST[field]
+    drop_email_file_path(post)
     for field in IMPACT_FORM_DEFAULTS:
         if field not in post and IMPACT_FORM_DEFAULTS[field]:
             post[field] = IMPACT_FORM_DEFAULTS[field]
@@ -1280,7 +1295,9 @@ def aelo_run(request):
         a `django.http.HttpRequest` object containing lon, lat, site_name,
         asce_version, site_class, vs30
     """
-    data = request.POST.dict()
+    if get_user_level(request) == 0:
+        return HttpResponseForbidden()
+    data = drop_email_file_path(request.POST.dict())
     data.update(
         username=utils.get_username(request),
         email=getattr(getattr(request, 'user', None), 'email', ''),
@@ -1791,27 +1808,27 @@ def web_engine_get_outputs(request, calc_id, **kwargs):
                     if k.startswith('disagg_by_src-') and 'All' in k]
                 pngs['mce'] = 'mce.png' in ds['png']
                 pngs['mce_spectra'] = 'mce_spectra.png' in ds['png']
+        if application_mode == 'AELO':
+            # e.g. [[-61.071, 14.686, 0.0]]
+            kwargs['lon'], kwargs['lat'] = ds['oqparam'].sites[0][:2]
+            kwargs['site_class'] = get_site_class_display_name(ds)
+            # e.g. 'AELO for CCA'->'CCA'
+            kwargs['site_name'] = ds['oqparam'].description[9:]
+            try:
+                asce_version = ds['oqparam'].asce_version
+            except AttributeError:
+                # for backwards compatibility on old calculations
+                asce_version = oqvalidation.OqParam.asce_version.default
+            try:
+                kwargs['calc_aelo_version'] = ds.get_attr('/', 'aelo_version')
+            except KeyError:
+                kwargs['calc_aelo_version'] = '1.0.0'
+            kwargs['asce_version'] = oqvalidation.ASCE_VERSIONS[asce_version]
+            notes, warnings = get_aelo_notes_and_warnings(ds)
+            kwargs.update(notes=notes, warnings=warnings)
+        elif application_mode == 'IMPACT':
+            kwargs['warnings'] = get_impact_warnings(ds)
     kwargs['pngs'] = pngs
-    if application_mode == 'AELO':
-        # e.g. [[-61.071, 14.686, 0.0]]
-        kwargs['lon'], kwargs['lat'] = ds['oqparam'].sites[0][:2]
-        kwargs['site_class'] = get_site_class_display_name(ds)
-        # e.g. 'AELO for CCA'->'CCA'
-        kwargs['site_name'] = ds['oqparam'].description[9:]
-        try:
-            asce_version = ds['oqparam'].asce_version
-        except AttributeError:
-            # for backwards compatibility on old calculations
-            asce_version = oqvalidation.OqParam.asce_version.default
-        kwargs['asce_version'] = oqvalidation.ASCE_VERSIONS[asce_version]
-        try:
-            kwargs['calc_aelo_version'] = ds.get_attr('/', 'aelo_version')
-        except KeyError:
-            kwargs['calc_aelo_version'] = '1.0.0'
-        kwargs['asce_version'] = oqvalidation.ASCE_VERSIONS[asce_version]
-        kwargs['notes'], kwargs['warnings'] = get_aelo_notes_and_warnings(ds)
-    elif application_mode == 'IMPACT':
-        kwargs['warnings'] = get_impact_warnings(ds)
     return render(request, "engine/get_outputs.html", kwargs)
 
 
@@ -2145,8 +2162,8 @@ def web_engine_get_outputs_impact(request, calc_id):
                 oqparam.local_timestamp if oqparam.local_timestamp != 'None'
                 else None)
         impact_resources = build_impact_resources(request, calc_id, ds)
+        warnings = get_impact_warnings(ds)
     size_mb = '?' if job.size_mb is None else '%.2f' % job.size_mb
-    warnings = get_impact_warnings(ds)
     if local_timestamp_str is not None:
         local_timestamp = datetime.strptime(
             local_timestamp_str, '%Y-%m-%d %H:%M:%S%z')
@@ -2524,6 +2541,18 @@ def calc_list_tags(request):
     List all the available tags
     """
     return list_tags()
+
+
+@require_http_methods(['GET'])
+@cross_domain_ajax
+def calc_filter_values(request):
+    """
+    Return the distinct calculation_mode and status values of the
+    calculations visible to the user, used to populate the filter dropdowns.
+    """
+    return internal_api.run(
+        services.calc_filter_values, utils.get_valid_users(request),
+        not utils.is_superuser(request))
 
 
 @require_http_methods(['GET'])

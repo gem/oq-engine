@@ -87,7 +87,7 @@ def compute_disagg(dstore, ctxt, sitecol, cmaker, bin_edges, src_mutex, rwdic,
         if amplifier is not None:
             dis.amplifier = amplifier
             dis.ampcode = dis.sitecol.ampcode[0]
-        with dstore:
+        with dstore.borrow():
             iml2 = dstore['hmap3'][dis.sid]
             if iml2.sum() == 0:  # zero hard for this site
                 continue
