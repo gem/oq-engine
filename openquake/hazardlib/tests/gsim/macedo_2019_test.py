@@ -15,6 +15,9 @@
 # 
 # You should have received a copy of the GNU Affero General Public License
 # along with OpenQuake.  If not, see <http://www.gnu.org/licenses/>.
+import numpy as np
+from openquake.hazardlib import const
+from openquake.hazardlib.gsim.macedo_2019 import CONSTANTS, get_sig
 from openquake.hazardlib.valid import gsim, modified_gsim
 
 from openquake.hazardlib.tests.gsim.utils import BaseGSIMTestCase
@@ -22,6 +25,22 @@ from openquake.hazardlib.tests.gsim.utils import BaseGSIMTestCase
 REGIONS = 'Global', 'Japan', 'New Zealand', 'South America', 'Taiwan'
 
 BASE_GMM = gsim("AbrahamsonEtAl2015SInter")
+
+
+def test_missing_sigma_components():
+    prediction = {'sig': np.array([0.6]), 'tau': np.zeros(1),
+                  'phi': np.zeros(1)}
+    base = gsim('Campbell2003')
+    assert base.DEFINED_FOR_STANDARD_DEVIATION_TYPES == {const.StdDev.TOTAL}
+    inputs = {'base': base, 'PGA': prediction, 'SA(1.0)': prediction}
+    sigma, tau, phi = get_sig(CONSTANTS['sinter']['Global'], 'sinter',
+                              0.52, inputs)
+    assert sigma[0] > 0
+    assert tau == phi == 0
+    inputs['base'] = BASE_GMM
+    _, tau, phi = get_sig(CONSTANTS['sinter']['Global'], 'sinter',
+                          0.52, inputs)
+    assert tau[0] > 0 and phi[0] > 0
 
 
 class MacedoEtAl2019SInterTestCase(BaseGSIMTestCase):
