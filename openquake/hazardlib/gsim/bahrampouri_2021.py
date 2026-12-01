@@ -137,23 +137,29 @@ def _side_of_polyline(line_pts, pts):
     return np.where(cross >= 0, 1, -1)
 
 
-def _ray_backarc_fraction(ray, arc, hyp_side):
+def _ray_backarc_fraction(ray, arc):
     """
-    Fraction of ray length that lies on the backarc side of the arc (right
-    of the directed polyline). hyp_side is -1 when the hypocenter sits on
-    that side. Assumes the ray crosses the arc at least once.
+    Fraction of ray length lying on the backarc side of the arc (right of the
+    directed polyline). Each sub-segment between intersection points is
+    classified by the side of its midpoint via :func:`_side_of_polyline`, so
+    a tangential vertex touch that does not actually transit sides contributes
+    zero backarc length. Assumes the ray crosses the arc at least once;
+    callers filter by ``shapely.crosses``.
     """
     isect = ray.intersection(arc)
-    points = [isect] if isect.geom_type == 'Point' else list(isect.geoms)
+    if isect.geom_type == 'Point':
+        points = [isect]
+    else:
+        points = [g for g in isect.geoms if g.geom_type == 'Point']
     dists = sorted(ray.project(p) for p in points)
     length = ray.length
     breaks = [0.0] + list(dists) + [length]
-    on_back = hyp_side < 0
     total_back = 0.0
     for a, b in zip(breaks[:-1], breaks[1:]):
-        if on_back:
-            total_back += (b - a)
-        on_back = not on_back
+        mid = ray.interpolate(0.5 * (a + b))
+        side = _side_of_polyline(_HONSHU_PTS, np.array([[mid.x, mid.y]]))[0]
+        if side < 0:
+            total_back += b - a
     return total_back / length
 
 
@@ -161,15 +167,16 @@ def _compute_volcanic_distances(ctx):
     """
     Return (Rrup_f, Rrup_b, Cm, Ck) per Bahrampouri et al. 2021.
 
-    Rrup_b (backarc) and Rrup_f (forearc) are the portions of the horizontal
-    source-to-site path lying in each region, classified by the Honshu/Hokkaido
-    volcanic front; they sum to the horizontal hypocenter-to-site distance.
+    Rrup_b (backarc) and Rrup_f (forearc) are the portions of Rrup lying in
+    each region, classified by the Honshu/Hokkaido volcanic front; they sum
+    to ctx.rrup. The split is computed on the horizontal hypocenter-to-site
+    ray and applied as a fraction of Rrup so that the per-km anelastic
+    coefficients b3b / b3f act on the full rupture-distance path length.
     Cm and Ck are 1 if the horizontal path crosses the Honshu/Hokkaido or
     Kyushu volcanic front respectively, 0 otherwise.
     """
     hx, hy = _PROJ(ctx.hypo_lon, ctx.hypo_lat)
     sx, sy = _PROJ(ctx.lon, ctx.lat)
-    horiz = np.hypot(sx - hx, sy - hy)
     ray_coords = np.stack((np.column_stack([hx, hy]),
                            np.column_stack([sx, sy])), axis=1)
     rays = shapely.linestrings(ray_coords)
@@ -177,12 +184,12 @@ def _compute_volcanic_distances(ctx):
     ck = shapely.crosses(KYUSHU_KM, rays).astype(int)
     hyp_side = _side_of_polyline(_HONSHU_PTS, np.column_stack([hx, hy]))
     on_back = (hyp_side < 0).astype(float)
-    rrup_b = on_back * horiz
-    rrup_f = (1.0 - on_back) * horiz
+    rrup_b = on_back * ctx.rrup
+    rrup_f = (1.0 - on_back) * ctx.rrup
     for i in np.flatnonzero(cm):
-        f_back = _ray_backarc_fraction(rays[i], HONSHU_KM, hyp_side[i])
-        rrup_b[i] = f_back * horiz[i]
-        rrup_f[i] = (1.0 - f_back) * horiz[i]
+        f_back = _ray_backarc_fraction(rays[i], HONSHU_KM)
+        rrup_b[i] = f_back * ctx.rrup[i]
+        rrup_f[i] = (1.0 - f_back) * ctx.rrup[i]
     return rrup_f, rrup_b, cm, ck
 
 

@@ -25,7 +25,6 @@ from openquake.hazardlib.gsim.bahrampouri_2021 import (
     BahrampouriEtAl2021Asc,
     BahrampouriEtAl2021SInter,
     BahrampouriEtAl2021SSlab,
-    _PROJ,
     _compute_volcanic_distances,
 )
 
@@ -87,19 +86,14 @@ class VolcanicPathTracingTestCase(unittest.TestCase):
         self.assertGreater(rrup_f[0], 0.0)
         self.assertGreater(rrup_b[0], 0.0)
 
-    def test_path_split_sums_to_horizontal_distance(self):
-        # When the path crosses the arc, Rrup_f + Rrup_b must equal the
-        # horizontal hypocenter-to-site distance.
+    def test_path_split_sums_to_rrup(self):
+        # When the path crosses the arc, Rrup_f + Rrup_b must equal Rrup.
         ctx = _make_ctx(hypo_lon=[147.0], hypo_lat=[43.5],
                         lon=[140.0], lat=[41.0],
                         rrup=[850.0])
         rrup_f, rrup_b, cm, ck = _compute_volcanic_distances(ctx)
         self.assertEqual(cm[0], 1)
-        # Horizontal hypo-to-site distance from the orthographic projection.
-        hx, hy = _PROJ(ctx.hypo_lon, ctx.hypo_lat)
-        sx, sy = _PROJ(ctx.lon, ctx.lat)
-        horiz = float(np.hypot(sx[0] - hx[0], sy[0] - hy[0]))
-        self.assertAlmostEqual(rrup_f[0] + rrup_b[0], horiz, places=3)
+        self.assertAlmostEqual(rrup_f[0] + rrup_b[0], ctx.rrup[0], places=6)
 
     def test_kyushu_crossing_sets_ck(self):
         # Path across the Kyushu arc near latitude 31N sets Ck=1.
