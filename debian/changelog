@@ -1,6 +1,7 @@
   [Christopher Brooks, Michele Simionato]
-  * Fix a boundary condition bug in HongGoda2007 by more cleanly
-    importing the already used AtkinsonBoore2006 site term.
+  * Fix a boundary condition bug in HongGoda2007 site term by
+    instead importing the already used AtkinsonBoore2006 site
+    term.
 
   [Michele Simionato]
   * Fixed the extraction of `losses_by_site` in rupture-based impact
