@@ -20,7 +20,6 @@ import re
 import os
 import unittest
 import tempfile
-from contextlib import closing
 import numpy
 from openquake.baselib import hdf5
 from openquake.commonlib import datastore, logs
@@ -29,12 +28,27 @@ from openquake.hazardlib.site import SiteCollection
 DATA = os.path.join(os.path.dirname(__file__), 'data')
 
 
+def test_open_if_closed(tmp_path):
+    with datastore.DataStore(str(tmp_path / 'store.hdf5'), mode='w') as ds:
+        ds['value'] = 42
+        with ds.open_if_closed():
+            dataset = ds['value']
+        assert dataset[()] == 42
+    assert not dataset.id.valid
+
+    with ds.open_if_closed():
+        with ds.open_if_closed():
+            dataset = ds['value']
+        assert dataset[()] == 42
+    assert not dataset.id.valid
+
+
 def test_sitecol_with_parent(tmp_path):
     grid = SiteCollection.from_points([1, 2, 3], [0, 0, 0])
     subset = grid.filtered([1, 2])
     parent = datastore.DataStore(str(tmp_path / 'parent.hdf5'), mode='w')
     child = datastore.DataStore(str(tmp_path / 'child.hdf5'), mode='w')
-    with closing(parent), closing(child):
+    with parent, child:
         child.parent = parent
         parent['sitecol'] = subset
 
