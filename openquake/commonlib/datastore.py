@@ -608,7 +608,7 @@ class DataStore(collections.abc.MutableMapping):
                 return self.parent.read_sitecol(
                     used_for='sitecol' if has_dataset else used_for)
             raise KeyError(used_for)
-        return self.hdf5['sitecol']
+        return site.read_sitecol(self.hdf5)
 
     def store_sitecol(self, sitecol):
         """

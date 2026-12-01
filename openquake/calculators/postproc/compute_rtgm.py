@@ -443,7 +443,7 @@ class MCEGetter:
                        for sid, rtgm_df in rtgm.items() if rtgm_df}
         out = postproc.disagg_by_rel_sources.main(
             dstore, csm, job_imts, imls_by_sid)
-        sitecol = dstore['sitecol']
+        sitecol = dstore.read_sitecol()
         custom_ids = general.decode(sitecol.custom_site_id)
         for sid, (mag_dist_eps, sigma_by_src) in out.items():
             lon = sitecol.lons[sid]
@@ -511,7 +511,7 @@ def process_sites(dstore, csm, DLLs, ASCE_version):
     hcurves_all = dstore['hcurves-stats'][:]
     mrs_all = dstore['mean_rates_by_src'][:]
     mg = MCEGetter(imts, {imt: '' for imt in imts}, ASCE_version)
-    for site in dstore['sitecol']:
+    for site in dstore.read_sitecol():
         rtgm_df, notification_name = get_rtgm_notification(
             site, oq, sa02, sa10, DLLs, ASCE_version, mrs_all, hcurves_all)
         sid = site.id
@@ -833,7 +833,7 @@ def calc_mce(dstore, csm, job_imts, DLLs, rtgm, ASCE_version):
                    for sid, rtgm_df in rtgm.items()}
     out = postproc.disagg_by_rel_sources.main(
         dstore, csm, job_imts, imls_by_sid)
-    sitecol = dstore['sitecol']
+    sitecol = dstore.read_sitecol()
     custom_ids = general.decode(sitecol['custom_site_id'])
     for sid, (mag_dist_eps, sigma_by_src) in out.items():
         lon = sitecol.lons[sid]
@@ -1083,7 +1083,7 @@ def main(dstore, csm):
         T = from_string(imt).period
         fact = 1 if imt == "PGA" else _find_fact_maxC(T, ASCE_version)
         facts.append(fact)
-    sitecol = dstore['sitecol']
+    sitecol = dstore.read_sitecol()
     custom_ids = general.decode(sitecol['custom_site_id'])
     DLLs = {site.id: get_DLLs(job_imts, site.vs30) for site in sitecol}
     if not rtgmpy:

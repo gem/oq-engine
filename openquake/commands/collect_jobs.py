@@ -33,7 +33,7 @@ def collect(job_ids, dstore):
     nsites = 0
     for tileno, job_id in enumerate(job_ids):
         with datastore.read(job_id) as ds:
-            arr = ds['sitecol'].array
+            arr = ds.read_sitecol().array
             nsites += len(arr)
             fields = sorted(arr.dtype.names)
             sitecols.append(arr[fields])

@@ -566,7 +566,7 @@ def plot_disagg_by_src(dstore, sid=0, axes=None):
 
 def plot_sites(dstore, update_dstore=False):
     import matplotlib.pyplot as plt
-    sites = dstore['sitecol']
+    sites = dstore.read_sitecol()
     lons, lats = sites['lon'], sites['lat']
     fig, ax = plt.subplots(figsize=(10, 10))
     ax.grid(True)

@@ -234,7 +234,7 @@ class RuptureImporter(object):
         self.model_lts = get_model_lts(dstore)
         self.scenario = 'scenario' in self.oqparam.calculation_mode
         try:
-            self.N = len(dstore['sitecol'])
+            self.N = len(dstore.read_sitecol())
         except KeyError:  # missing sitecol
             self.N = 0
 

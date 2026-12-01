@@ -210,7 +210,7 @@ def main(dstore):
     if list(oq.hazard_stats()) != ['mean']:
         raise InvalidFile('%(job_ini)s: only the mean is supported' % oq.inputs)
 
-    sitecol = dstore['sitecol']
+    sitecol = dstore.read_sitecol()
     N  = len(sitecol)
     M = len(oq.imtls)
     P = len(oq.poes)

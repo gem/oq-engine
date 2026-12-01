@@ -608,7 +608,7 @@ agg_id
         # this is a case with exposure, site model and region_grid_spacing
         self.run_calc(case_miriam.__file__, 'job2.ini', concurrent_tasks=4)
         hcurves = dict(extract(self.calc.datastore, 'hcurves'))['all']
-        sitecol = self.calc.datastore['sitecol']  # filtered sitecol
+        sitecol = self.calc.datastore.read_sitecol()  # filtered sitecol
         self.assertEqual(len(hcurves), len(sitecol))
         assetcol = self.calc.datastore['assetcol']
         aggdf = assetcol.aggdf('taxonomy')

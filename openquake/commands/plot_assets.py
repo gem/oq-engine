@@ -42,7 +42,7 @@ def main(calc_id: int = -1, site_model=False,
         region = oq.region
     except KeyError:
         region = None
-    sitecol = dstore['sitecol']
+    sitecol = dstore.read_sitecol()
     assetcol = get_assetcol(calc_id)
     _fig, ax = p.subplots(figsize=(10, 10))
     if region:

@@ -92,7 +92,7 @@ class DisaggregationTestCase(CalculatorTestCase):
         self.assertEqual(list(aw), [b'A', b'B'])
 
         # check the site_model backarc and vs30measured fields
-        sitecol = self.calc.datastore['sitecol']
+        sitecol = self.calc.datastore.read_sitecol()
         numpy.testing.assert_equal(sitecol.vs30measured, [0, 1])
         numpy.testing.assert_equal(sitecol.backarc, [0, 1])
 
@@ -159,7 +159,7 @@ class DisaggregationTestCase(CalculatorTestCase):
         oq = ds['oqparam']
         full_lt = ds['full_lt'].init()
         mg = getters.map_getters(ds, full_lt, oq)
-        for sid in range(len(ds['sitecol'])):
+        for sid in range(len(ds.read_sitecol())):
             hcurve = mg[sid].get_hcurve(sid)  # shape (L, R)
             mean = getters.build_stat_curve(
                 hcurve, oq.imtls, stats.mean_curve,

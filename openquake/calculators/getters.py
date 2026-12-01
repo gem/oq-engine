@@ -240,6 +240,7 @@ def map_getters(dstore, full_lt=None, oq=None, disagg=False):
                 fnames.append(os.path.join(calc_dir, f))
     out = []
     sids = site.read_sids(dstore)
+    ilabels = dstore.read_sitecol().complete.ilabel if oq.site_labels else ()
     for chunk in range(n):
         tile = sids[sids % n == chunk]
         getter = MapGetter(fnames, chunk, trt_rlzs, tile, R, oq)
@@ -248,7 +249,7 @@ def map_getters(dstore, full_lt=None, oq=None, disagg=False):
         else:
             getter.wgets = wgets
         if oq.site_labels:
-            getter.ilabels = dstore['sitecol'].ilabel
+            getter.ilabels = ilabels
         out.append(getter)
     return out
 

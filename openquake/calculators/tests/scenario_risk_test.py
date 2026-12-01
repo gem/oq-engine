@@ -282,6 +282,7 @@ class ScenarioRiskTestCase(CalculatorTestCase):
         view('fullreport', self.calc.datastore)
 
     def test_gmf_hdf5_roundtrip(self):
+        # Use a calculation with a filtered subset of the full site grid.
         self.run_calc(case_8.__file__, 'job.ini')
         dstore = self.calc.datastore
         sitecol = dstore.read_sitecol()
@@ -294,10 +295,14 @@ class ScenarioRiskTestCase(CalculatorTestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             path = os.path.join(tmpdir, 'imported.hdf5')
             with closing(DataStore(path, mode='w')) as imported:
+                # Reversing and renumbering the grid changes which site each
+                # GMF site ID refers to. The import must reject that mapping.
                 bad_grid = grid.filtered(grid.sids[::-1]).reindexed()
                 with self.assertRaisesRegex(InvalidFile, 'site ID mapping'):
                     base.import_gmfs_hdf5(imported, oq, bad_grid)
                 assert 'gmf_data' not in imported
+                # A valid import preserves the active IDs, the corresponding
+                # rows of the complete grid, and the GMF data.
                 base.import_gmfs_hdf5(imported, oq, sitecol)
                 sites = imported.read_sitecol()
                 numpy.testing.assert_array_equal(sites.sids, sitecol.sids)
@@ -308,6 +313,8 @@ class ScenarioRiskTestCase(CalculatorTestCase):
                 pandas.testing.assert_frame_equal(
                     imported.read_df('gmf_data'), expected)
 
+        # Verify that a Vs30 override applies to the full grid while
+        # preserving the active site IDs and coordinates.
         relpath = os.path.relpath(fname, os.path.dirname(case_8.__file__))
         self.run_calc(case_8.__file__, 'job.ini', gmfs_file=relpath,
                       override_vs30='500')
@@ -394,7 +401,7 @@ class ScenarioRiskTestCase(CalculatorTestCase):
         # collection must be associated to the site model too, otherwise
         # the GMFs are computed with the default site parameters
         self.run_calc(case_12.__file__, 'job_grid.ini')
-        sitecol = self.calc.datastore['sitecol']
+        sitecol = self.calc.datastore.read_sitecol()
         assert sitecol is not sitecol.complete
         assert 'complete' not in self.calc.datastore  # stored in sitecol
         complete = sitecol.complete.array[sitecol.sids]
@@ -426,7 +433,7 @@ class ScenarioRiskTestCase(CalculatorTestCase):
         self.run_calc(case_shakemap.__file__, 'pre-job.ini')
         self.run_calc(case_shakemap.__file__, 'job.ini',
                       hazard_calculation_id=str(self.calc.datastore.calc_id))
-        sitecol = self.calc.datastore['sitecol']
+        sitecol = self.calc.datastore.read_sitecol()
         self.assertEqual(len(sitecol), 6)
         gmfdict = dict(extract(self.calc.datastore, 'gmf_data'))
         gmfa = gmfdict['rlz-000']
@@ -465,7 +472,7 @@ class ScenarioRiskTestCase(CalculatorTestCase):
         pre_id = str(self.calc.datastore.calc_id)
         self.run_calc(case_shapefile.__file__, 'job.ini',
                       hazard_calculation_id=pre_id)
-        sitecol = self.calc.datastore['sitecol']
+        sitecol = self.calc.datastore.read_sitecol()
         self.assertEqual(len(sitecol), 7)
         gmfdict = dict(extract(self.calc.datastore, 'gmf_data'))
         gmfa = gmfdict['rlz-000']

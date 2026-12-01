@@ -41,7 +41,7 @@ def test_read_sitecol_with_parent(tmp_path):
         numpy.testing.assert_equal(child.read_sitecol().array, subset.array)
 
         # Older children sometimes stored only the active rows.
-        child['sitecol'] = subset
+        child.store_sitecol(subset)
         numpy.testing.assert_equal(child.read_sitecol().complete.array,
                                    grid.array)
 

@@ -1896,7 +1896,7 @@ def get_aelo_notes_and_warnings(ds):
         sid_to_vs30.update({-1: ''})  # warning about preliminary model
     if 'notifications' in ds:
         notifications = numpy.concatenate((notifications, ds['notifications']))
-        sitecol = ds['sitecol']
+        sitecol = ds.read_sitecol()
         # NOTE: the variable name 'site' is already used
         sid_to_vs30.update({site_item.id: site_item.vs30
                             for site_item in sitecol})

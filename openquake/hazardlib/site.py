@@ -1236,9 +1236,18 @@ def store_sitecol(h5, sitecol):
     """
     Replace the site collection in one file.
     """
+    sitecol.check()
+    try:
+        h5['sitecol_tmp'] = sitecol
+    except Exception:
+        if 'sitecol_tmp' in h5:
+            del h5['sitecol_tmp']
+        raise
     if 'sitecol' in h5:
         del h5['sitecol']
-    h5['sitecol'] = sitecol
+    h5.move('sitecol_tmp', 'sitecol')
+    if 'complete' in h5:
+        del h5['complete']
 
 
 def merge_sitecols(hdf5fnames, mosaic_model='', check_gmfs=False):
@@ -1260,6 +1269,9 @@ def merge_sitecols(hdf5fnames, mosaic_model='', check_gmfs=False):
     # a single file is renumbered too, since files written by older
     # versions of the engine can have gaps in the site IDs
     sitecol = sitecols[0]
+    if len(sitecols) == 1 and numpy.array_equal(
+            sitecol.complete.sids, numpy.arange(len(sitecol.complete))):
+        return sitecol, []
     converters = [{sid: i for i, sid in enumerate(sitecol.sids)}]
     array = sitecol.array
     if len(sitecols) > 1:

@@ -437,8 +437,8 @@ def extract_sitecol(dstore, what):
     qdict = parse(what)
     if 'field' in qdict:
         [f] = qdict['field']
-        return dstore['sitecol'][f]
-    return dstore['sitecol'].array
+        return dstore.read_sitecol()[f]
+    return dstore.read_sitecol().array
 
 
 def _items(dstore, name, what, info):
@@ -469,7 +469,7 @@ def extract_hcurves(dstore, what):
     """
     info = get_info(dstore)
     if what == '':  # npz exports for QGIS
-        sitecol = dstore['sitecol']
+        sitecol = dstore.read_sitecol()
         sites = get_sites(sitecol)
         dic = _get_dict(dstore, 'hcurves-stats', info['imtls'], info['stats'])
         yield from hazard_items(
@@ -485,7 +485,7 @@ def extract_hmaps(dstore, what):
     """
     info = get_info(dstore)
     if what == '':  # npz exports for QGIS
-        sitecol = dstore['sitecol']
+        sitecol = dstore.read_sitecol()
         sites = get_sites(sitecol)
         dic = _get_dict(dstore, 'hmaps-stats',
                         {imt: info['poes'] for imt in info['imtls']},
@@ -504,7 +504,7 @@ def extract_uhs(dstore, what):
     """
     info = get_info(dstore)
     if what == '':  # npz exports for QGIS
-        sitecol = dstore['sitecol']
+        sitecol = dstore.read_sitecol()
         sites = get_sites(sitecol)
         dic = {}
         for stat, s in info['stats'].items():
@@ -587,7 +587,7 @@ def extract_mean_by_rup(dstore, what):
     Example:
     http://127.0.0.1:8800/v1/calc/30/extract/mean_by_rup
     """
-    N = len(dstore['sitecol'])
+    N = len(dstore.read_sitecol())
     assert N == 1
     out = []
     ctx_by_grp = read_ctx_by_grp(dstore)
@@ -1188,7 +1188,7 @@ def extract_losses_by_site(dstore, what):
     """
     :returns: a DataFrame (lon, lat, number, structural, ...)
     """
-    sitecol = dstore['sitecol']
+    sitecol = dstore.read_sitecol()
     sitecol.make_complete()  # tested in test_impact_mode
     array = dstore['assetcol/array'][:][['site_id', 'lon', 'lat']]
     ok_sids = sitecol.sids[numpy.unique(array['site_id'])]
@@ -1687,7 +1687,7 @@ def extract_disagg_layer(dstore, what):
         kinds = qdict['kind']
     else:
         kinds = oq.disagg_outputs
-    sitecol = dstore['sitecol']
+    sitecol = dstore.read_sitecol()
     poes_disagg = oq.poes_disagg or (None,)
     full_lt = dstore['full_lt'].init()
     oq.mags_by_trt = dstore['source_mags']

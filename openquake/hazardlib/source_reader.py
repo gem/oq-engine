@@ -701,7 +701,7 @@ def store_unc_signatures(groups, sigrows, full_lt, oq, dstore=None):
     if dstore is not None and 'sitecol' in dstore:
         # NB: the sites are read after the sources, so the size in bytes
         # is logged only if they are already in the datastore
-        N = len(dstore['sitecol'])
+        N = len(dstore.read_sitecol())
         imtls = oq.imtls
         L = imtls.size if hasattr(imtls, 'size') else len(imtls)
         logging.warning('Global RateMap of %s for %d sites and %d levels',
@@ -790,10 +790,10 @@ def store_data(oq, smdict, csm, dstore):
 
     # add rupids_by_tag to multifault sources if there is a single site
     try:
-        sitecol = dstore['sitecol']
-    except (KeyError, TypeError):  # 'NoneType' object is not subscriptable
+        sitecol = dstore.read_sitecol() if dstore is not None else None
+    except KeyError:
         sitecol = None
-    else:
+    if sitecol is not None:
         # NB: in AELO we can have multiple vs30 on the same location
         lonlats = set(zip(sitecol.lons, sitecol.lats))
         if len(lonlats) > 1:

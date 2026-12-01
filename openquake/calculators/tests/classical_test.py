@@ -335,7 +335,7 @@ class ClassicalTestCase(CalculatorTestCase):
         self.assert_curves_ok(
             ['hazard_curve-mean-SA(0.5).csv'],
             case_13.__file__)
-        sitecol = self.calc.datastore['sitecol']
+        sitecol = self.calc.datastore.read_sitecol()
         aac(sitecol.z1pt4, [50, 50, 50])
 
         # Second check: -999 z1pt4 in the site_model triggers the MF13 Vs30
@@ -661,7 +661,7 @@ class ClassicalTestCase(CalculatorTestCase):
                               case_38.__file__)
 
         # check override_vs30
-        sitecol = self.calc.datastore['sitecol']
+        sitecol = self.calc.datastore.read_sitecol()
         ae(sitecol.custom_site_id, [b'1001', b'1002:C', b'1002:BC'])
         aac(sitecol.vs30, [760, 500, 800])
         aac(sitecol.z1pt0, [41.306642, 228.885095, 31.070149] , atol=1e-6)

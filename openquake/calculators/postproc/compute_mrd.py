@@ -90,7 +90,7 @@ def main(dstore, imt1, imt2, cross_correlation, seed, meabins, sigbins,
     """
     crosscorr = get_model(cross_correlation, 'cross_imt')
     oq = dstore['oqparam']
-    N = len(dstore['sitecol'])
+    N = len(dstore.read_sitecol())
     L1 = oq.imtls.size // len(oq.imtls) - 1
     if L1 > 24:
         logging.warning('There are many intensity levels (%d), the '

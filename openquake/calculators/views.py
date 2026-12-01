@@ -986,7 +986,7 @@ def view_gmvs_to_hazard(token, dstore):
         sid = 0
     elif len(args) == 1:  # only sid specified
         sid = int(args[0])
-    assert sid in dstore['sitecol'].sids
+    assert sid in dstore.read_sitecol().sids
     oq = dstore['oqparam']
     num_ses = oq.ses_per_logic_tree_path
     data = dstore.read_df('gmf_data', 'sid').loc[sid]
@@ -1007,7 +1007,7 @@ def view_gmvs(token, dstore):
     Show the GMVs on a given site ID
     """
     sid = int(token.split(':')[1])  # called as view_gmvs:sid
-    assert sid in dstore['sitecol'].sids
+    assert sid in dstore.read_sitecol().sids
     data = dstore.read_df('gmf_data', 'sid')
     return data.loc[sid]
 
@@ -1052,7 +1052,7 @@ def view_extreme(token, dstore):
     """
     mean = dstore.sel('hmaps-stats', stat='mean')[:, 0, 0, -1]  # shape N1MP
     site_ids, = numpy.where(mean == mean.max())
-    return dstore['sitecol'][site_ids]
+    return dstore.read_sitecol()[site_ids]
 
 
 @view.add('zero_losses')
@@ -1774,7 +1774,7 @@ def compare_disagg_rates(token, dstore):
 
 @view.add('gh3')
 def view_gh3(token, dstore):
-    sitecol = dstore['sitecol']
+    sitecol = dstore.read_sitecol()
     gh3 = geo.utils.geohash3(sitecol.lons, sitecol.lats)
     _uni, cnt = numpy.unique(gh3, return_counts=True)
     # print(sorted(cnt))
@@ -1788,7 +1788,7 @@ def view_sites_by_country(token, dstore):
     Returns a table with the number of sites per country. The countries
     are defined as in the file geoBoundariesCGAZ_ADM0.gpkg
     """
-    return dstore['sitecol'].by_country()
+    return dstore.read_sitecol().by_country()
 
 
 @view.add('aggrisk')

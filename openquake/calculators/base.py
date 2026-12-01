@@ -610,7 +610,7 @@ class HazardCalculator(BaseCalculator):
             return len(self.sitecol) if self.sitecol else 0
         if 'sitecol' not in self.datastore:
             return 0
-        return len(self.datastore['sitecol'])
+        return len(self.datastore.read_sitecol())
 
     @property
     def few_sites(self):
@@ -1066,7 +1066,7 @@ class HazardCalculator(BaseCalculator):
             haz_sitecol = read_parent_sitecol(oq, self.datastore)
         else:
             if 'gmfs' in oq.inputs and oq.inputs['gmfs'][0].endswith('.hdf5'):
-                sites, converters = _read_sites_hdf5(
+                sites, converters = site.merge_sitecols(
                     oq.inputs['gmfs'], oq.mosaic_model, check_gmfs=True)
                 haz_sitecol = sites.complete
                 self._gmf_source = (
@@ -1626,19 +1626,6 @@ def _gmf_event_counts(fnames):
     return num_events
 
 
-# Read the input grid and the site ID mappings. A single file with site IDs
-# 0..N-1 needs no mapping; files written by older versions of the engine
-# can have gaps in the site IDs and are renumbered like multiple files.
-def _read_sites_hdf5(fnames, mosaic_model='', check_gmfs=False):
-    if len(fnames) == 1:
-        with hdf5.File(fnames[0], 'r') as f:
-            sitecol = site.read_sitecol(f)
-        complete = sitecol.complete
-        if numpy.array_equal(complete.sids, numpy.arange(len(complete))):
-            return sitecol, []
-    return site.merge_sitecols(fnames, mosaic_model, check_gmfs=check_gmfs)
-
-
 # Keep only the original site IDs and coordinates. Input preparation can
 # change site parameters and append station sites to the working grid.
 def _gmf_grid_snapshot(grid):
@@ -1674,7 +1661,7 @@ def import_sites_hdf5(dstore, fnames):
     Store the sites from one file or a merged grid from several files.
     Return the site ID mappings used when merging GMFs.
     """
-    sites, convs = _read_sites_hdf5(fnames)
+    sites, convs = site.merge_sitecols(fnames)
     h5 = getattr(dstore, 'hdf5', dstore)
     site.store_sitecol(h5, sites)
     return convs
@@ -1802,7 +1789,7 @@ def import_gmfs_hdf5(dstore, oq, sitecol=None, *, source=None):
     E = sum(num_events)
     h5 = getattr(dstore, 'hdf5', dstore)
     if source is None:
-        source = _read_sites_hdf5(fnames, oq.mosaic_model, check_gmfs=True)
+        source = site.merge_sitecols(fnames, oq.mosaic_model, check_gmfs=True)
     sites, convs = source
     _check_imported_grid(sites.complete, sitecol)
     if sitecol is not None:

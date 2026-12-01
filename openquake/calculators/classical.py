@@ -29,7 +29,7 @@ from PIL import Image
 from openquake.baselib import parallel, hdf5, config, general
 from openquake.baselib.general import (
     AccumDict, DictArray, groupby, humansize, delta)
-from openquake.hazardlib import valid, InvalidFile
+from openquake.hazardlib import site, valid, InvalidFile
 from openquake.hazardlib.source_group import (
     read_csm, read_src_group, get_allargs)
 from openquake.hazardlib.source_reader import (
@@ -663,7 +663,7 @@ def postclassical(pgetter, hstats, individual_rlzs, amplifier, monitor):
         # AmplificationLogicTree.amplify() picks the right branch per rlz
         # amplification is meant for few sites
         with hdf5.File(pgetter.filenames[0], 'r') as f:
-            ampcode = f['sitecol'].ampcode
+            ampcode = site.read_sitecol(f).complete.ampcode
         # switch imtls from rock IMT grid to the soil intensity grid
         imtls = DictArray({imt: amplifier.amplevels
                            for imt in pgetter.imtls})

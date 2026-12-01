@@ -225,7 +225,7 @@ def main(dstore, csm, imts, imls_by_sid):
     parent = dstore.parent or dstore
     oq.mags_by_trt = {trt: general.decode(dset[:])
                       for trt, dset in parent['source_mags'].items()}
-    sitecol = parent['sitecol']
+    sitecol = parent.read_sitecol()
     sites = [site for site in sitecol if site.id in imls_by_sid]
     src_mutex = [sg.src_interdep == 'mutex' for sg in csm.src_groups]
     edges, shp = disagg.get_edges_shapedic(oq, sitecol)
