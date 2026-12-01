@@ -1694,11 +1694,6 @@ def import_ruptures_hdf5(h5, fnames):
         assert rup_id == rup['id'], (rup_id, rup['id'])
 
 
-# Columns were positional (gmv_0, gmv_1, ...) before v3.24.
-def _gmf_column(col, imts):
-    return imts[int(col[4:])] if col.startswith('gmv_') else col
-
-
 # Keep all GMF rows at sites not covered by any earlier input file.
 def _import_gmf_rows(dstore, fname, conv, covered, event_offset):
     logging.warning('Importing %s', fname)
@@ -1719,7 +1714,11 @@ def _import_gmf_rows(dstore, fname, conv, covered, event_offset):
             df['sid'] = sids.astype(U32)
             df['eid'] += event_offset
             for col in df.columns:
-                name = _gmf_column(col, imts)
+                # Columns were positional (gmv_0, gmv_1, ...) before v3.24.
+                if col.startswith('gmv_'):
+                    name = imts[int(col[4:])]
+                else:
+                    name = col
                 hdf5.extend(dstore[f'gmf_data/{name}'], df[col])
     # Sites can recur across chunks of the same file.
     covered |= present
@@ -1769,7 +1768,11 @@ def import_gmfs_hdf5(dstore, oq):
                     else:
                         grp.attrs[nam] = val
                 for col in f['gmf_data']:
-                    f.copy(f'gmf_data/{col}', grp, _gmf_column(col, imtlist))
+                    if col.startswith('gmv_'):  # before v3.24
+                        name = imtlist[int(col[4:])]
+                    else:
+                        name = col
+                    f.copy(f'gmf_data/{col}', grp, name)
             else:
                 f.copy('gmf_data', h5)
     else:  # renumber or merge the sites, tested in scenario/case_33

@@ -48,6 +48,11 @@ def tot_loss(dstore):
     return dstore.read_df('aggrisk').loss.sum() / 2
 
 
+# ShakeMap can discard sites, so the assets on them are removed and the
+# remaining site IDs are renumbered: the aggregated values stored before the
+# remapping must be recomputed, otherwise they would still include asset 'a'.
+# agg_values has one row for the total followed by one row per key, so after
+# the remapping both rows are the value 200 of asset 'b' alone
 def test_shakemap_remap_updates_aggregations(tmp_path):
     grid = site.SiteCollection.from_points([0, 1], [0, 0])
     data = numpy.array(
@@ -282,7 +287,9 @@ class ScenarioRiskTestCase(CalculatorTestCase):
         view('fullreport', self.calc.datastore)
 
     def test_gmf_hdf5_roundtrip(self):
-        # Use a calculation with a filtered subset of the full site grid.
+        # case_8 has a grid where only some sites are active, so the site
+        # collection is a filtered subset of the complete grid, and the
+        # GMF site IDs refer to the complete grid
         self.run_calc(case_8.__file__, 'job.ini')
         dstore = self.calc.datastore
         sitecol = dstore['sitecol']
@@ -295,7 +302,10 @@ class ScenarioRiskTestCase(CalculatorTestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             path = os.path.join(tmpdir, 'imported.hdf5')
             with closing(DataStore(path, mode='w')) as imported:
-                # the import preserves the grid and the GMF data
+                # importing the exported file must keep the GMFs attached to
+                # the same grid sites: the rows of the complete grid used by
+                # the GMFs are the same as in the original calculation, and
+                # the GMF table is identical
                 base.import_gmfs_hdf5(imported, oq)
                 sid = expected.sid.to_numpy()
                 actual_grid = imported['sitecol'].complete.array
@@ -304,8 +314,9 @@ class ScenarioRiskTestCase(CalculatorTestCase):
                 pandas.testing.assert_frame_equal(
                     imported.read_df('gmf_data'), expected)
 
-        # Verify that a Vs30 override applies to the full grid while
-        # preserving the active site IDs and coordinates.
+        # Rerun from the exported GMFs with a single override_vs30 value: it
+        # must be applied to the whole grid, without changing the active
+        # site IDs or coordinates, and the GMFs must stay the same
         relpath = os.path.relpath(fname, os.path.dirname(case_8.__file__))
         self.run_calc(case_8.__file__, 'job.ini', gmfs_file=relpath,
                       override_vs30='500')
