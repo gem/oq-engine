@@ -27,6 +27,21 @@ from openquake.commonlib import datastore, logs
 DATA = os.path.join(os.path.dirname(__file__), 'data')
 
 
+def test_borrow(tmp_path):
+    with datastore.DataStore(str(tmp_path / 'store.hdf5'), mode='w') as ds:
+        ds['value'] = 42
+        with ds.borrow():
+            dataset = ds['value']
+        assert dataset[()] == 42
+    assert not dataset.id.valid
+
+    with ds.borrow():
+        with ds.borrow():
+            dataset = ds['value']
+        assert dataset[()] == 42
+    assert not dataset.id.valid
+
+
 class DataStoreTestCase(unittest.TestCase):
     """
     Testing the complex interaction between datastore and database

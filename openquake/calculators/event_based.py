@@ -299,7 +299,7 @@ def event_based(allrups, cmakers, sids, secperils, dstore, monitor):
     cmon = monitor('computing gmfs', measuremem=False)
     umon = monitor('updating gmfs', measuremem=False)
     with smon:
-        with dstore as f:
+        with dstore.borrow() as f:
             try:
                 complete = f['complete']  # the current dstore
             except KeyError:
