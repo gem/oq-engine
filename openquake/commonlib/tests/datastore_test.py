@@ -27,22 +27,6 @@ from openquake.commonlib import datastore, logs
 DATA = os.path.join(os.path.dirname(__file__), 'data')
 
 
-def test_read_context_closes_datastore(tmp_path):
-    path = str(tmp_path / 'example.hdf5')
-    with hdf5.File(path, 'w') as h5:
-        h5['example'] = 1
-    with datastore.read(path) as dstore:
-        assert dstore['example'][()] == 1
-    assert dstore.hdf5 == ()
-    try:
-        with datastore.read(path) as dstore:
-            raise ValueError('test')
-    except ValueError:
-        pass
-    assert dstore.hdf5 == ()
-    os.remove(path)
-
-
 class DataStoreTestCase(unittest.TestCase):
     """
     Testing the complex interaction between datastore and database

@@ -115,8 +115,6 @@ def read(calc_id, mode='r', datadir=None, parentdir=None, read_parent=True):
             isinstance(hc_id, str) and os.path.exists(hc_id)):
         dstore.parent = _read(hc_id, datadir, mode='r')
         dstore.ppath = dstore.parent.filename
-    # A datastore created by read belongs to the caller's context manager.
-    dstore.close_on_exit = True
     return dstore.open(mode)
 
 
