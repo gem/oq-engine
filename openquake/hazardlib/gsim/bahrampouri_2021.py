@@ -128,8 +128,7 @@ def _side_of_polyline(line_pts, pts):
     py = pts[:, 1:2]
     apx = px - ax[None, :]
     apy = py - ay[None, :]
-    with np.errstate(invalid='ignore', divide='ignore'):
-        t = np.clip((apx * dx + apy * dy) / den, 0.0, 1.0)
+    t = np.clip((apx * dx + apy * dy) / den, 0.0, 1.0)
     ex = apx - t * dx
     ey = apy - t * dy
     nearest = np.argmin(ex * ex + ey * ey, axis=1)
@@ -142,22 +141,12 @@ def _ray_backarc_fraction(ray, arc, hyp_side):
     """
     Fraction of ray length that lies on the backarc side of the arc (right
     of the directed polyline). hyp_side is -1 when the hypocenter sits on
-    that side.
+    that side. Assumes the ray crosses the arc at least once.
     """
-    length = ray.length
-    if length == 0.0:
-        return 1.0 if hyp_side < 0 else 0.0
     isect = ray.intersection(arc)
-    if isect.is_empty:
-        return 1.0 if hyp_side < 0 else 0.0
-    if isect.geom_type == 'Point':
-        points = [isect]
-    else:
-        points = [g for g in getattr(isect, 'geoms', ())
-                  if g.geom_type == 'Point']
-    if not points:
-        return 1.0 if hyp_side < 0 else 0.0
+    points = [isect] if isect.geom_type == 'Point' else list(isect.geoms)
     dists = sorted(ray.project(p) for p in points)
+    length = ray.length
     breaks = [0.0] + list(dists) + [length]
     on_back = hyp_side < 0
     total_back = 0.0
@@ -178,9 +167,8 @@ def _compute_volcanic_distances(ctx):
     Cm and Ck are 1 if the horizontal path crosses the Honshu/Hokkaido or
     Kyushu volcanic front respectively, 0 otherwise.
     """
-    hx, hy = _PROJ(np.asarray(ctx.hypo_lon, float),
-                   np.asarray(ctx.hypo_lat, float))
-    sx, sy = _PROJ(np.asarray(ctx.lon, float), np.asarray(ctx.lat, float))
+    hx, hy = _PROJ(ctx.hypo_lon, ctx.hypo_lat)
+    sx, sy = _PROJ(ctx.lon, ctx.lat)
     horiz = np.hypot(sx - hx, sy - hy)
     ray_coords = np.stack((np.column_stack([hx, hy]),
                            np.column_stack([sx, sy])), axis=1)

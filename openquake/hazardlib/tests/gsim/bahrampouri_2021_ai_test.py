@@ -35,10 +35,8 @@ MEAN_DISCREP = 0.1
 
 def _make_ctx(hypo_lon, hypo_lat, lon, lat, rrup):
     """
-    Build a minimal duck-typed context object exposing the fields that
-    :func:`_compute_volcanic_distances` reads (``hypo_lon``, ``hypo_lat``,
-    ``lon``, ``lat``, ``rrup``) plus ``__len__``. Each input is coerced to a
-    float ndarray so scalars or per-row lists both work.
+    Build a minimal context object with the fields that
+    :func:`_compute_volcanic_distances` reads.
     """
     class _Ctx:
         pass
@@ -48,7 +46,6 @@ def _make_ctx(hypo_lon, hypo_lat, lon, lat, rrup):
     ctx.lon = np.asarray(lon, float)
     ctx.lat = np.asarray(lat, float)
     ctx.rrup = np.asarray(rrup, float)
-    _Ctx.__len__ = lambda self: len(self.rrup)
     return ctx
 
 
