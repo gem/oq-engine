@@ -15,6 +15,7 @@
 #
 # You should have received a copy of the GNU Affero General Public License
 # along with OpenQuake.  If not, see <http://www.gnu.org/licenses/>.
+from contextlib import closing
 import os
 import logging
 import cProfile
@@ -45,7 +46,7 @@ def main(job_ini):
     something like OQ_SAMPLE_SITES=.0001 too.
     """
     job, dstore = datastore.create_job_dstore()
-    with job, dstore:
+    with job, closing(dstore):
         prof = cProfile.Profile()
         pstat = dstore.filename + '.pstat'
         oq = readinput.get_oqparam(job_ini)

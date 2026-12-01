@@ -16,6 +16,7 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with OpenQuake. If not, see <http://www.gnu.org/licenses/>.
 
+from contextlib import closing
 import re
 import os
 import unittest
@@ -28,16 +29,16 @@ from openquake.hazardlib.site import SiteCollection
 DATA = os.path.join(os.path.dirname(__file__), 'data')
 
 
-def test_open_if_closed(tmp_path):
-    with datastore.DataStore(str(tmp_path / 'store.hdf5'), mode='w') as ds:
+def test_datastore_context(tmp_path):
+    with closing(datastore.DataStore(str(tmp_path / 'store.hdf5'), mode='w')) as ds:
         ds['value'] = 42
-        with ds.open_if_closed():
+        with ds:
             dataset = ds['value']
         assert dataset[()] == 42
     assert not dataset.id.valid
 
-    with ds.open_if_closed():
-        with ds.open_if_closed():
+    with ds:
+        with ds:
             dataset = ds['value']
         assert dataset[()] == 42
     assert not dataset.id.valid
@@ -48,7 +49,7 @@ def test_sitecol_with_parent(tmp_path):
     subset = grid.filtered([1, 2])
     parent = datastore.DataStore(str(tmp_path / 'parent.hdf5'), mode='w')
     child = datastore.DataStore(str(tmp_path / 'child.hdf5'), mode='w')
-    with parent, child:
+    with closing(parent), closing(child):
         child.parent = parent
         parent['sitecol'] = subset
 

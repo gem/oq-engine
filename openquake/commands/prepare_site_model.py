@@ -15,6 +15,7 @@
 #
 # You should have received a copy of the GNU Affero General Public License
 # along with OpenQuake.  If not, see <http://www.gnu.org/licenses/>.
+from contextlib import closing
 import os
 import gzip
 import logging
@@ -236,7 +237,7 @@ def main(
                      grid_spacing, maximum_distance, rupture_mesh_spacing)
     regular_grid = regular_grid or bool(rupture)
     log, hdf5 = datastore.create_job_dstore("prepare site model")
-    with hdf5, log:
+    with closing(hdf5), log:
         req_site_params = {'vs30'}
         fields = ['lon', 'lat', 'vs30']
         if z1pt0:

@@ -18,6 +18,7 @@
 
 import os
 import sys
+from contextlib import closing
 import numpy
 import pytest
 from numpy.testing import assert_almost_equal as aae
@@ -96,7 +97,7 @@ def test_check_inherited_site_ids(tmp_path):
     parent = DataStore(str(tmp_path / 'parent.hdf5'), mode='w')
     child = DataStore(str(tmp_path / 'child.hdf5'), mode='w')
     job_ini = os.path.join(os.path.dirname(case_33.__file__), 'job1.ini')
-    with parent, child:
+    with closing(parent), closing(child):
         child.parent = parent
         # the site IDs of the GMFs are checked only for imported GMFs
         oq = readinput.get_oqparam(job_ini)

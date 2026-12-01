@@ -16,6 +16,7 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with OpenQuake. If not, see <http://www.gnu.org/licenses/>.
 
+from contextlib import closing
 import logging
 import operator
 import functools
@@ -207,7 +208,7 @@ def get_proxies(filename, rup_array=slice(None), min_mag=0):
         h5 = datastore.read(filename)
     except ValueError:  # cannot extract calc_id
         h5 = hdf5.File(filename)
-    with h5:
+    with closing(h5):
         if hasattr(rup_array, 'start'):  # is a slice
             recs = h5['ruptures'][rup_array]
         else:

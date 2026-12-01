@@ -15,6 +15,7 @@
 #
 # You should have received a copy of the GNU Affero General Public License
 # along with OpenQuake.  If not, see <http://www.gnu.org/licenses/>.
+from contextlib import closing
 import os
 import numpy
 from openquake.commonlib.expo_to_hdf5 import store
@@ -89,7 +90,7 @@ def test_expo_to_hdf5():
     expo3_xml = os.path.join(grm_dir, 'Exposure_Colombia.xml')
     expo4_xml = os.path.join(grm_dir, 'Exposure_Turkiye.xml')
     job, dstore = create_job_dstore()
-    with job, dstore:
+    with job, closing(dstore):
         store([expo1_xml, expo2_xml, expo3_xml, expo4_xml], grm_dir,
               True, dstore)
         assets = sorted(dstore['assets/ASSET_ID'][:])

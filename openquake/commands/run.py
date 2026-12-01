@@ -16,6 +16,7 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with OpenQuake. If not, see <http://www.gnu.org/licenses/>.
 
+from contextlib import closing
 import logging
 import os.path
 import socket
@@ -44,7 +45,7 @@ calc_path = None  # set only when the flag --slowest is given
 def _mean_rates(job_ini):
     _log, dstore = datastore.create_job_dstore(
         f'mean rates of {job_ini}')
-    with dstore:
+    with closing(dstore):
         oq = readinput.get_oqparam(job_ini)
         csm = readinput.get_composite_source_model(oq, dstore)
         csm.set_msparams()  # needed by the multifault sources, if any

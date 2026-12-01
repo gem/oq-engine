@@ -67,6 +67,7 @@ source_model2.xml, which is not needed anymore), otherwise they are
 left in job_mfd.zip, to be inspected. The original files are never
 modified.
 """
+from contextlib import closing
 import os
 import logging
 from unittest import mock
@@ -117,7 +118,7 @@ def main(fnames, optimize=False):
             # sets of realizations with the same uncertainties, stored in
             # the datastore by source_reader.build_groups
             for jobctx in jobctxs:
-                with datastore.read(jobctx.calc_id) as ds:
+                with closing(datastore.read(jobctx.calc_id)) as ds:
                     if 'unc_signatures' in ds:
                         print('\nUncertainty signatures of calc_%s\n%s' % (
                             jobctx.calc_id,

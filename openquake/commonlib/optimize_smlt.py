@@ -116,6 +116,7 @@ import zipfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from collections import Counter
+from contextlib import closing
 from openquake.baselib.general import duplicated, groupby
 from openquake.baselib.node import node_from_elem, striptag
 from openquake.baselib.parallel import Starmap
@@ -820,8 +821,8 @@ def _rates(job_ini, kw, renamed, detail=None):
     oq = readinput.get_oqparam(str(job_ini), kw=kw)
     # a temporary datastore, needed for the sections of the
     # multiFaultSources, which must exist while computing the rates
-    with tempfile.TemporaryDirectory() as tmp, datastore.DataStore(
-            os.path.join(tmp, 'c.hdf5')) as dstore:
+    with tempfile.TemporaryDirectory() as tmp, closing(
+            datastore.DataStore(os.path.join(tmp, 'c.hdf5'))) as dstore:
         dstore['oqparam'] = oq
         try:
             csm = readinput.get_composite_source_model(oq, dstore)

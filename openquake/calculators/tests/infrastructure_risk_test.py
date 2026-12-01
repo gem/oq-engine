@@ -16,6 +16,7 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with OpenQuake. If not, see <http://www.gnu.org/licenses/>.
 
+from contextlib import closing
 import tempfile
 
 import numpy
@@ -206,7 +207,7 @@ class InfrastructureRiskTestCase(CalculatorTestCase):
         self.calc.pre_execute()
         result = self.calc.execute()
         self.calc.post_execute(result)
-        with datastore.read(self.calc.child_id) as child_dstore:
+        with closing(datastore.read(self.calc.child_id)) as child_dstore:
             outs = 'avg_loss event_efl event_pcl event_wcl node_el'.split()
             self._check_csv_outputs(outs, child_dstore, interdependencies)
         # the outputs of the child must be exposed in the database

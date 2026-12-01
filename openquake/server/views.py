@@ -16,6 +16,7 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with OpenQuake. If not, see <http://www.gnu.org/licenses/>.
 
+from contextlib import closing
 import csv
 import shutil
 import json
@@ -507,7 +508,7 @@ def download_png(request, calc_id, what):
     try:
         from PIL import Image
         response = HttpResponse(content_type="image/png")
-        with datastore.read(job.ds_calc_dir + '.hdf5') as ds:
+        with closing(datastore.read(job.ds_calc_dir + '.hdf5')) as ds:
             arr = ds['png/%s' % what][:]
         Image.fromarray(arr).save(response, format='png')
         return response
@@ -1232,7 +1233,7 @@ def calc_impact_resources(request, calc_id):
         return HttpResponseNotFound()
     if not utils.user_has_permission(request, job.user_name, job.status):
         return HttpResponseForbidden()
-    with datastore.read(job.ds_calc_dir + '.hdf5') as ds:
+    with closing(datastore.read(job.ds_calc_dir + '.hdf5')) as ds:
         resources = build_impact_resources(request, calc_id, ds)
     return JsonResponse(resources)
 
@@ -1262,7 +1263,7 @@ def impact_report(request, calc_id):
             f' It must be a positive integer.', status=400)
     page = int(page)
     try:
-        with datastore.read(job.ds_calc_dir + '.hdf5') as ds:
+        with closing(datastore.read(job.ds_calc_dir + '.hdf5')) as ds:
             report_bytes = extract_report_from_datastore(
                 ds, iso3, file_format, page)
     except Exception as exc:
@@ -1518,7 +1519,7 @@ def impact_results(request, calc_id):
     if not utils.user_has_permission(request, job.user_name, job.status):
         return HttpResponseForbidden()
     try:
-        with datastore.read(job.ds_calc_dir + '.hdf5') as ds:
+        with closing(datastore.read(job.ds_calc_dir + '.hdf5')) as ds:
             df = _extract(ds, 'aggrisk_tags')
     except Exception as exc:
         tb = ''.join(traceback.format_tb(exc.__traceback__))
@@ -1551,7 +1552,7 @@ def exposure_by_mmi(request, calc_id):
     if not utils.user_has_permission(request, job.user_name, job.status):
         return HttpResponseForbidden()
     try:
-        with datastore.read(job.ds_calc_dir + '.hdf5') as ds:
+        with closing(datastore.read(job.ds_calc_dir + '.hdf5')) as ds:
             df = _extract(ds, 'mmi_tags')
     except Exception as exc:
         tb = ''.join(traceback.format_tb(exc.__traceback__))
@@ -1588,7 +1589,7 @@ def exposure_by_lse(request, calc_id):
     if not utils.user_has_permission(request, job.user_name, job.status):
         return HttpResponseForbidden()
     try:
-        with datastore.read(job.ds_calc_dir + '.hdf5') as ds:
+        with closing(datastore.read(job.ds_calc_dir + '.hdf5')) as ds:
             df = _extract(
                 ds,
                 f'exposure_by_lse?secondary_peril={secondary_peril}'
@@ -1628,7 +1629,7 @@ def extract(request, calc_id, what):
         return HttpResponseForbidden()
     try:
         # read the data and save them on a temporary .npz file
-        with datastore.read(job.ds_calc_dir + '.hdf5') as ds:
+        with closing(datastore.read(job.ds_calc_dir + '.hdf5')) as ds:
             # NOTE: for some reason, in some cases the environment
             # variable TMPDIR is ignored, so we need to use
             # config.directory.custom_tmp if defined
@@ -1733,7 +1734,7 @@ def calc_zip(request, job_id):
     temp_dir = config.directory.custom_tmp or tempfile.gettempdir()
     tmpdir = tempfile.mkdtemp(dir=temp_dir)
     try:
-        with datastore.read(job.ds_calc_dir + '.hdf5') as ds:
+        with closing(datastore.read(job.ds_calc_dir + '.hdf5')) as ds:
             archive = export_job_archive(ds, tmpdir)
     except Exception as exc:
         shutil.rmtree(tmpdir, ignore_errors=True)
@@ -1792,7 +1793,7 @@ def web_engine_get_outputs(request, calc_id, **kwargs):
     size_mb = '?' if job.size_mb is None else '%.2f' % job.size_mb
     kwargs = dict(calc_id=calc_id, size_mb=size_mb)
     pngs = dict(hmaps=False)
-    with datastore.read(job.ds_calc_dir + '.hdf5') as ds:
+    with closing(datastore.read(job.ds_calc_dir + '.hdf5')) as ds:
         if 'png' in ds:
             # NOTE: only one hmap can be visualized currently
             pngs['hmaps'] = any([k.startswith('hmap') for k in ds['png']])
@@ -1928,7 +1929,7 @@ def web_engine_get_outputs_aelo(request, calc_id, **kwargs):
     asce07_with_units = {}
     asce41_with_units = {}
     notes_str = warnings_str = ''
-    with datastore.read(job.ds_calc_dir + '.hdf5') as ds:
+    with closing(datastore.read(job.ds_calc_dir + '.hdf5')) as ds:
         try:
             asce_version = ds['oqparam'].asce_version
         except AttributeError:
@@ -2147,7 +2148,7 @@ def web_engine_get_outputs_impact(request, calc_id):
     event_time_str = None
     time_job_after_event = None
     time_job_after_event_str = None
-    with datastore.read(job.ds_calc_dir + '.hdf5') as ds:
+    with closing(datastore.read(job.ds_calc_dir + '.hdf5')) as ds:
         losses, losses_header, weights_precision = _get_impact_losses(ds)
         oqparam = ds['oqparam']
         model_used = None  # stored by the ShakeMap jobs with a correlation
@@ -2192,7 +2193,7 @@ def download_aggrisk(request, calc_id):
         return HttpResponseNotFound()
     if not utils.user_has_permission(request, job.user_name, job.status):
         return HttpResponseForbidden()
-    with datastore.read(job.ds_calc_dir + '.hdf5') as ds:
+    with closing(datastore.read(job.ds_calc_dir + '.hdf5')) as ds:
         losses = views.view('aggrisk', ds)
     # Create the HttpResponse object with the appropriate CSV header.
     response = HttpResponse(
@@ -2267,7 +2268,7 @@ def extract_html_table(request, calc_id, name):
     if not can_extract(request, name):
         return HttpResponseForbidden()
     try:
-        with datastore.read(job.ds_calc_dir + '.hdf5') as ds:
+        with closing(datastore.read(job.ds_calc_dir + '.hdf5')) as ds:
             table = _extract(ds, name)
             oqparam = ds['oqparam']
     except Exception as exc:

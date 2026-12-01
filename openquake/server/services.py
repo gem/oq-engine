@@ -8,6 +8,7 @@ failure, which :func:`openquake.server.internal_api.run` turns into a JSON
 response.
 """
 
+from contextlib import closing
 import ast
 import json
 import logging
@@ -428,7 +429,7 @@ def model_provenance(calc_id):
     if not os.path.exists(path):
         return _no_provenance()
     try:
-        with datastore.read(path) as dstore:
+        with closing(datastore.read(path)) as dstore:
             summary = read_model_provenance(dstore)
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         logging.exception('Could not read model provenance')

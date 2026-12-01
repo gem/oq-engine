@@ -16,6 +16,7 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with OpenQuake.  If not, see <http://www.gnu.org/licenses/>.
 
+from contextlib import closing
 import os
 import sys
 import json
@@ -194,7 +195,7 @@ def compare_rates(calc_1: int, calc_2: int):
     """
     Compare the rates as pandas DataFrames
     """
-    with datastore.read(calc_1) as ds1, datastore.read(calc_2) as ds2:
+    with closing(datastore.read(calc_1)) as ds1, closing(datastore.read(calc_2)) as ds2:
         df1 = ds1.read_df('_rates', ['gid', 'sid', 'lid'])
         df2 = ds2.read_df('_rates', ['gid', 'sid', 'lid'])
     if len(df1) != len(df2):
@@ -210,7 +211,7 @@ def compare_rups(calc_1: int, calc_2: int, site_id: int = 0):
     Compare the ruptures affecting the given site ID as pandas DataFrames
     """
     sort = ['src_id', 'rup_id']
-    with datastore.read(calc_1) as ds1, datastore.read(calc_2) as ds2:
+    with closing(datastore.read(calc_1)) as ds1, closing(datastore.read(calc_2)) as ds2:
         df1 = ds1.read_df('rup', sel={'sids': site_id}).sort_values(sort)
         df2 = ds2.read_df('rup', sel={'sids': site_id}).sort_values(sort)
     del df1['probs_occur']
@@ -280,7 +281,7 @@ def _read_hmaps(calc):
     if calc.endswith('.hdf5'):
         path = calc
     else:
-        with datastore.read(int(calc)) as ds:
+        with closing(datastore.read(int(calc))) as ds:
             path = ds.filename
     with h5py.File(path, 'r') as f:
         dset = f['hmaps-stats']  # shape (N, S, M, P)

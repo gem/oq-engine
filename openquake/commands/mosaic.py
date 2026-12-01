@@ -16,6 +16,7 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with OpenQuake. If not, see <http://www.gnu.org/licenses/>.
 
+from contextlib import closing
 import os
 import shutil
 import sys
@@ -147,7 +148,7 @@ def from_file(fname, mosaic_dir, asce_dir, concurrent_jobs,
         out.append((job.id, job.description, tb[-1] if tb else ''))
         if tb:
             count_errors += 1
-        with datastore.read(logctx.calc_id) as dstore:
+        with closing(datastore.read(logctx.calc_id)) as dstore:
             try:
                 asce[model + '07'] = views.view('asce:07', dstore)
                 asce[model + '41'] = views.view('asce:41', dstore)

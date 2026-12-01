@@ -732,8 +732,7 @@ def read_unc_ts_sets(dstore):
 
     The stored row order determines the gid numbering.
     """
-    # The datastore is closed when passed to a worker process.
-    with dstore.open_if_closed():
+    with dstore:  # NB: the datastore is closed when passed to a task
         # Preserve the stored order, which determines gid numbering.
         if 'unc_ts_sets' in dstore:
             return [tuple(t) for t in dstore['unc_ts_sets'][:]]

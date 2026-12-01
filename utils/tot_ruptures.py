@@ -19,6 +19,7 @@
 """
 Determine the total number of ruptures in all the calculations in oqdata
 """
+from contextlib import closing
 import glob
 from openquake.commonlib.datastore import get_datadir, read
 from openquake.calculators.views import text_table
@@ -31,7 +32,7 @@ def main(datadir):
             dstore = read(fname)
         except OSError:  # already open
             continue
-        with dstore:
+        with closing(dstore):
             try:
                 descr = dstore['oqparam'].description
             except (KeyError, AttributeError):  # not a calculation

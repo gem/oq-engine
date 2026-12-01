@@ -4,8 +4,8 @@
     term.
 
   [Michele Simionato]
-  * Datastore context managers now close the file on exit, including
-    failed exports. Use open_if_closed() when borrowing a datastore.
+  * Datastore contexts restore their initial open state, including when
+    nested. Use closing() to close an already-open datastore on exit.
   * Reject unsupported class C at Vs30 = 180 m/s in TusaLanger2016
   * Fixed the extraction of `losses_by_site` in rupture-based impact
     calculations, where the sites with assets are a subset of the grid

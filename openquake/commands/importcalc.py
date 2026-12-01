@@ -16,6 +16,7 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with OpenQuake.  If not, see <http://www.gnu.org/licenses/>.
 
+from contextlib import closing
 import os
 import sys
 import pprint
@@ -68,7 +69,7 @@ def main(calc_id):
         webex.dump(ds_calc)
         webex.close()
     os.rename(ds_calc, ds_new)
-    with datastore.read(new_id) as dstore:
+    with closing(datastore.read(new_id)) as dstore:
         pprint.pprint(dstore.get_attrs('/'))
         expose_outputs(dstore, status='complete')
     logging.info(f'Imported calculation {calc_id}->{new_id} successfully')

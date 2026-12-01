@@ -15,6 +15,7 @@
 #
 # You should have received a copy of the GNU Affero General Public License
 # along with OpenQuake. If not, see <http://www.gnu.org/licenses/>.
+from contextlib import closing
 import io
 import os
 import sys
@@ -2154,7 +2155,7 @@ def read_parent_sitecol(oq, dstore):
     """
     if readinput.is_fake_hc(oq):  # set by oq check_input
         return readinput.get_site_collection(oq, dstore.hdf5)
-    with datastore.read(oq.hazard_calculation_id) as parent:
+    with closing(datastore.read(oq.hazard_calculation_id)) as parent:
         if 'sitecol' in parent:
             haz_sitecol = parent['sitecol']
         else:

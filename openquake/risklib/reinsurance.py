@@ -460,7 +460,7 @@ def reins_by_policy(dstore, policy_df, treaty_df, loss_id, monitor):
     rbe_mon = monitor('reading risk_by_event')
     policies = [dict(policy) for _, policy in policy_df.iterrows()]
     dfs = []
-    with dstore.open_if_closed():
+    with dstore:
         nrows = len(dstore['risk_by_event/agg_id'])
         for slc in gen_slices(0, nrows, hdf5.MAX_ROWS):
             with rbe_mon:
