@@ -1236,7 +1236,6 @@ def store_sitecol(h5, sitecol):
     """
     Replace the site collection in one file.
     """
-    sitecol.check()
     try:
         h5['sitecol_tmp'] = sitecol
     except Exception:

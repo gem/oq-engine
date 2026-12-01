@@ -22,8 +22,10 @@ import unittest
 import tempfile
 from contextlib import closing
 import numpy
+import pytest
 from openquake.baselib import hdf5
 from openquake.commonlib import datastore, logs
+from openquake.calculators.base import check_site_ids
 from openquake.hazardlib.site import SiteCollection
 
 DATA = os.path.join(os.path.dirname(__file__), 'data')
@@ -57,6 +59,26 @@ def test_read_sitecol_with_parent(tmp_path):
         # Inherited GMFs still use the parent's grid.
         inherited = child.read_sitecol(used_for='gmf_data')
         numpy.testing.assert_equal(inherited.complete.array, grid.array)
+
+
+def test_check_inherited_site_ids(tmp_path):
+    grid = SiteCollection.from_points([1, 2, 3], [0, 0, 0])
+    parent = datastore.DataStore(str(tmp_path / 'parent.hdf5'), mode='w')
+    child = datastore.DataStore(str(tmp_path / 'child.hdf5'), mode='w')
+    with closing(parent), closing(child):
+        child.parent = parent
+        parent.store_sitecol(grid)
+        child.store_sitecol(grid.filtered([0]))
+        parent['gmf_data/sid'] = numpy.array([2], dtype='u4')
+        parent['station_data/site_id'] = numpy.array([2], dtype='u4')
+        check_site_ids(child)
+        parent.hdf5['station_data/site_id'][0] = 3
+        with pytest.raises(ValueError, match='station_data/site_id'):
+            check_site_ids(child)
+        parent.hdf5['station_data/site_id'][0] = 2
+        parent.hdf5['gmf_data/sid'][0] = 3
+        with pytest.raises(ValueError, match='gmf_data/sid'):
+            check_site_ids(child)
 
 
 class DataStoreTestCase(unittest.TestCase):

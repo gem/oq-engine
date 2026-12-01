@@ -1631,11 +1631,8 @@ def _gmf_event_counts(fnames):
 def _gmf_grid_snapshot(grid):
     array = grid.array
     names = ('sids', 'lon', 'lat', 'depth', 'custom_site_id')
-    keys = numpy.empty(len(array), [(n, array.dtype[n]) for n in names
-                                    if n in array.dtype.names])
-    for name in keys.dtype.names:
-        keys[name] = array[name]
-    return site.SiteCollection.from_(keys)
+    fields = [name for name in names if name in array.dtype.names]
+    return site.SiteCollection.from_(array[fields].copy())
 
 
 # GMF rows are keyed by the source grid. Extra station sites may be appended.
@@ -2140,8 +2137,7 @@ def check_site_ids(dstore):
         key = '%s/%s' % (group, field)
         sids = dstore.get(key, None)
         if sids is not None and len(sids):
-            complete = (sitecol if group in dstore.hdf5 else
-                        dstore.read_sitecol(used_for=group)).complete
+            complete = dstore.read_sitecol(used_for=group).complete
             for slc in general.gen_slices(0, len(sids), 1_000_000):
                 if sids[slc].max() >= len(complete):
                     errors.append(
