@@ -19,6 +19,7 @@
 import unittest
 
 import numpy as np
+from shapely.geometry import LineString
 
 from openquake.hazardlib.tests.gsim.utils import BaseGSIMTestCase
 from openquake.hazardlib.gsim.bahrampouri_2021 import (
@@ -26,6 +27,7 @@ from openquake.hazardlib.gsim.bahrampouri_2021 import (
     BahrampouriEtAl2021SInter,
     BahrampouriEtAl2021SSlab,
     _compute_volcanic_distances,
+    _ray_backarc_fraction,
 )
 
 # Discrepency percentages to be applied to all tests
@@ -121,6 +123,33 @@ class VolcanicPathTracingTestCase(unittest.TestCase):
                 lon[i:i+1], lat[i:i+1], rrup[i:i+1]))
             for j in range(4):
                 self.assertAlmostEqual(batch[j][i], one[j][0], places=6)
+
+
+class BackarcFractionTestCase(unittest.TestCase):
+    """
+    Numerical checks for :func:`_ray_backarc_fraction` on synthetic arcs.
+    The arc is a vertical line walked north-to-south, so east is forearc
+    (left) and west is backarc (right of the directed polyline).
+    """
+
+    ARC = LineString([(0.0, 10.0), (0.0, -10.0)])
+
+    def test_symmetric_single_crossing(self):
+        ray = LineString([(-5.0, 0.0), (5.0, 0.0)])
+        self.assertAlmostEqual(_ray_backarc_fraction(ray, self.ARC), 0.5)
+
+    def test_asymmetric_single_crossing(self):
+        # Ray spans [-2, 6] on x-axis; 2/8 = 0.25 of its length is west (backarc).
+        ray = LineString([(-2.0, 0.0), (6.0, 0.0)])
+        self.assertAlmostEqual(_ray_backarc_fraction(ray, self.ARC), 0.25)
+
+    def test_reversing_ray_preserves_fraction(self):
+        # Reversing hypocenter and site must not change the backarc portion.
+        ray = LineString([(-2.0, 0.0), (6.0, 0.0)])
+        reversed_ray = LineString(list(ray.coords)[::-1])
+        self.assertAlmostEqual(
+            _ray_backarc_fraction(ray, self.ARC),
+            _ray_backarc_fraction(reversed_ray, self.ARC))
 
 
 class BahrampouriEtAl2021IAAscTestCase(BaseGSIMTestCase):
