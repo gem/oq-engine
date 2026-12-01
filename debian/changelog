@@ -1,3 +1,8 @@
+  [Christopher Brooks]
+  * Fixed volcanic path tracing unit issues (mixing decimal degrees and km
+    and non-rigorous boundary conditions) in bahrampouriEtAl2021. Added some
+    unit tests and updated against the published erratum on this GMM.
+
   [Christopher Brooks, Michele Simionato]
   * Fix a boundary condition bug in HongGoda2007 site term by
     instead importing the already used AtkinsonBoore2006 site

@@ -18,10 +18,9 @@
 
 
 """
-Module exports :class:`bahrampouriEtAl2021IA`,
-class:`bahrampouriEtAl2021Asc`,
-class:`bahrampouriEtAl2021SSlab`,
-class:`bahrampouriEtAl2021SInter`,
+Module exports :class:`BahrampouriEtAl2021Asc`,
+:class:`BahrampouriEtAl2021SInter`,
+:class:`BahrampouriEtAl2021SSlab`.
 """
 import numpy as np
 import shapely
@@ -30,22 +29,34 @@ from shapely.geometry import LineString
 from openquake.hazardlib.gsim.base import GMPE, CoeffsTable
 from openquake.hazardlib import const
 from openquake.hazardlib.imt import IA
-
+from openquake.hazardlib.geo.utils import OrthographicProjection
 
 
 # coordinates from the author
-# Kyushu - VOLCANIC_FRONT
-kyushu = LineString([(127.067, 27.250), (128.983, 28.800), (130.217, 30.433),
-                     (130.817, 32.767), (131.600, 33.567), (131.850, 34.367)])
-# Honshu - VOLCANIC_FRONT
-honshu = LineString([(148.583, 45.417), (146.917, 44.450), (144.717, 43.683),
-                     (144.017, 43.600), (142.683, 43.500), (141.517, 43.400),
-                     (140.667, 42.050), (141.117, 41.267), (141.000, 40.450),
-                     (140.583, 39.033), (140.133, 37.733), (138.367, 36.600),
-                     (138.733, 35.383), (139.750, 33.133), (140.300, 30.483),
-                     (140.567, 28.317), (141.267, 25.417)])
-HONSHU_BUFFER = honshu.buffer(-3.0, single_sided=True)
-KYUSHU_BUFFER = kyushu.buffer(-3.0, single_sided=True)
+# Honshu/Hokkaido volcanic front, traversed north-to-south so that walking
+# along the polyline the right-hand side is west (backarc) and the left-hand
+# side is east (forearc) per the paper's Figure 5 and 'Discussion' section.
+HONSHU_LONLAT = np.array([
+    (148.583, 45.417), (146.917, 44.450), (144.717, 43.683),
+    (144.017, 43.600), (142.683, 43.500), (141.517, 43.400),
+    (140.667, 42.050), (141.117, 41.267), (141.000, 40.450),
+    (140.583, 39.033), (140.133, 37.733), (138.367, 36.600),
+    (138.733, 35.383), (139.750, 33.133), (140.300, 30.483),
+    (140.567, 28.317), (141.267, 25.417)])
+# Kyushu volcanic front; enters only via the crossing dummy Ck.
+KYUSHU_LONLAT = np.array([
+    (127.067, 27.250), (128.983, 28.800), (130.217, 30.433),
+    (130.817, 32.767), (131.600, 33.567), (131.850, 34.367)])
+
+# Project the volcanic fronts to a local km frame once at module load so
+# shapely planar operations produce km-consistent results. ctx.rrup is used
+# as-is; the projection is only for classifying path sides and locating
+# crossings of the hypocenter-to-site ray on the arcs.
+_ALL_LONLAT = np.vstack([HONSHU_LONLAT, KYUSHU_LONLAT])
+_PROJ = OrthographicProjection.from_(_ALL_LONLAT[:, 0], _ALL_LONLAT[:, 1])
+_HONSHU_PTS = _PROJ(HONSHU_LONLAT[:, 0], HONSHU_LONLAT[:, 1]).T
+HONSHU_KM = LineString(_HONSHU_PTS)
+KYUSHU_KM = LineString(_PROJ(KYUSHU_LONLAT[:, 0], KYUSHU_LONLAT[:, 1]).T)
 
 
 def _compute_magnitude(ctx, C, trt):
@@ -72,7 +83,6 @@ def _get_source_saturation_term(ctx, C):
     """
     Compute the near source saturation as described in Eq. 11
     """
-    h = np.zeros_like(ctx.mag)
     h = (C['b9'] + C['b10'] * (ctx.mag - C['b7']) +
          C['b11'] * (ctx.mag - C['b7'])**2 +
          C['b12'] * (ctx.mag - C['b7'])**3)
@@ -85,73 +95,115 @@ def _get_source_saturation_term(ctx, C):
 
 def _get_site_term(ctx, C):
     """
-    compute site scaling as described in Eq.12
-    Fsite = c1*ln(vs30)
+    Compute the linear site term Fsite = c1 * ln(Vs30) per Eq. 12.
     """
     fsite = C['c1'] * np.log(ctx.vs30)
     return fsite
 
 
 def _get_stddevs(C):
-
+    """
+    Return (sigma, tau, phi) with the within-event term built as
+    phi = sqrt(phi_ss**2 + phi_s2s**2); sigma is read directly from Table 1
+    and tau is the between-event term (Eq. 4).
+    """
     sig = C['sig']
     tau = C['tau']
     phi = np.sqrt(C['phi_ss']**2 + C['phi_s2s']**2)
     return sig, tau, phi
 
 
-def _check_cm_ck(kyushu, honshu, ctx):
+def _side_of_polyline(line_pts, pts):
     """
-    To check if the source to site path crosses either of the volcanic regions.
-    - Cm is 1 if the path from the source to the site crosses the volcanic
-        front in Honshu and Hokkaido and 0 otherwise;
-    - CK is 1 if the path from the source to the site crosses the volcanic
-        front in Kyushu and 0 otherwise;
-    - There is a possibility that the path may not cross either of the volcanic
-        fronts. In such cases, these coefficients are taken as 0.
+    Return +1 if each point lies to the left of the directed polyline (walking
+    from the first vertex to the last), -1 if to the right. Side is defined
+    by the polyline segment nearest to the point.
     """
-    coords = np.stack((np.column_stack((ctx.hypo_lon, ctx.hypo_lat)),
-                       np.column_stack((ctx.lon, ctx.lat))), axis=1)
-    paths = shapely.linestrings(coords)
-    ck = shapely.crosses(kyushu, paths).astype(int)
-    cm = shapely.crosses(honshu, paths).astype(int)
-    return cm, ck
+    ax, ay = line_pts[:-1, 0], line_pts[:-1, 1]
+    bx, by = line_pts[1:, 0], line_pts[1:, 1]
+    dx, dy = bx - ax, by - ay
+    den = dx * dx + dy * dy
+    px = pts[:, 0:1]
+    py = pts[:, 1:2]
+    apx = px - ax[None, :]
+    apy = py - ay[None, :]
+    t = np.clip((apx * dx + apy * dy) / den, 0.0, 1.0)
+    ex = apx - t * dx
+    ey = apy - t * dy
+    nearest = np.argmin(ex * ex + ey * ey, axis=1)
+    idx = np.arange(len(pts))
+    cross = dx[nearest] * apy[idx, nearest] - dy[nearest] * apx[idx, nearest]
+    return np.where(cross >= 0, 1, -1)
+
+
+def _ray_backarc_fraction(ray, arc):
+    """
+    Fraction of ray length lying on the backarc side of ``arc`` (right of the
+    directed polyline). Each sub-segment between intersections is classified
+    using its midpoint, so tangential contacts do not spuriously change the
+    propagation region. Linear intersection pieces (ray exactly overlapping
+    the arc) are skipped rather than allocated. Assumes the ray crosses the
+    arc at least once; callers filter by ``shapely.crosses``.
+    """
+    arc_pts = np.asarray(arc.coords)
+    isect = ray.intersection(arc)
+    if isect.geom_type == 'Point':
+        points = [isect]
+    else:
+        points = [g for g in isect.geoms if g.geom_type == 'Point']
+    dists = sorted(ray.project(p) for p in points)
+    length = ray.length
+    breaks = [0.0] + list(dists) + [length]
+    total_back = 0.0
+    for a, b in zip(breaks[:-1], breaks[1:]):
+        mid = ray.interpolate(0.5 * (a + b))
+        side = _side_of_polyline(arc_pts, np.array([[mid.x, mid.y]]))[0]
+        if side < 0:
+            total_back += b - a
+    return total_back / length
 
 
 def _compute_volcanic_distances(ctx):
-    cm, ck = _check_cm_ck(kyushu, honshu, ctx)
     """
-    the buffer regions have been chosen in such a way that
-    the backarc of Honshu and forearc of Kyushu is calculated.
-    These buffer regions helps in understanding if a given site
-    belongs to the forearc or backarc of the volcanic front.
-    These buffer regions were arbitrarily chosen. There is scope
-    for improvement in the future when more information is made
-    available about the backarc and forearc of the volcanic fronts.
+    Return (Rrup_f, Rrup_b, Cm, Ck) per Bahrampouri et al. 2021.
+
+    Rrup_b (backarc) and Rrup_f (forearc) are the portions of Rrup lying in
+    each region, classified by the Honshu/Hokkaido volcanic front; they sum
+    to ctx.rrup. The split is computed on the horizontal hypocenter-to-site
+    ray and applied as a fraction of Rrup so that the per-km anelastic
+    coefficients b3b / b3f act on the full rupture-distance path length.
+    Non-crossing rays are classified by their midpoint, which is invariant
+    under reversing hypocenter and site and avoids the ambiguity of placing
+    either endpoint exactly on the arc. Cm and Ck are 1 if the horizontal
+    path crosses the Honshu/Hokkaido or Kyushu volcanic front respectively,
+    0 otherwise.
     """
-    points = shapely.points(ctx.lon, ctx.lat)
-    in_honshu = shapely.within(points, HONSHU_BUFFER)
-    in_kyushu = shapely.within(points, KYUSHU_BUFFER)
-    # A crossing takes precedence; otherwise classify sites in the buffers.
-    use_honshu = (cm != 0) | ((ck == 0) & in_honshu)
-    use_kyushu = ~use_honshu & ((ck != 0) | in_kyushu)
-    rrup_f = np.zeros(len(ctx))
-    rrup_b = np.zeros(len(ctx))
-    dst = shapely.distance(honshu, points[use_honshu])
-    back = in_honshu[use_honshu]
-    rrup_b[use_honshu] = np.where(back, dst, ctx.rrup[use_honshu] - dst)
-    rrup_f[use_honshu] = np.where(back, ctx.rrup[use_honshu] - dst, dst)
-    dst = shapely.distance(kyushu, points[use_kyushu])
-    fore = in_kyushu[use_kyushu]
-    rrup_f[use_kyushu] = np.where(fore, dst, ctx.rrup[use_kyushu] - dst)
-    rrup_b[use_kyushu] = np.where(fore, ctx.rrup[use_kyushu] - dst, dst)
+    hx, hy = _PROJ(ctx.hypo_lon, ctx.hypo_lat)
+    sx, sy = _PROJ(ctx.lon, ctx.lat)
+    ray_coords = np.stack((np.column_stack([hx, hy]),
+                           np.column_stack([sx, sy])), axis=1)
+    rays = shapely.linestrings(ray_coords)
+    cm = shapely.crosses(HONSHU_KM, rays).astype(int)
+    ck = shapely.crosses(KYUSHU_KM, rays).astype(int)
+    mid_side = _side_of_polyline(
+        _HONSHU_PTS, np.column_stack([0.5 * (hx + sx), 0.5 * (hy + sy)]))
+    on_back = (mid_side < 0).astype(float)
+    rrup_b = on_back * ctx.rrup
+    rrup_f = (1.0 - on_back) * ctx.rrup
+    for i in np.flatnonzero(cm):
+        f_back = _ray_backarc_fraction(rays[i], HONSHU_KM)
+        rrup_b[i] = f_back * ctx.rrup[i]
+        rrup_f[i] = (1.0 - f_back) * ctx.rrup[i]
     return rrup_f, rrup_b, cm, ck
 
 
 def _compute_distance(ctx, C, trt):
     """
-    f = forearc
-    b = backarc
+    Compute Fpath per Eq. 8 for ASC or Eq. 10 for subduction, combining the
+    magnitude-dependent saturation term, the forearc/backarc path portions
+    (Rrup_f, Rrup_b) and the volcanic-front crossing dummies (Cm, Ck).
+    The ``f`` and ``b`` suffixes on the local variables and the b3f / b3b
+    coefficients stand for forearc and backarc respectively.
     """
     rrup_f, rrup_b, cm, ck = _compute_volcanic_distances(ctx)
     sst = _get_source_saturation_term(ctx, C)
@@ -174,7 +226,8 @@ def _compute_distance(ctx, C, trt):
 
 def _get_arias_intensity_term(ctx, C, trt):
     """
-    Implementing Eq. 6
+    Compute the linear part of ln(Ia) per Eq. 6:
+    ln(Ia)_l = Fsource + Fpath + Fsite.
     """
     linear_term = (_compute_magnitude(ctx, C, trt) +
                    _compute_distance(ctx, C, trt) +
@@ -184,7 +237,8 @@ def _get_arias_intensity_term(ctx, C, trt):
 
 def _get_arias_intensity_second_term(ctx, C, linear_term):
     """
-    This is the second term in Eq. 5
+    Compute the second term of Eq. 5: the Vs30-dependent nonlinear site term
+    that is added to ln(Ia)_l to obtain the mean ln(Ia).
     """
     # the Vs30 is capped at 1100 m/s before computing the site factor
     t1 = np.exp(C['c3']*(np.minimum(ctx.vs30, 1100)-280))
@@ -208,25 +262,25 @@ class BahrampouriEtAl2021Asc(GMPE):
     #: Supported tectonic region type is active shallow crust
     DEFINED_FOR_TECTONIC_REGION_TYPE = const.TRT.ACTIVE_SHALLOW_CRUST
 
-    #: Supported intensity measure types are areas intensity
+    #: Supported intensity measure type is Arias intensity
     DEFINED_FOR_INTENSITY_MEASURE_TYPES = {IA}
 
     #: Supported intensity measure component is geometric mean
     DEFINED_FOR_INTENSITY_MEASURE_COMPONENT = const.IMC.GEOMETRIC_MEAN
 
-    #: Supported standard deviation types are inter-event, intra-event
-    #: and total, see paragraph "Equations for standard deviations", page
-    #: 1046.
+    #: Supported standard deviation types are inter-event, intra-event and
+    #: total (Eq. 4 and Table 1).
     DEFINED_FOR_STANDARD_DEVIATION_TYPES = {
         const.StdDev.TOTAL, const.StdDev.INTER_EVENT, const.StdDev.INTRA_EVENT}
 
     #: Required site parameters are Vs30 and coordinates of the site
     REQUIRES_SITES_PARAMETERS = {'lon', 'lat', 'vs30'}
 
-    #: Required rupture parameters are magnitude,ztor
+    #: Required rupture parameters are magnitude, Ztor and hypocentre
+    #: location (used for the forearc/backarc path split).
     REQUIRES_RUPTURE_PARAMETERS = {'mag', 'ztor', 'hypo_lon', 'hypo_lat'}
 
-    #: Required distance measures are rrup (see Table 2, page 1031).
+    #: Required distance measure is Rrup (closest distance to rupture).
     REQUIRES_DISTANCES = {'rrup'}
 
     def compute(self, ctx: np.recarray, imts, mean, sig, tau, phi):
@@ -239,13 +293,13 @@ class BahrampouriEtAl2021Asc(GMPE):
 
         for m, imt in enumerate(imts):
             C = self.COEFFS[imt]
-            # Implements mean model (equation 12)
+            # Mean ln(Ia) is Eq. 5 applied on top of the linear term Eq. 6.
             linear_term = _get_arias_intensity_term(ctx, C, trt)
             mean[m] = (linear_term +
                        _get_arias_intensity_second_term(ctx, C, linear_term))
             sig[m], tau[m], phi[m] = _get_stddevs(C)
 
-    #: For Ia, coefficients are taken from table 3
+    #: Ia coefficients from Table 1 of the paper
     COEFFS = CoeffsTable(sa_damping=5, table="""    IMT      a1     a2      a3    a4    a7     b1      b3b    b3f     b4m     b4k      b5    b6   b7   b8     b9    b10    b11     b12     b13   b14     c1      c2      c3    c4   phi_ss    tau    phi_s2s   sig
     ia    -4.2777 2.9352 -2.3986 7.0 0.7008 -2.8299 -0.0039 -0.0016 -0.6542 -0.2876 0.7497 0.43 5.744 7.744 0.7497 0.43 -0.0488 -0.08312 1.4147 0.235 -1.1076 -0.3607 -0.0077 0.35 0.761585 0.77617 0.840053 1.374096
     """)
@@ -261,28 +315,28 @@ class BahrampouriEtAl2021SInter(GMPE):
     Kik-net database'.
     """
 
-    #: Supported tectonic region type is SUBDUCTION INTERFACE, see title!
+    #: Supported tectonic region type is SUBDUCTION INTERFACE
     DEFINED_FOR_TECTONIC_REGION_TYPE = const.TRT.SUBDUCTION_INTERFACE
 
-    #: Supported intensity measure types are areas intensity
+    #: Supported intensity measure type is Arias intensity
     DEFINED_FOR_INTENSITY_MEASURE_TYPES = {IA}
 
     #: Supported intensity measure component is geometric mean
     DEFINED_FOR_INTENSITY_MEASURE_COMPONENT = const.IMC.GEOMETRIC_MEAN
 
-    #: Supported standard deviation types are inter-event, intra-event
-    #: and total, see paragraph "Equations for standard deviations", page
-    #: 1046.
+    #: Supported standard deviation types are inter-event, intra-event and
+    #: total (Eq. 4 and Table 1).
     DEFINED_FOR_STANDARD_DEVIATION_TYPES = {
         const.StdDev.TOTAL, const.StdDev.INTER_EVENT, const.StdDev.INTRA_EVENT}
 
     #: Required site parameters are Vs30 and coordinates of the site
     REQUIRES_SITES_PARAMETERS = {'lon', 'lat', 'vs30'}
 
-    #: Required rupture parameters are magnitude,ztor
+    #: Required rupture parameters are magnitude, Ztor and hypocentre
+    #: location (used for the forearc/backarc path split).
     REQUIRES_RUPTURE_PARAMETERS = {'mag', 'ztor', 'hypo_lon', 'hypo_lat'}
 
-    #: Required distance measures are rrup (see Table 2, page 1031).
+    #: Required distance measure is Rrup (closest distance to rupture).
     REQUIRES_DISTANCES = {'rrup'}
 
     def compute(self, ctx: np.recarray, imts, mean, sig, tau, phi):
@@ -294,13 +348,13 @@ class BahrampouriEtAl2021SInter(GMPE):
         trt = self.DEFINED_FOR_TECTONIC_REGION_TYPE
         for m, imt in enumerate(imts):
             C = self.COEFFS[imt]
-            # Implements mean model (equation 12)
+            # Mean ln(Ia) is Eq. 5 applied on top of the linear term Eq. 6.
             linear_term = _get_arias_intensity_term(ctx, C, trt)
             mean[m] = (linear_term +
                        _get_arias_intensity_second_term(ctx, C, linear_term))
             sig[m], tau[m], phi[m] = _get_stddevs(C)
 
-    #: For Ia, coefficients are taken from table 3
+    #: Ia coefficients from Table 1 of the paper
     COEFFS = CoeffsTable(sa_damping=5, table="""    IMT      a1      a2      a3   a4      a5     a6    a7      a8      b1      b2      b3b      b3f      b4m      b4k      b5      b6    b7      b8    b9      b10      b11      b12    b13     b14      c1      c2      c3      c4      phi_ss   tau     phi_s2s    sig
     ia    -0.6169  2.5269  1.531  6.5  -3.2923  7.5  0.5462  0.6249  -2.7534  -0.2816  -0.0044  -0.003  -1.2608  -0.2992  0.7497  0.43  5.744  7.744  0.7497  0.43  -0.0488  -0.08312  1.4147  0.235  -1.3763  -0.1003  -0.0069  0.356  0.73761  0.92179  1.12747  1.632469
     """)
@@ -316,28 +370,28 @@ class BahrampouriEtAl2021SSlab(GMPE):
     Kik-net database'.
     """
 
-    #: Supported tectonic region type is SUBDUCTION INTERSLAB, see title!
+    #: Supported tectonic region type is SUBDUCTION INTRASLAB
     DEFINED_FOR_TECTONIC_REGION_TYPE = const.TRT.SUBDUCTION_INTRASLAB
 
-    #: Supported intensity measure types are areas intensity
+    #: Supported intensity measure type is Arias intensity
     DEFINED_FOR_INTENSITY_MEASURE_TYPES = {IA}
 
     #: Supported intensity measure component is geometric mean
     DEFINED_FOR_INTENSITY_MEASURE_COMPONENT = const.IMC.GEOMETRIC_MEAN
 
-    #: Supported standard deviation types are inter-event, intra-event
-    #: and total, see paragraph "Equations for standard deviations", page
-    #: 1046.
+    #: Supported standard deviation types are inter-event, intra-event and
+    #: total (Eq. 4 and Table 1).
     DEFINED_FOR_STANDARD_DEVIATION_TYPES = {
         const.StdDev.TOTAL, const.StdDev.INTER_EVENT, const.StdDev.INTRA_EVENT}
 
     #: Required site parameters are Vs30 and coordinates of the site
     REQUIRES_SITES_PARAMETERS = {'lon', 'lat', 'vs30'}
 
-    #: Required rupture parameters are magnitude,ztor
+    #: Required rupture parameters are magnitude, Ztor and hypocentre
+    #: location (used for the forearc/backarc path split).
     REQUIRES_RUPTURE_PARAMETERS = {'mag', 'ztor', 'hypo_lon', 'hypo_lat'}
 
-    #: Required distance measures are rrup (see Table 2, page 1031).
+    #: Required distance measure is Rrup (closest distance to rupture).
     REQUIRES_DISTANCES = {'rrup'}
 
     def compute(self, ctx: np.recarray, imts, mean, sig, tau, phi):
@@ -349,13 +403,13 @@ class BahrampouriEtAl2021SSlab(GMPE):
         trt = self.DEFINED_FOR_TECTONIC_REGION_TYPE
         for m, imt in enumerate(imts):
             C = self.COEFFS[imt]
-            # Implements mean model (equation 12)
+            # Mean ln(Ia) is Eq. 5 applied on top of the linear term Eq. 6.
             linear_term = _get_arias_intensity_term(ctx, C, trt)
             mean[m] = (linear_term +
                        _get_arias_intensity_second_term(ctx, C, linear_term))
             sig[m], tau[m], phi[m] = _get_stddevs(C)
 
-    #: For Ia, coefficients are taken from table 3
+    #: Ia coefficients from Table 1 of the paper
     COEFFS = CoeffsTable(sa_damping=5, table="""    IMT      a1      a2      a3   a4      a5     a6    a7      a8      b1      b2      b3b      b3f      b4m      b4k      b5      b6    b7      b8    b9      b10      b11      b12    b13     b14      c1      c2      c3      c4      phi_ss   tau     phi_s2s    sig
     ia    -0.6169  2.5269  1.531  6.5  -3.2923  7.5  0.5462  0.6249  -2.7534  -0.2816  -0.0044  -0.003  -1.2608  -0.2992  0.7497  0.43  5.744  7.744  0.7497  0.43  -0.0488  -0.08312  1.4147  0.235  -1.3763  -0.1003  -0.0069  0.356  0.73761  0.92179  1.12747  1.632469
     """)

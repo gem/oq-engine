@@ -21,32 +21,33 @@ from openquake.hazardlib.gsim.bahrampouri_2021_duration import (
     BahrampouriEtAldm2021Asc, BahrampouriEtAldm2021SInter,
     BahrampouriEtAldm2021SSlab)
 
+
 # Discrepency percentages to be applied to all tests
-MEAN_DISCREP = 0.1
+MAX_DISCREP = 0.1
 
 
 class BahrampouriEtAl2021RSDTestCase(BaseGSIMTestCase):
     GSIM_CLASS = BahrampouriEtAldm2021Asc
     # File containing the results for the Mean
-    MEAN_FILE = "BMG20/BMG20_D_ASC_mean.csv"
+    MEAN_FILE = "BMG20/BMG20_D_ASC_MEAN.csv"
 
     def test_all(self):
-        self.check(self.MEAN_FILE, max_discrep_percentage=MEAN_DISCREP)
+        self.check(self.MEAN_FILE, max_discrep_percentage=MAX_DISCREP)
 
 
 class BahrampouriEtAl2021RSDInterTestCase(BaseGSIMTestCase):
     GSIM_CLASS = BahrampouriEtAldm2021SInter
     # File containing the results for the Mean
-    MEAN_FILE = "BMG20/BMG20_D_SInter_mean.csv"
+    MEAN_FILE = "BMG20/BMG20_D_SInter_MEAN.csv"
 
     def test_all(self):
-        self.check(self.MEAN_FILE, max_discrep_percentage=MEAN_DISCREP)
+        self.check(self.MEAN_FILE, max_discrep_percentage=MAX_DISCREP)
 
 
 class BahrampouriEtAl2021RSDSlabTestCase(BaseGSIMTestCase):
     GSIM_CLASS = BahrampouriEtAldm2021SSlab
     # File containing the results for the Mean
-    MEAN_FILE = "BMG20/BMG20_D_SSlab_mean.csv"
+    MEAN_FILE = "BMG20/BMG20_D_SSlab_MEAN.csv"
 
     def test_all(self):
-        self.check(self.MEAN_FILE, max_discrep_percentage=MEAN_DISCREP)
+        self.check(self.MEAN_FILE, max_discrep_percentage=MAX_DISCREP)
