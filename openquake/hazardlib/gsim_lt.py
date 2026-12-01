@@ -263,11 +263,15 @@ def write_data_files(files, digest=None):
         if not os.path.exists(fname):
             os.makedirs(os.path.dirname(fname), exist_ok=True)
             # A workflow TOML can run different calculations using the same
-            # GSIM in parallel. Give each process its own temporary file.
-            tmp = f'{fname}.{os.getpid()}'
-            with open(tmp, 'wb') as f:
-                f.write(_tobytes(data))
-            os.replace(tmp, fname)
+            # GSIM in parallel. Give each writer its own temporary file.
+            fd, tmp = tempfile.mkstemp(dir=os.path.dirname(fname))
+            try:
+                with os.fdopen(fd, 'wb') as f:
+                    f.write(_tobytes(data))
+                os.replace(tmp, fname)
+            finally:
+                if os.path.exists(tmp):
+                    os.unlink(tmp)
     return dirname
 
 
