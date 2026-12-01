@@ -24,11 +24,13 @@ from contextlib import closing
 import numpy
 import pytest
 from openquake.baselib import hdf5
-from openquake.commonlib import datastore, logs
+from openquake.commonlib import datastore, logs, readinput
 from openquake.calculators.base import check_site_ids
 from openquake.hazardlib.site import SiteCollection
+from openquake.qa_tests_data.scenario import case_33
 
 DATA = os.path.join(os.path.dirname(__file__), 'data')
+JOB_INI = os.path.join(os.path.dirname(case_33.__file__), 'job1.ini')
 
 
 def test_read_sitecol_with_parent(tmp_path):
@@ -65,6 +67,10 @@ def test_check_inherited_site_ids(tmp_path):
     child = datastore.DataStore(str(tmp_path / 'child.hdf5'), mode='w')
     with closing(parent), closing(child):
         child.parent = parent
+        # the site IDs of the GMFs are checked only for imported GMFs
+        oq = readinput.get_oqparam(JOB_INI)
+        oq.inputs['gmfs'] = ['gmfs.hdf5']
+        parent['oqparam'] = oq
         parent['sitecol'] = grid
         child['sitecol'] = grid.filtered([0])
         parent['gmf_data/sid'] = numpy.array([2], dtype='u4')

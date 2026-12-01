@@ -1233,21 +1233,20 @@ class HazardCalculator(BaseCalculator):
             complete.assoc(sm, dist, mode, station_sids=station_sids)
         self.sitecol = sitecol.select_sids(sitecol.sids)
 
-    # A single override can change the parameters without changing site IDs.
+    # Override vs30, z1pt0 and z2pt5. A single value is set on the complete
+    # site collection, keeping the site IDs; multiple values multiply the
+    # sites with vs30=-999, which get new site IDs
     def _override_vs30(self):
         oq = self.oqparam
         sites = self.sitecol
         values = oq.override_vs30
-        if ('gmfs' in oq.inputs and
-                oq.inputs['gmfs'][0].endswith('.hdf5')):
-            if len(values) != 1:
-                raise InvalidFile('HDF5 GMFs can only use a single '
-                                  'override_vs30 value')
+        if len(values) == 1:
             updated = sites.complete
             updated.add_col('vs30', site.site_param_dt['vs30'])
             updated.array['vs30'] = values[0]
-        elif len(values) == 1:
-            updated = sites.complete.multiply(values)
+        elif 'gmfs' in oq.inputs:
+            raise InvalidFile('GMFs from files can only use a single '
+                              'override_vs30 value')
         else:
             if len(sites) == 1:  # tested in classical/case_08
                 sites.array['vs30'] = -999
@@ -2078,8 +2077,9 @@ def check_site_ids(dstore):
     """
     Check the consistency of the site IDs in the datastore, including
     the datasets inherited from the parent, if any: the site collection
-    must satisfy SiteCollection.check, the GMF and station IDs must refer
-    to the complete collection, the asset IDs to the site collection.
+    must satisfy SiteCollection.check, the station IDs and the IDs of the
+    imported GMFs must refer to the complete collection, the asset IDs to
+    the site collection.
     Raise a ValueError at the first inconsistency.
     """
     try:
@@ -2090,7 +2090,13 @@ def check_site_ids(dstore):
         return
     sitecol.check()
     N = len(sitecol.complete)
-    for key in ('gmf_data/sid', 'station_data/site_id'):
+    # the GMFs computed by the engine take their site IDs from the site
+    # collection, so only the imported GMFs are checked, since reading
+    # all the site IDs can be expensive
+    keys = ['station_data/site_id']
+    if 'gmfs' in dstore['oqparam'].inputs:
+        keys.insert(0, 'gmf_data/sid')
+    for key in keys:
         sids = dstore.get(key, ())
         if len(sids) and any(sids[slc].max() >= N for slc in
                              general.gen_slices(0, len(sids), 1_000_000)):

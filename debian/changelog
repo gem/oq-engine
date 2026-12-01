@@ -1,4 +1,6 @@
   [Michele Simionato]
+  * A single `override_vs30` value does not change the `custom_site_id`
+    of the sites anymore; multiple values cannot be used with GMFs from files
   * A child calculation can use sites different from the sites of the
     parent only if the parent contains just ruptures
   * Internal: a filtered site collection is now stored together with its

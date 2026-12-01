@@ -583,9 +583,9 @@ class SiteCollection(object):
                      [b'E', b'DE', b'D', b'CD', b'C', b'BC', b'B', b'A']),
                  soil_values=F64([152, 213, 305, 442, 640, 914, 1500])):
         """
-        Multiply a site collection with the given vs30 values.
-        NB: if there are multiple values the sites with vs30 = -999. are
-        multiplied, otherwise the given value is applied to all sites.
+        Multiply the sites with vs30 = -999. by the given vs30 values,
+        adding the soil class to their custom_site_id; the other sites
+        are kept as they are. Return a new complete site collection.
         """
         classes = general.find_among(soil_classes, soil_values, vs30s)
         n = len(vs30s)
@@ -606,9 +606,8 @@ class SiteCollection(object):
         tot = sites_to_multiply * n + (N - sites_to_multiply)
         array = numpy.empty(tot, dt)
         j = 0
-        multi_vs30 = len(vs30s) > 1
         for i, orig_rec in enumerate(self.array):
-            if multi_vs30 and not ok[i]:  # do not multiply
+            if not ok[i]:  # do not multiply
                 rec = array[j]
                 for name in names:
                     if name == 'custom_site_id':
