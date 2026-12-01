@@ -19,12 +19,39 @@
 import re
 
 from django.conf import settings
+from django.contrib.auth import logout
 from django.http import HttpResponseForbidden
+from django.shortcuts import redirect
+from django.urls import reverse
 
 EXEMPT_URLS = [re.compile(settings.LOGIN_URL.lstrip('/'))]
 if hasattr(settings, 'LOGIN_EXEMPT_URLS'):
     EXEMPT_URLS += [re.compile(expr.lstrip('/')) for expr in
                     settings.LOGIN_EXEMPT_URLS]
+# views reachable with a password only, to register the second factor
+SETUP_VIEWS = ('two_factor:setup', 'two_factor:qr',
+               'two_factor:setup_complete', 'logout')
+
+
+def _check_second_factor(request, path):
+    # Called when REQUIRE_2FA is set and the user gave a valid password,
+    # but not a valid token. Returns None if the page can be served, or the
+    # response to send instead: users without a device can only register
+    # one; the others (who logged in without being asked for a token,
+    # e.g. because the device was registered in the meantime) must log in
+    # again. django_otp is an optional dependency, imported only if needed
+    from django.contrib.auth.views import redirect_to_login
+    from django_otp import user_has_device
+    if any(m.match(path) for m in EXEMPT_URLS):
+        return None
+    if path.startswith('v1/'):
+        return HttpResponseForbidden()
+    if user_has_device(request.user):
+        logout(request)
+        return redirect_to_login(request.get_full_path(), settings.LOGIN_URL)
+    if request.path_info in [reverse(view) for view in SETUP_VIEWS]:
+        return None
+    return redirect('two_factor:setup')
 
 
 class LoginRequiredMiddleware:
@@ -32,6 +59,8 @@ class LoginRequiredMiddleware:
     Middleware that requires a user to be authenticated to view any page other
     than LOGIN_URL. Exemptions to this requirement can be specified in
     settings via a list of regular expressions in LOGIN_EXEMPT_URLS.
+    When REQUIRE_2FA is set, the users must also have passed the second
+    factor (a TOTP or backup token).
 
     Requires authentication middleware and template context processors to be
     loaded. You'll get an error if they aren't.
@@ -66,6 +95,11 @@ class LoginRequiredMiddleware:
                     from django.contrib.auth.views import redirect_to_login
                     return redirect_to_login(
                         request.get_full_path(), settings.LOGIN_URL)
+        elif settings.REQUIRE_2FA and not request.user.is_verified():
+            response = _check_second_factor(
+                request, request.path_info.lstrip('/'))
+            if response is not None:
+                return response
 
         return self.get_response(request)
 

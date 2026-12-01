@@ -1,0 +1,23 @@
+{% extends "engine/base.html" %}
+{% comment %}
+  Layout of the two-factor authentication pages (django-two-factor-auth),
+  used when REQUIRE_2FA is set; the pages define the blocks title,
+  extra_media and content
+{% endcomment %}
+
+{% block main %}
+  {% block extra_media %}{% endblock %}
+  <div class="content-wrap">
+    <div class="container">
+      <div class="row">
+        <div id="oq-body-wrapper">
+          <div class="span12">
+            {% block content_wrapper %}
+              {% block content %}{% endblock %}
+            {% endblock %}
+          </div>
+        </div>
+      </div>
+    </div> <!-- /.container -->
+  </div>
+{% endblock main %}

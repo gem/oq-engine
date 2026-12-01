@@ -125,6 +125,10 @@ jobs:
           pip install -r requirements-impact-py311-linux64.txt
           OQ_APPLICATION_MODE=PUBLIC pytest -vx openquake/server/tests/test_public_mode.py
           OQ_APPLICATION_MODE=RESTRICTED pytest -vx openquake/server/tests/test_restricted_mode.py
+          # TODO: install the wheels from the wheelhouse instead of PyPI,
+          # once they are there (see REQUIRE_2FA in openquake/server/settings.py)
+          pip install django-two-factor-auth
+          OQ_APPLICATION_MODE=RESTRICTED OQ_REQUIRE_2FA=1 pytest -vx openquake/server/tests/test_restricted_mode_2fa.py
           OQ_APPLICATION_MODE=READ_ONLY pytest -vx openquake/server/tests/test_read_only_mode.py
           OQ_APPLICATION_MODE=IMPACT pytest -vx openquake/server/tests/test_impact_mode.py \
             openquake/server/tests/test_impact_mode_api_client.py

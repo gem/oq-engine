@@ -274,6 +274,13 @@ def ajax_login(request):
         `django.http.HttpRequest` object, containing mandatory parameters
         username and password required.
     """
+    if settings.REQUIRE_2FA:
+        # this login has no second factor, so the programmatic clients
+        # (QGIS plugin, oq postzip) are not supported in this case
+        return HttpResponse(
+            content='Two-factor authentication is required: please log in'
+            ' through the web interface', content_type='text/plain',
+            status=403)
     username = request.POST['username']
     password = request.POST['password']
     user = authenticate(request=request, username=username, password=password)

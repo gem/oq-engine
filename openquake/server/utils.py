@@ -155,6 +155,7 @@ def oq_server_context_processor(request):
         context['user_level'] = 2
 
     context['lockdown'] = settings.LOCKDOWN
+    context['require_2fa'] = settings.REQUIRE_2FA
 
     return context
 

@@ -1,0 +1,9 @@
+{% extends "two_factor/core/login.html" %}
+{% comment %}
+  The login page of the library, with the link to reset the password
+{% endcomment %}
+
+{% block 'backup_tokens' %}
+  {{ block.super }}
+  <p><a href="{% url 'reset_password' %}">Reset Password</a></p>
+{% endblock %}

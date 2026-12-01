@@ -169,6 +169,21 @@ MIDDLEWARE = (
 
 # Authentication is not enabled by default
 LOCKDOWN = False
+# Two-factor authentication (TOTP), meaningful only together with LOCKDOWN;
+# it is meant for services used only through the browser, since it
+# disables /accounts/ajax_login/ (used by the QGIS plugin and oq postzip)
+# TODO: it needs packages which are not yet in the wheelhouse
+# (https://wheelhouse.openquake.org/unified/) nor in the requirements-*.txt
+# files; they are all pure Python wheels (py3-none-any), so the same lines
+# can be added to all the requirements files:
+#   django_two_factor_auth-1.18.1-py3-none-any.whl
+#   django_otp-1.7.5-py3-none-any.whl
+#   django_formtools-2.7-py3-none-any.whl
+#   django_phonenumber_field-8.5.0-py3-none-any.whl
+#   qrcode-8.2-py3-none-any.whl
+# (django_phonenumber_field is required by django_two_factor_auth, even if
+# the phone methods are not used)
+REQUIRE_2FA = False
 # Forbid users to see other users outputs by default
 ACL_ON = True
 
@@ -371,6 +386,14 @@ APPLICATION_MODE = os.environ.get('OQ_APPLICATION_MODE', APPLICATION_MODE)
 if APPLICATION_MODE in ('RESTRICTED', 'AELO', 'IMPACT'):
     LOCKDOWN = True
 
+# NOTE: the OQ_REQUIRE_2FA environment variable, if defined, overrides
+# the setting specified in the local settings
+REQUIRE_2FA = env_flag('OQ_REQUIRE_2FA', REQUIRE_2FA)
+if REQUIRE_2FA and not LOCKDOWN:
+    raise ImproperlyConfigured(
+        'REQUIRE_2FA needs authentication to be enabled (LOCKDOWN = True'
+        ' or an APPLICATION_MODE among RESTRICTED, AELO and IMPACT)')
+
 if LOCKDOWN and TEST and '*' in ALLOWED_HOSTS:
     # the tests reach the WebUI on the local host
     ALLOWED_HOSTS = ['localhost', '127.0.0.1', 'testserver']
@@ -473,8 +496,13 @@ if LOCKDOWN:
         'django.contrib.sessions.middleware.SessionMiddleware',
         'django.contrib.messages.middleware.MessageMiddleware',
         'django.contrib.auth.middleware.AuthenticationMiddleware',
-        'openquake.server.middleware.LoginRequiredMiddleware',
     )
+    if REQUIRE_2FA:
+        # it adds user.is_verified(), so it must follow the
+        # AuthenticationMiddleware and precede the LoginRequiredMiddleware,
+        # which lets in only the users who passed the second factor
+        MIDDLEWARE += ('django_otp.middleware.OTPMiddleware',)
+    MIDDLEWARE += ('openquake.server.middleware.LoginRequiredMiddleware',)
 
     for app in ('django.contrib.auth',
                 'django.contrib.contenttypes',
@@ -485,6 +513,17 @@ if LOCKDOWN:
                 'openquake.server.announcements',):
         if app not in INSTALLED_APPS:
             INSTALLED_APPS += (app,)
+    if REQUIRE_2FA:
+        # NOTE: two_factor must precede its plugins (checked by Django);
+        # it also patches the admin login, redirecting it to LOGIN_URL
+        for app in ('two_factor', 'django_otp',
+                    'django_otp.plugins.otp_totp',
+                    'django_otp.plugins.otp_static'):
+            if app not in INSTALLED_APPS:
+                INSTALLED_APPS += (app,)
+        # the admin pages do not show the secret keys and the backup
+        # tokens of the users, but devices can still be removed there
+        OTP_ADMIN_HIDE_SENSITIVE_DATA = True
 
     LOGIN_REDIRECT_URL = f'{WEBUI_PATHPREFIX}/engine/'
     LOGOUT_REDIRECT_URL = f'{WEBUI_PATHPREFIX}/accounts/login/'

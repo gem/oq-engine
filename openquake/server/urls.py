@@ -117,15 +117,27 @@ if settings.APPLICATION_MODE != 'TOOLS_ONLY':
             assert os.path.isfile(registration_template_path), (
                 f'File not found: {registration_template_path}. You can create it'
                 ' from one of the available templates.')
+        if settings.REQUIRE_2FA:
+            # imported here since two_factor is an optional dependency
+            from two_factor import urls as two_factor_urls
+            from two_factor.views import LoginView as TwoFactorLoginView
+            login_view = TwoFactorLoginView.as_view(
+                extra_context={'application_mode': application_mode})
+            # NOTE: two_factor:disable is left out, since the second factor
+            # is mandatory; two_factor:login (account/login/) is kept since
+            # the library refers to it, but the LoginRequiredMiddleware
+            # redirects the anonymous users to accounts/login/
+            urlpatterns += [path('', include(
+                ([url for url in two_factor_urls.urlpatterns[0]
+                  if url.name != 'disable'], 'two_factor')))]
+        else:
+            login_view = LoginView.as_view(
+                template_name='account/login.html',
+                extra_context={'application_mode': application_mode})
         urlpatterns += [
             re_path(r'^admin/', admin.site.urls),
             re_path(r'^tagadmin/', tag_admin_site.urls),
-            re_path(r'accounts/login/$',
-                    LoginView.as_view(
-                        template_name='account/login.html',
-                        extra_context={'application_mode': application_mode},
-                    ),
-                    name="login"),
+            re_path(r'accounts/login/$', login_view, name="login"),
             re_path(r'^accounts/logout/$', LogoutView.as_view(
                 template_name='account/logout.html'), name="logout"),
             re_path(r'^accounts/ajax_login/$', views.ajax_login),
