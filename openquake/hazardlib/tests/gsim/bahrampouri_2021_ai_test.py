@@ -16,13 +16,117 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with OpenQuake. If not, see <http://www.gnu.org/licenses/>.
 
+import unittest
+
+import numpy as np
+
 from openquake.hazardlib.tests.gsim.utils import BaseGSIMTestCase
-from openquake.hazardlib.gsim.bahrampouri_2021 import BahrampouriEtAl2021Asc
-from openquake.hazardlib.gsim.bahrampouri_2021 import BahrampouriEtAl2021SInter
-from openquake.hazardlib.gsim.bahrampouri_2021 import BahrampouriEtAl2021SSlab
+from openquake.hazardlib.gsim.bahrampouri_2021 import (
+    BahrampouriEtAl2021Asc,
+    BahrampouriEtAl2021SInter,
+    BahrampouriEtAl2021SSlab,
+    _PROJ,
+    _compute_volcanic_distances,
+)
 
 # Discrepency percentages to be applied to all tests
 MEAN_DISCREP = 0.1
+
+
+class _Ctx:
+    """
+    Minimal duck-typed ctx accepted by _compute_volcanic_distances.
+    """
+
+    def __init__(self, hypo_lon, hypo_lat, lon, lat, rrup):
+        self.hypo_lon = np.asarray(hypo_lon, float)
+        self.hypo_lat = np.asarray(hypo_lat, float)
+        self.lon = np.asarray(lon, float)
+        self.lat = np.asarray(lat, float)
+        self.rrup = np.asarray(rrup, float)
+
+    def __len__(self):
+        return len(self.rrup)
+
+
+class VolcanicPathTracingTestCase(unittest.TestCase):
+    """
+    Unit tests for the forearc/backarc path split used by the Bahrampouri
+    et al. 2021 GMMs. Coordinates are picked so each case exercises one
+    geometric branch of :func:`_compute_volcanic_distances`.
+    """
+
+    def test_both_points_backarc_no_crossing(self):
+        # Source and site both well west of the Honshu arc (west of 138E).
+        ctx = _Ctx(hypo_lon=[135.0], hypo_lat=[35.0],
+                   lon=[130.0], lat=[33.5],
+                   rrup=[600.0])
+        rrup_f, rrup_b, cm, ck = _compute_volcanic_distances(ctx)
+        self.assertEqual(cm[0], 0)
+        self.assertAlmostEqual(rrup_f[0], 0.0, places=6)
+        self.assertGreater(rrup_b[0], 0.0)
+
+    def test_both_points_forearc_no_crossing(self):
+        # Source and site both east of the Honshu arc.
+        ctx = _Ctx(hypo_lon=[143.0], hypo_lat=[37.0],
+                   lon=[145.0], lat=[38.0],
+                   rrup=[200.0])
+        rrup_f, rrup_b, cm, ck = _compute_volcanic_distances(ctx)
+        self.assertEqual(cm[0], 0)
+        self.assertAlmostEqual(rrup_b[0], 0.0, places=6)
+        self.assertGreater(rrup_f[0], 0.0)
+
+    def test_path_crosses_honshu_front(self):
+        # Hypocenter east (forearc) and site west (backarc) of the arc at
+        # latitude ~38N; the ray crosses the Honshu front once.
+        ctx = _Ctx(hypo_lon=[144.0], hypo_lat=[38.0],
+                   lon=[138.0], lat=[37.0],
+                   rrup=[500.0])
+        rrup_f, rrup_b, cm, ck = _compute_volcanic_distances(ctx)
+        self.assertEqual(cm[0], 1)
+        self.assertGreater(rrup_f[0], 0.0)
+        self.assertGreater(rrup_b[0], 0.0)
+
+    def test_path_split_sums_to_horizontal_distance(self):
+        # When the path crosses the arc, Rrup_f + Rrup_b must equal the
+        # horizontal hypocenter-to-site distance.
+        ctx = _Ctx(hypo_lon=[147.0], hypo_lat=[43.5],
+                   lon=[140.0], lat=[41.0],
+                   rrup=[850.0])
+        rrup_f, rrup_b, cm, ck = _compute_volcanic_distances(ctx)
+        self.assertEqual(cm[0], 1)
+        # Horizontal hypo-to-site distance from the orthographic projection.
+        hx, hy = _PROJ(ctx.hypo_lon, ctx.hypo_lat)
+        sx, sy = _PROJ(ctx.lon, ctx.lat)
+        horiz = float(np.hypot(sx[0] - hx[0], sy[0] - hy[0]))
+        self.assertAlmostEqual(rrup_f[0] + rrup_b[0], horiz, places=3)
+
+    def test_kyushu_crossing_sets_ck(self):
+        # Path across the Kyushu arc near latitude 31N sets Ck=1.
+        ctx = _Ctx(hypo_lon=[127.5], hypo_lat=[31.5],
+                   lon=[131.0], lat=[32.0],
+                   rrup=[450.0])
+        rrup_f, rrup_b, cm, ck = _compute_volcanic_distances(ctx)
+        self.assertEqual(ck[0], 1)
+
+    def test_vectorized_matches_per_row(self):
+        # The vectorized call on N rows must match N independent one-row
+        # calls on the same inputs.
+        rng = np.random.default_rng(42)
+        n = 8
+        hypo_lon = rng.uniform(130.0, 147.0, n)
+        hypo_lat = rng.uniform(28.0, 44.0, n)
+        lon = rng.uniform(130.0, 147.0, n)
+        lat = rng.uniform(28.0, 44.0, n)
+        rrup = rng.uniform(50.0, 500.0, n)
+        batch = _compute_volcanic_distances(
+            _Ctx(hypo_lon, hypo_lat, lon, lat, rrup))
+        for i in range(n):
+            one = _compute_volcanic_distances(_Ctx(
+                hypo_lon[i:i+1], hypo_lat[i:i+1],
+                lon[i:i+1], lat[i:i+1], rrup[i:i+1]))
+            for j in range(4):
+                self.assertAlmostEqual(batch[j][i], one[j][0], places=6)
 
 
 class BahrampouriEtAl2021IAAscTestCase(BaseGSIMTestCase):
