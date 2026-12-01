@@ -262,7 +262,9 @@ def write_data_files(files, digest=None):
             raise ValueError(f'The data file {name} is outside {dirname}')
         if not os.path.exists(fname):
             os.makedirs(os.path.dirname(fname), exist_ok=True)
-            tmp = f'{fname}.{os.getpid()}'  # avoid clashes between processes
+            # A workflow TOML can run different calculations using the same
+            # GSIM in parallel. Give each process its own temporary file.
+            tmp = f'{fname}.{os.getpid()}'
             with open(tmp, 'wb') as f:
                 f.write(_tobytes(data))
             os.replace(tmp, fname)
