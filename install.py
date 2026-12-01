@@ -242,10 +242,7 @@ STANDALONE_APP_INFO = [
 # WARNING: don't touch the "]" alone just above: it is used by oq-builder:..build.sh
 #          script to identify the end of STANDALONE_APP_INFO
 
-WHEELHOUSE_URL = "https://wheelhouse.openquake.org/unified/"
 GEM_WHEELS_URL = "https://wheelhouse.openquake.org/gem261118/"
-URL_STANDALONE = "https://wheelhouse.openquake.org/py/standalone/post-inst/"
-
 
 def install_standalone(pycmd, apps=STANDALONE_APP_INFO):
     """Install the optional Django applications using the target Python."""
@@ -257,7 +254,6 @@ def install_standalone(pycmd, apps=STANDALONE_APP_INFO):
                 [pycmd, "-m", "pip", "install",
                  "--no-index", "--no-cache-dir",
                  "--find-links", GEM_WHEELS_URL,
-                 "--find-links", URL_STANDALONE,
                  app["pkg"] + app["ver"]])
             subprocess.check_call([pycmd, "-m", "pip", "check"])
         except subprocess.CalledProcessError:
@@ -546,16 +542,14 @@ def install_engine(inst, pycmd, version, noupgrade):
     if inst in (devel, devel_server):  # install from the local repo
         subprocess.check_call(
             [pycmd, "-m", "pip", "install", "--no-index", "--no-cache-dir",
-             "--find-links", GEM_WHEELS_URL,
-             "--find-links", URL_STANDALONE, "-e", CDIR + "[test]"])
+             "--find-links", GEM_WHEELS_URL, "-e", CDIR + "[test]"])
     elif version is None:  # install the stable version
         subprocess.check_call(
             [pycmd, "-m", "pip", "install",
              "--no-deps"] + upgrade + ["openquake.engine"])
         subprocess.check_call(
             [pycmd, "-m", "pip", "install", "--no-index", "--no-cache-dir",
-             "--find-links", GEM_WHEELS_URL,
-             "--find-links", URL_STANDALONE, "openquake.engine"])
+             "--find-links", GEM_WHEELS_URL, "openquake.engine"])
     elif re.match(r"\d+(\.\d+)+", version):  # install an official version
         # FIXME, missing dependencies management for this case!
         os.exit(1)

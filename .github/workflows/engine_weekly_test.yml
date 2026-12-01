@@ -380,14 +380,12 @@ jobs:
       - name: Server 'AELO' mode tests
         env:
           OQ_APPLICATION_MODE: AELO
-          WHEELHOUSE_URL: https://wheelhouse.openquake.org/unified/
           GEM_WHEELS_URL: https://wheelhouse.openquake.org/gem261118/
-          URL_STANDALONE: https://wheelhouse.openquake.org/py/standalone/post-inst/
 
         run: |
           source ~/openquake/bin/activate
 
-          pip install --no-index --no-cache-dir --find-links $WHEELHOUSE_URL --find-links $GEM_WHEELS_URL --find-links $URL_STANDALONE -e .[test,aelo]
+          pip install --no-index --no-cache-dir --find-links $GEM_WHEELS_URL -e .[test,aelo]
           oq engine --upgrade-db
           ./openquake/server/manage.py migrate
           ./openquake/server/manage.py loaddata openquake/server/fixtures/0001_cookie_consent_required_plus_hide_cookie_bar.json
@@ -424,9 +422,7 @@ jobs:
         env:
           BRANCH: ${{ github.event.inputs.git-ref }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          WHEELHOUSE_URL: https://wheelhouse.openquake.org/unified/
           GEM_WHEELS_URL: https://wheelhouse.openquake.org/gem261118/
-          URL_STANDALONE: https://wheelhouse.openquake.org/py/standalone/post-inst/
 
         run: |
           export PIP_DEFAULT_TIMEOUT=100
@@ -443,7 +439,7 @@ jobs:
           PY_VER=`echo py${{ matrix.python-version }} | tr -d .`
           echo $PY_VER
 
-          pip install --no-index --no-cache-dir --find-links $WHEELHOUSE_URL --find-links $GEM_WHEELS_URL --find-links $URL_STANDALONE -e .[test,impact]
+          pip install --no-index --no-cache-dir --find-links $GEM_WHEELS_URL -e .[test,impact]
 
       - name: Actualize 'impact' templates for email notifications
         run: |
