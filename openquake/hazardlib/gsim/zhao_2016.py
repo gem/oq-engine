@@ -521,8 +521,12 @@ def get_rvolcs(ctx, volc_pgns):
     Get total distance per travel path through anelastically attenuating
     volcanic zones (rvolc) as described within the Zhao et al. 2016 GMMs.
 
-    The total rvolc per path is capped at a minimum of 12 km (if any zone
-    is traversed) and a maximum of 80 km.
+    As within the paper, the total rvolc per path is capped at a minimum
+    of 12 km (if any zone is traversed) and a maximum of 80 km.
+
+    NOTE: The path is the horizontal projection of the site-to-closest-
+    rupture-point line (FIXED_DEPTH = 0), not the slant distance. This is
+    the authors' deliberate simplification (Zhao et al. 2016, p. 1556).
     """
     n_paths = len(ctx.lon)
     rvolc_per_path = np.zeros(n_paths)
