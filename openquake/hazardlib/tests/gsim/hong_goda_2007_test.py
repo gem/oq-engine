@@ -14,7 +14,8 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>
 
-from openquake.hazardlib.gsim.hong_goda_2007 import HongGoda2007
+import numpy as np
+from openquake.hazardlib.gsim.hong_goda_2007 import HongGoda2007, _get_bnl
 from openquake.hazardlib.tests.gsim.utils import BaseGSIMTestCase
 
 
@@ -27,6 +28,11 @@ class HongGoda2007TestCase(BaseGSIMTestCase):
     images in paper
     """
     GSIM_CLASS = HongGoda2007
+
+    def test_vs30_boundary(self):
+        coeffs = {'b1sa': -0.6, 'b2sa': -0.3}
+        result = _get_bnl(coeffs, np.array([179.999, 180., 180.001]))
+        np.testing.assert_allclose(result, [-0.6, -0.6, -0.6], atol=1e-5)
 
     def test_all(self):
         self.check("hg2007/HONG_GODA_2007_MEAN.csv",

@@ -88,7 +88,7 @@ def _get_bnl(C_AMP, vs30):
     if np.all(vs30 >= CONSTS["Vref"]):
         return bnl
     # Case 8a
-    bnl[vs30 < CONSTS["v1"]] = C_AMP["b1sa"]
+    bnl[vs30 <= CONSTS["v1"]] = C_AMP["b1sa"]
     # Cade 8b
     idx = np.logical_and(vs30 > CONSTS["v1"],
                          vs30 <= CONSTS["v2"])

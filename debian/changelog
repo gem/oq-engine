@@ -1,4 +1,5 @@
   [Michele Simionato]
+  * Fixed HongGoda2007 nonlinear site amplification at Vs30 = 180 m/s
   * Fixed the extraction of `losses_by_site` in rupture-based impact
     calculations, where the sites with assets are a subset of the grid
   * A child calculation can use sites different from the sites of the
