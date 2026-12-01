@@ -596,17 +596,18 @@ class DataStore(collections.abc.MutableMapping):
                 raise KeyError('No %r found in %s' % (key, self))
         return val
 
-    def read_sitecol(self, key='sitecol'):
+    def read_sitecol(self, used_for='sitecol'):
         """
-        Read the site collection for the datastore that owns `key`.
+        Read the site collection from the datastore that owns ``used_for``.
         A filtered collection is stored with its complete collection.
         """
-        if key not in self.hdf5 or 'sitecol' not in self.hdf5:
+        has_dataset = used_for in self.hdf5
+        if not has_dataset or 'sitecol' not in self.hdf5:
             if self.parent != ():
                 self.parent.open('r')
                 return self.parent.read_sitecol(
-                    key if key not in self.hdf5 else 'sitecol')
-            raise KeyError(key)
+                    used_for='sitecol' if has_dataset else used_for)
+            raise KeyError(used_for)
         return self.hdf5['sitecol']
 
     def store_sitecol(self, sitecol):

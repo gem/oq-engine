@@ -55,7 +55,7 @@ def test_read_sitecol_with_parent(tmp_path):
         numpy.testing.assert_equal(active.array, new_grid.array)
 
         # Inherited GMFs still use the parent's grid.
-        inherited = child.read_sitecol('gmf_data')
+        inherited = child.read_sitecol(used_for='gmf_data')
         numpy.testing.assert_equal(inherited.complete.array, grid.array)
 
 

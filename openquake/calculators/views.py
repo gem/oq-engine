@@ -1578,7 +1578,7 @@ def view_mean_perils(token, dstore):
     pdcols = dstore.get_attr('gmf_data', '__pdcolumns__').split()
     # FIXME
     perils = [col for col in pdcols[2:] if not col.startswith('gmv_')]
-    N = len(dstore.read_sitecol('gmf_data').complete)
+    N = len(dstore.read_sitecol(used_for='gmf_data').complete)
     sid = dstore['gmf_data/sid'][:]
     out = numpy.zeros(N, [(per, float) for per in perils])
     if oq.number_of_logic_tree_samples:

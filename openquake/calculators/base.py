@@ -2154,7 +2154,7 @@ def check_site_ids(dstore):
         sids = dstore.get(key, None)
         if sids is not None and len(sids):
             complete = (sitecol if group in dstore.hdf5 else
-                        dstore.read_sitecol(group)).complete
+                        dstore.read_sitecol(used_for=group)).complete
             for slc in general.gen_slices(0, len(sids), 1_000_000):
                 if sids[slc].max() >= len(complete):
                     errors.append(

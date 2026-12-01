@@ -1326,7 +1326,7 @@ def extract_gmf_scenario(dstore, what):
     eids = eids[ok]
     gmvs = dstore[f'gmf_data/{imt}'][ok]
     sids = dstore['gmf_data/sid'][ok]
-    complete = dstore.read_sitecol('gmf_data').complete
+    complete = dstore.read_sitecol(used_for='gmf_data').complete
     check_gmf_sites(dstore, sids, complete)
     N = len(complete)
     E = len(rlzs) // info['num_rlzs']
@@ -1344,7 +1344,7 @@ def extract_gmf_npz(dstore, what):
     qdict = parse(what)
     [eid] = qdict.get('event_id', [0])  # there must be a single event
     rlzi = dstore['events'][eid]['rlz_id']
-    complete = dstore.read_sitecol('gmf_data').complete
+    complete = dstore.read_sitecol(used_for='gmf_data').complete
     sites = get_sites(complete)
     n = len(sites)
     imt_list = dstore['gmf_data'].attrs['imts'].split()
@@ -1385,7 +1385,7 @@ def extract_relevant_gmfs(dstore, what):
 def extract_avg_gmf(dstore, what):
     qdict = parse(what)
     info = get_info(dstore)
-    sitecol = dstore.read_sitecol('avg_gmf')
+    sitecol = dstore.read_sitecol(used_for='avg_gmf')
     [imt] = qdict['imt']
     imti = info['imt'][imt]
     data = dstore['avg_gmf']
