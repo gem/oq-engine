@@ -16,7 +16,6 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with OpenQuake. If not, see <http://www.gnu.org/licenses/>.
 
-from contextlib import closing
 import os.path
 import logging
 import operator
@@ -326,7 +325,7 @@ def event_based_risk(gmf_df, oq, monitor):
     """
     # NB: the DataStore reads assetcol, events and crm from the parent
     # calculation, if they are not in the current one
-    with closing(datastore.read(monitor.filename)) as dstore:
+    with datastore.read(monitor.filename) as dstore:
         with monitor('reading crmodel', measuremem=True):
             crmodel = riskmodels.CompositeRiskModel.read(dstore, oq)
         xtypes = oq.xtypes

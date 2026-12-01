@@ -16,7 +16,6 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with OpenQuake. If not, see <http://www.gnu.org/licenses/>.
 
-from contextlib import closing
 import os
 import re
 import ast
@@ -1855,7 +1854,7 @@ class OqParam(valid.ParamSet):
         """
         if self.hazard_calculation_id and isinstance(
                 self.hazard_calculation_id, int):
-            with closing(datastore.read(self.hazard_calculation_id)) as ds:
+            with datastore.read(self.hazard_calculation_id) as ds:
                 self._parent = ds['oqparam']
             if not self.total_losses:
                 self.total_losses = self._parent.total_losses

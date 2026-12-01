@@ -16,7 +16,6 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with OpenQuake.  If not, see <http://www.gnu.org/licenses/>.
 
-from contextlib import closing
 import os
 import pathlib
 import unittest
@@ -198,7 +197,7 @@ def test_impact_shakemap():
     # site collection (SiteCollection.check)
     calc_id = dstore.calc_id
     dstore.close()
-    with closing(datastore.read(calc_id, mode='r+')) as ds:
+    with datastore.read(calc_id, mode='r+') as ds:
         ds.hdf5['sitecol/sids'][:] += 1000
         with pytest.raises(ValueError, match='do not match the stored site'):
             export(('gmf_data', 'csv'), ds)

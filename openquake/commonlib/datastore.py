@@ -143,7 +143,7 @@ def create_job_dstore(description='custom calculation', parent=(), ini=None):
     """
     :returns: <DataStore> and <LogContext> associated to the calculation
 
-    Use `closing(dstore)` to close the datastore on exit from a with block.
+    The datastore can be used in a `with` block, which closes it on exit.
     """
     if ini is not None:
         dic = ini
@@ -191,15 +191,15 @@ class DataStore(collections.abc.MutableMapping):
 
     Here is a minimal example of usage:
 
-    >>> from contextlib import closing
     >>> log, dstore = create_job_dstore()
-    >>> with closing(dstore), log:
+    >>> with dstore, log:
     ...     dstore['example'] = 42
     ...     print(dstore['example'][()])
     42
 
-    A with block restores the datastore's initial open or closed state.
-    Use ``closing(dstore)`` to close an open datastore on exit.
+    A with block closes the datastore on exit. When borrowing a datastore
+    from a caller, use ``with dstore.keep_open():`` to keep its original
+    open or closed state.
 
     When reading the items, the DataStore will return a generator. The
     items will be ordered lexicographically according to their name.
@@ -614,16 +614,19 @@ class DataStore(collections.abc.MutableMapping):
         del self.hdf5[key]
 
     def __enter__(self):
-        was_closed = self.hdf5 == ()
-        self.open(self.mode)
-        if not hasattr(self, '_context_states'):
-            self._context_states = []
-        self._context_states.append(was_closed)
-        return self
+        return self.open(self.mode)
 
     def __exit__(self, etype, exc, tb):
-        if self._context_states.pop():
-            self.close()
+        self.close()
+
+    @contextmanager
+    def keep_open(self):
+        """Open for this block, keeping a caller's open datastore open."""
+        if self.hdf5 == ():
+            with self:
+                yield self
+        else:
+            yield self
 
     def __getstate__(self):
         # make the datastore pickleable

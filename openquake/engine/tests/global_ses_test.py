@@ -16,7 +16,6 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with OpenQuake.  If not, see <http://www.gnu.org/licenses/>.
 
-from contextlib import closing
 import os
 import sys
 import shutil
@@ -50,8 +49,8 @@ def count_rups(dstore, model):
 
 def check(dstore, calcs):
     with hdf5.File(RUP_HDF5) as ds, \
-         closing(read(calcs[0])) as ds_EUR, \
-         closing(read(calcs[1])) as ds_MIE:
+         read(calcs[0]) as ds_EUR, \
+         read(calcs[1]) as ds_MIE:
 
         # count the ruptures outside the models
         mie_unknown = count_rups(ds_MIE, '???')
@@ -73,7 +72,7 @@ def setup_module():
         MOSAIC_DIR, 'rups.hdf5', 'EUR,MIE',
         number_of_logic_tree_samples='200')
 
-    with closing(read(os.path.join(MOSAIC_DIR, 'rups.hdf5'))) as parent:
+    with read(os.path.join(MOSAIC_DIR, 'rups.hdf5')) as parent:
         evs = parent['events'][:]
         assert evs.dtype.names == ('id', 'rup_id', 'rlz_id', 'year', 'ses_id')
         ae(evs['id'], numpy.arange(33965))  # sequential indices
@@ -150,7 +149,7 @@ def test_export_realizations_csv():
 
 def test_view_rlz():
     # the realization is shown for each model of the parent datastore
-    with closing(read(RUP_HDF5)) as dstore:
+    with read(RUP_HDF5) as dstore:
         arr = view('rlz:0', dstore)
     assert list(arr.dtype.names) == [
         'model', 'uncertainty_type', 'uvalue']
@@ -160,7 +159,7 @@ def test_view_rlz():
 
 def test_view_logic_tree():
     # the logic tree views show the rows of each model of the parent
-    with closing(read(RUP_HDF5)) as dstore:
+    with read(RUP_HDF5) as dstore:
         bsets = view('branchsets', dstore)
         branches = view('branches', dstore)
         sm_rlzs = view('sm_rlzs', dstore)
@@ -223,7 +222,7 @@ def check_reduced(fname):
 
 
 def teardown_module():
-    with closing(read(RUP_HDF5)) as dstore:
+    with read(RUP_HDF5) as dstore:
         occ_df = dstore.read_df('occ_by_trt_smr')
     assert list(occ_df.columns) == ['trt_smr', 'n_occ', 'name']
     # reduce a copy, since RUP_HDF5 is still open in the datastores

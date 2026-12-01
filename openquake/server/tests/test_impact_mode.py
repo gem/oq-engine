@@ -17,7 +17,6 @@
 # along with OpenQuake. If not, see <http://www.gnu.org/licenses/>.
 
 # NB: run these tests with OQ_APPLICATION_MODE=IMPACT,
-from contextlib import closing
 import time
 import os
 import sys
@@ -337,7 +336,7 @@ class ImpactModeTestCase(django.test.TransactionTestCase):
 
         job = logs.dbcmd('get_job', job_id)
         if 'make_impact_reports' in data:
-            with closing(datastore.read(job.ds_calc_dir + '.hdf5')) as ds:
+            with datastore.read(job.ds_calc_dir + '.hdf5') as ds:
                 impact_iso3_list = list(ds['impact'])
             self.assertGreater(len(impact_iso3_list), 0)
             impact_resources = self.get_json(

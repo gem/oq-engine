@@ -16,7 +16,6 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with OpenQuake. If not, see <http://www.gnu.org/licenses/>.
 
-from contextlib import closing
 import io
 import os
 import re
@@ -335,7 +334,7 @@ class RunShowExportTestCase(unittest.TestCase):
         assert job.description =='jobs.toml: test_workflow'
 
         # check aggexp_by
-        with closing(read(wf_id)) as dstore:
+        with read(wf_id) as dstore:
             print(dstore.read_df('aggexp-taxonomy'))
 
     def test_show_calc(self):
@@ -407,7 +406,7 @@ class CompareTestCase(unittest.TestCase):
         # comparing a calculation with itself, given by ID and by path
         ini = os.path.join(os.path.dirname(case_18.__file__), 'job.ini')
         [job] = run_jobs(create_jobs([ini]))
-        with closing(read(job.calc_id)) as ds:
+        with read(job.calc_id) as ds:
             path = ds.filename
         with tempfile.TemporaryDirectory() as tmp:
             copy = os.path.join(tmp, 'sparse_sids.hdf5')
@@ -679,7 +678,7 @@ Source Loss Table'''.splitlines())
         # sanity check on the performance views: make sure that the most
         # relevant information is stored (it can be lost due to a wrong
         # refactoring of the monitoring and it happened several times)
-        with closing(read(log.calc_id)) as dstore:
+        with read(log.calc_id) as dstore:
             perf = str(view('performance', dstore))
             self.assertIn('total event_based_risk', perf)
 

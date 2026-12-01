@@ -19,7 +19,6 @@
 """Engine: A collection of fundamental functions for initializing and running
 calculations."""
 
-from contextlib import closing
 import ast
 import copy
 import logging
@@ -377,7 +376,7 @@ def import_task_info(calc_id, name, dstore):
     """
     Import a task_info view into the workflow datastore
     """
-    with closing(datastore.read(calc_id)) as ds:
+    with datastore.read(calc_id) as ds:
         data = views.view('task_info', ds)
         if data is None:
             return
@@ -491,7 +490,7 @@ def run_workflow(workflow_toml, params, concurrent_jobs=None, nodes=1,
                    for s in dstore['success']],
                   dstore,
                   expected_failures=set())
-    with closing(dstore), wfjob:
+    with dstore, wfjob:
         t0 = time.time()
         failed = False
         for wf_no, wf in enumerate(wfjob.workflows):

@@ -17,7 +17,6 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with OpenQuake.  If not, see <http://www.gnu.org/licenses/>.
 
-from contextlib import closing
 import csv
 import os
 import logging
@@ -281,7 +280,7 @@ def main(grm_dir, wfp=False, action='build'):
         description += ' (only for WFP countries)'
     job, dstore = create_job_dstore(description=description)
     sample = os.environ.get('OQ_SAMPLE_ASSETS')
-    with closing(dstore), job:
+    with dstore, job:
         store_model_provenance(dstore, grm_dir)
         with mon:
             n_sites = build_site_model_gsims(grm_dir, dstore)

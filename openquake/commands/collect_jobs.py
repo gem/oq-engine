@@ -16,7 +16,6 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with OpenQuake. If not, see <http://www.gnu.org/licenses/>.
 
-from contextlib import closing
 import sys
 import time
 import numpy
@@ -33,7 +32,7 @@ def collect(job_ids, dstore):
     ntiles = len(job_ids)
     nsites = 0
     for tileno, job_id in enumerate(job_ids):
-        with closing(datastore.read(job_id)) as ds:
+        with datastore.read(job_id) as ds:
             arr = ds['sitecol'].array
             nsites += len(arr)
             fields = sorted(arr.dtype.names)
@@ -84,7 +83,7 @@ def main(job_ids: int, save=False):
             if save:
                 log, dstore = datastore.create_job_dstore(
                     '-'.join(map(str, job_ids)))
-                with closing(dstore), log:
+                with dstore, log:
                     collect(job_ids, dstore)
                     print('Saved result in', dstore.filename)
             break

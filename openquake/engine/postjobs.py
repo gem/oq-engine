@@ -21,7 +21,6 @@ Postprocessing operations collecting together the results of Global Risk Model
 calculations.
 """
 
-from contextlib import closing
 import os
 import ast
 import logging
@@ -65,7 +64,7 @@ def build_ses(dstore, calcs, out_file, may_fails=()):
 def export_csv(name, calc_id, out_types, may_fail):
     # export the CSV files associated to the output types
     allargs = []
-    with closing(datastore.read(calc_id)) as calc_ds:
+    with datastore.read(calc_id) as calc_ds:
         oq = calc_ds['oqparam']
         aggby = set()
         for agg in oq.aggregate_by:
@@ -161,7 +160,7 @@ def main(postjob: str, workflow_id: int, calc_id: int, arg: str):
     $ oq shell openquake.engine.postjobs import_outputs 319 330 '["hcurves"]'
     """
     postjob = globals()[postjob]
-    with closing(datastore.read(workflow_id, 'r+')) as dstore:
+    with datastore.read(workflow_id, 'r+') as dstore:
         args = [ast.literal_eval(a) for a in arg]
         postjob(dstore, [calc_id], *args)
 main.postjob = dict(help="name of the postjob operation",

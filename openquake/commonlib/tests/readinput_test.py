@@ -16,7 +16,6 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with OpenQuake. If not, see <http://www.gnu.org/licenses/>.
 
-from contextlib import closing
 import os
 import tempfile
 import unittest.mock as mock
@@ -642,7 +641,7 @@ class GetCompositeSourceModelTestCase(unittest.TestCase):
         raise unittest.SkipTest('Removed check on MAX_EXTENT')
         oq = readinput.get_oqparam('job.ini', case_21)
         _, h5 = datastore.create_job_dstore()
-        with closing(h5), mock.patch('logging.error') as error:
+        with h5, mock.patch('logging.error') as error:
             with mock.patch('openquake.hazardlib.geo.utils.MAX_EXTENT', 80):
                 readinput.get_composite_source_model(oq, h5)
                 os.remove(h5.filename)

@@ -3,7 +3,6 @@
 # python stress_cpy.py 64 && oq show performance
 # python stress_cpy.py 128 && oq show performance
 
-from contextlib import closing
 import sys
 import numpy
 import logging
@@ -24,7 +23,7 @@ if __name__ == '__main__':
     logging.basicConfig(level=logging.INFO)
     logging.info('Producing %d tasks', ct)
     log, dstore = create_job_dstore()
-    with closing(dstore), log:
+    with dstore, log:
         Starmap.apply(stress_cpu, (numpy.zeros(10_000),),
                       concurrent_tasks=ct, h5=dstore).reduce()
         logging.info('Performance info in %s', dstore.filename)

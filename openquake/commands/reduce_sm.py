@@ -16,7 +16,6 @@
 #
 # You should have received a copy of the GNU Affero General Public License
 # along with OpenQuake.  If not, see <http://www.gnu.org/licenses/>.
-from contextlib import closing
 import os
 import shutil
 import logging
@@ -77,7 +76,7 @@ def main(what):
         return reduce_to_one_source(what)
     if os.environ.get('OQ_DISTRIBUTE') not in ('no', 'processpool'):
         os.environ['OQ_DISTRIBUTE'] = 'processpool'
-    with closing(datastore.read(calc_id)) as dstore:
+    with datastore.read(calc_id) as dstore:
         oqparam = dstore['oqparam']
         info = dstore['source_info'][:]
     if oqparam.ps_grid_spacing:

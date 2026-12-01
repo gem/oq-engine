@@ -16,7 +16,6 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with OpenQuake.  If not, see <http://www.gnu.org/licenses/>.
 
-from contextlib import closing
 import os
 import time
 import logging
@@ -354,7 +353,7 @@ def main(exposures_xml, grm_dir='', wfp=False, sanity_check=False):
     field names like LONGITUDE, LATITUDE, etc
     """
     log, dstore = create_job_dstore()
-    with closing(dstore), log:
+    with dstore, log:
         store(exposures_xml, wfp, dstore, sanity_check)
     return dstore.filename
 

@@ -312,7 +312,7 @@ class DeltaRatesGetter(object):
         self.dstore = dstore
 
     def __call__(self, src_id):
-        with self.dstore:  # opened and closed here, if not already open
+        with self.dstore.keep_open():
             return self.dstore['delta_rates'][src_id]
 
 

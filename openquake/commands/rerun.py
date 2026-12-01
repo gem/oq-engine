@@ -16,7 +16,6 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with OpenQuake.  If not, see <http://www.gnu.org/licenses/>.
 
-from contextlib import closing
 import sys
 import traceback
 from pdb import post_mortem
@@ -32,7 +31,7 @@ def main(calc_id: int, calculation_mode=None, pdb=False):
     oq.hazard_calculation_id = calc_id
     oq._amplifier = None
     log, dstore = datastore.create_job_dstore(oq.description, parent)
-    with closing(dstore), log:
+    with dstore, log:
         calc = base.calculators(oq, log.calc_id)
         calc.sitecol = parent['sitecol']
         try:
