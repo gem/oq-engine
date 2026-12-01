@@ -29,6 +29,7 @@ from openquake.calculators.base import run_calc, expose_outputs
 from openquake.calculators.views import text_table
 from openquake.calculators.checkers import check, assert_close
 from openquake.calculators.export import export
+from openquake.calculators.extract import extract
 from openquake.engine import impact
 
 cd = pathlib.Path(__file__).parent
@@ -116,6 +117,14 @@ def test_impact(n):
                 assert [strip(f) for f in fnames] == [
                     'aggrisk-stats-ID_0.csv',
                     'aggrisk-stats-ID_2.csv']
+
+                # test losses_by_site, where the site IDs of the assets
+                # are site IDs of the grid, with gaps
+                ds = calc.datastore
+                sids = numpy.unique(ds['assetcol/array']['site_id'])
+                assert sids.max() >= len(ds['sitecol'])
+                df = extract(ds, 'losses_by_site')
+                assert len(df) == len(sids)
 
                 # [job.ini, exposure.xml, rupture.csv, ...]
                 fnames = check_export_job_zip(calc.datastore)

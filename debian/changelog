@@ -1,4 +1,6 @@
   [Jordan Goh]
+  * Fixed the extraction of `losses_by_site` in rupture-based impact
+    calculations, where the sites with assets are a subset of the grid
   * Allowed JMA intensity in scenario_damage calculations reading
     imported ground motion fields
 
