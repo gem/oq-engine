@@ -122,7 +122,7 @@ def _get_site_type_dummy_variables(ctx):
     ssb[(ctx.vs30 >= 360.0) & (ctx.vs30 < 800.0)] = 1.0
     # Class A; Vs30 > 800 m/s.
     ssa[ctx.vs30 >= 800.0] = 1.0
-    if ((ctx.vs30 > 180) & (ctx.vs30 < 360)).any():
+    if ((ctx.vs30 >= 180) & (ctx.vs30 < 360)).any():
         raise Exception(
             'GMPE does not consider site class C (Vs30 = 180-360 m/s)')
 
