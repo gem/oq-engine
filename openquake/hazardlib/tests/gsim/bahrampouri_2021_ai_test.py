@@ -36,7 +36,7 @@ MAX_DISCREP = 0.1
 
 class BahrampouriEtAl2021IAAscTestCase(BaseGSIMTestCase):
     GSIM_CLASS = BahrampouriEtAl2021Asc
-    MEAN_FILE = "BMG20/BMG20_AI_ASC_mean.csv"
+    MEAN_FILE = "BMG20/BMG20_AI_ASC_MEAN.csv"
     TOTAL_FILE = "BMG20/BMG20_AI_ASC_TOTAL.csv"
     INTRA_FILE = "BMG20/BMG20_AI_ASC_INTRA.csv"
 
@@ -47,7 +47,7 @@ class BahrampouriEtAl2021IAAscTestCase(BaseGSIMTestCase):
 
 class BahrampouriEtAl2021IAInterTestCase(BaseGSIMTestCase):
     GSIM_CLASS = BahrampouriEtAl2021SInter
-    MEAN_FILE = "BMG20/BMG20_AI_SInter_mean.csv"
+    MEAN_FILE = "BMG20/BMG20_AI_SInter_MEAN.csv"
     TOTAL_FILE = "BMG20/BMG20_AI_SInter_TOTAL.csv"
     INTRA_FILE = "BMG20/BMG20_AI_SInter_INTRA.csv"
 
@@ -58,7 +58,7 @@ class BahrampouriEtAl2021IAInterTestCase(BaseGSIMTestCase):
 
 class BahrampouriEtAl2021IATestSlabCase(BaseGSIMTestCase):
     GSIM_CLASS = BahrampouriEtAl2021SSlab
-    MEAN_FILE = "BMG20/BMG20_AI_SSlab_mean.csv"
+    MEAN_FILE = "BMG20/BMG20_AI_SSlab_MEAN.csv"
     TOTAL_FILE = "BMG20/BMG20_AI_SSlab_TOTAL.csv"
     INTRA_FILE = "BMG20/BMG20_AI_SSlab_INTRA.csv"
 
