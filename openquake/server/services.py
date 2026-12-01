@@ -16,6 +16,7 @@ import os
 import pickle
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -500,6 +501,16 @@ def calc_run(form):
     return logs.get_job_info(job_id)
 
 
+def is_local_host(host):
+    """
+    :param host: the host of a job, as stored in the database
+    :returns:
+        True if the job was started on this machine, or if its host is
+        unknown (jobs created by old versions of the engine)
+    """
+    return not host or host == socket.gethostname()
+
+
 def calc_abort(calc_id):
     """Abort a running calculation."""
     job = logs.dbcmd('get_job', calc_id)
@@ -507,6 +518,11 @@ def calc_abort(calc_id):
         return {'error': 'Unknown job %s' % calc_id}
     if job.status not in ('submitted', 'executing'):
         return {'error': 'Job %s is not running' % job.id}
+    if not is_local_host(job.host):
+        # the stored PID refers to a process of the other machine: here it
+        # could belong to an unrelated process, which must not be signalled
+        return {'error': 'Job %s runs on %s: it can be aborted only there, '
+                'with oq abort %s' % (job.id, job.host, job.id)}
     if job.pid:
         try:
             os.kill(job.pid, signal.SIGINT)

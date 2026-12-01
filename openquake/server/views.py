@@ -574,7 +574,8 @@ def calc_list(request, id=None):
             owner += '@' + host.split('.')[0]
         url = base_url + reverse('calc', args=[hc_id])
         abortable = False
-        if is_running:
+        # only the jobs of this machine can be aborted from the WebUI
+        if is_running and services.is_local_host(host):
             try:
                 if psutil.Process(pid).username() == process_username:
                     abortable = True
