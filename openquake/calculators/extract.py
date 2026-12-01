@@ -234,9 +234,14 @@ def _realizations_array(dstore, oq, path, full_lt):
     scenario = 'scenario' in oq.calculation_mode
     rlzs = full_lt.rlzs
     if scenario and len(full_lt.trts) == 1:  # only one TRT
-        gsims = encode(dstore.getitem(f'{path}/gsim_lt')['uncertainty'])
         if 'shakemap' in oq.inputs:
-            gsims = ["[FromShakeMap]"]
+            gsims = [b'[FromShakeMap]']
+        else:
+            gsim_lt = dstore.getitem(f'{path}/gsim_lt')
+            # Older datastores store the branches directly in gsim_lt.
+            if not hasattr(gsim_lt, 'dtype'):
+                gsim_lt = gsim_lt['branches']
+            gsims = encode(gsim_lt['uncertainty'])
         bplen = max(len(gsim) for gsim in gsims)  # list of bytes
     else:
         bpaths = encode(rlzs['branch_path'])  # list of bytes
