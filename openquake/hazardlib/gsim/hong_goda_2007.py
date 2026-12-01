@@ -20,10 +20,11 @@ Module exports :class:`HongGoda2007RotD100`
 """
 import numpy as np
 from openquake.hazardlib.gsim.base import GMPE, CoeffsTable
+from openquake.hazardlib.gsim.atkinson_boore_2006 import (
+    AtkinsonBoore2006, _compute_non_linear_slope, _compute_non_linear_term,
+    _get_site_amplification_linear)
 from openquake.hazardlib import const
 from openquake.hazardlib.imt import PGA, PGV, SA
-
-CONSTS = {"Vref": 760.0, "v1": 180.0, "v2": 300.0}
 
 
 def _compute_pga_rock(C_PGA, mag, rjb):
@@ -66,45 +67,12 @@ def _compute_magnitude_distance_term(C, rjb, mag):
 
 def _get_site_amplification(C_AMP, vs30, pga_rock):
     """
-    Gets the site amplification term based on equations 7 and 8 of
-    Atkinson & Boore (2006)
+    Gets the site amplification term using Atkinson & Boore (2006) eqs. 7-8,
+    imported from the AB06 GMPE module. pga_rock is in g (AB06 convention).
     """
-    # Get nonlinear term
-    bnl = _get_bnl(C_AMP, vs30)
-    #
-    f_nl_coeff = np.log(60.0 / 100.0) * np.ones_like(vs30)
-    idx = pga_rock > 60.0
-    f_nl_coeff[idx] = np.log(pga_rock[idx] / 100.0)
-    return np.log(np.exp(
-        C_AMP["blin"] * np.log(vs30 / CONSTS["Vref"]) + bnl * f_nl_coeff))
-
-
-def _get_bnl(C_AMP, vs30):
-    """
-    Gets the nonlinear term, given by equation 8 of Atkinson & Boore 2006
-    """
-    # Default case 8d
-    bnl = np.zeros_like(vs30)
-    if np.all(vs30 >= CONSTS["Vref"]):
-        return bnl
-    # Case 8a
-    bnl[vs30 < CONSTS["v1"]] = C_AMP["b1sa"]
-    # Cade 8b
-    idx = np.logical_and(vs30 > CONSTS["v1"],
-                         vs30 <= CONSTS["v2"])
-
-    if np.any(idx):
-        bnl[idx] = (C_AMP["b1sa"] - C_AMP["b2sa"]) *\
-            (np.log(vs30[idx] / CONSTS["v2"]) /
-             np.log(CONSTS["v1"] / CONSTS["v2"])) + C_AMP["b2sa"]
-    # Case 8c
-    idx = np.logical_and(vs30 > CONSTS["v2"],
-                         vs30 < CONSTS["Vref"])
-    if np.any(idx):
-        bnl[idx] = C_AMP["b2sa"] *\
-            np.log(vs30[idx] / CONSTS["Vref"]) /\
-            np.log(CONSTS["v2"] / CONSTS["Vref"])
-    return bnl
+    bnl = _compute_non_linear_slope(vs30, C_AMP)
+    return (_get_site_amplification_linear(vs30, C_AMP) +
+            _compute_non_linear_term(pga_rock, bnl))
 
 
 def _get_stddevs(C):
@@ -123,9 +91,9 @@ class HongGoda2007(GMPE):
 
     This is really an experimental GMPE in which the amplification term
     is taken directly from Atkinson & Boore (2006) rather than constrained
-    by the records themselves. There may exist a possible units issue as
-    the amplification function for AB2006 is in cm/s/s whereas the
-    GMPE here is given in g
+    by the records themselves. The site term is imported from the
+    AtkinsonBoore2006 GMPE module (BA08-smoothed nonlinear form, operating
+    on reference PGA in g).
     """
     #: The supported tectonic region type is active shallow crust
     DEFINED_FOR_TECTONIC_REGION_TYPE = const.TRT.ACTIVE_SHALLOW_CRUST
@@ -162,11 +130,11 @@ class HongGoda2007(GMPE):
         Implements equation 14 of Hong & Goda (2007)
         """
         C_PGA = self.COEFFS[PGA()]
-        # Gets the PGA on rock - need to convert from g to cm/s/s
-        pga_rock = _compute_pga_rock(C_PGA, ctx.mag, ctx.rjb) * 980.665
+        # PGA on rock in g (AB06 nonlinear site term expects pga4nl in g)
+        pga_rock = _compute_pga_rock(C_PGA, ctx.mag, ctx.rjb)
         for m, imt in enumerate(imts):
             C = self.COEFFS[imt]
-            C_AMP = self.COEFFS_AMP[imt]
+            C_AMP = AtkinsonBoore2006.COEFFS_SOIL_RESPONSE[imt]
 
             # Get the mean ground motion value
             mean[m] = (_compute_nonlinear_magnitude_term(C, ctx.mag) +
@@ -206,32 +174,4 @@ class HongGoda2007(GMPE):
     2.60   -0.747    0.909   -0.302   -0.655   -0.039   2.3   0.404   0.575   0.703
     2.80   -0.883    1.024   -0.259   -0.630   -0.045   2.2   0.414   0.584   0.716
     3.00   -0.955    1.027   -0.265   -0.677   -0.029   2.3   0.420   0.594   0.728
-    """)
-
-    COEFFS_AMP = CoeffsTable(sa_damping=5, table="""\
-    imt           blin       b1sa       b2sa
-    pgv       -0.60000   -0.49500   -0.06000
-    pga       -0.36100   -0.64100   -0.14400
-    0.02500   -0.33000   -0.62400   -0.11500
-    0.03125   -0.32200   -0.61800   -0.10800
-    0.04000   -0.31400   -0.60900   -0.10500
-    0.05000   -0.28600   -0.64300   -0.10500
-    0.06289   -0.24900   -0.64200   -0.10500
-    0.07937   -0.23200   -0.63700   -0.11700
-    0.10000   -0.25000   -0.59500   -0.13200
-    0.12500   -0.26000   -0.56000   -0.14000
-    0.15873   -0.28000   -0.52800   -0.18500
-    0.20000   -0.30600   -0.52100   -0.18500
-    0.25000   -0.39000   -0.51800   -0.16000
-    0.31250   -0.44500   -0.51300   -0.13000
-    0.40000   -0.50000   -0.50800   -0.09500
-    0.50000   -0.60000   -0.49500   -0.06000
-    0.62500   -0.67000   -0.48000   -0.03100
-    0.76923   -0.69000   -0.46500   -0.00200
-    1.00000   -0.70000   -0.44000    0.00000
-    1.58730   -0.72600   -0.39500    0.00000
-    2.00000   -0.73000   -0.37500    0.00000
-    3.12500   -0.74000   -0.33000    0.00000
-    4.00000   -0.74500   -0.31000    0.00000
-    5.00000   -0.75200   -0.30000    0.00000
     """)
