@@ -400,6 +400,9 @@ ShakeMap `grid.xml` values are now treated as medians. Previously they
 were treated as arithmetic means, causing an inappropriate mean-to-median
 conversion before generating ground-motion fields.
 
+Extracting `losses_by_site` no longer fails in rupture-based calculations,
+such as OQImpact runs, where some of the grid sites have no assets.
+
 # IT
 
 ## OQ commands

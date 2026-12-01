@@ -992,9 +992,10 @@ def impact_get_stations_from_usgs(request):
     station_data_issue = None
     if err:
         station_data_issue = err['error_msg']
-    response_data = dict(station_data_file=station_data_file,
-                         n_stations=n_stations,
-                         station_data_issue=station_data_issue)
+    # the browser sends the signed path back when launching the calculation
+    response_data = dict(
+        station_data_file=services.sign_usgs_file(station_data_file),
+        n_stations=n_stations, station_data_issue=station_data_issue)
     return JsonResponse(response_data)
 
 
@@ -1294,6 +1295,8 @@ def aelo_run(request):
         a `django.http.HttpRequest` object containing lon, lat, site_name,
         asce_version, site_class, vs30
     """
+    if get_user_level(request) == 0:
+        return HttpResponseForbidden()
     data = drop_email_file_path(request.POST.dict())
     data.update(
         username=utils.get_username(request),
