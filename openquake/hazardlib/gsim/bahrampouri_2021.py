@@ -139,12 +139,11 @@ def _side_of_polyline(line_pts, pts):
 def _ray_backarc_fraction(ray, arc):
     """
     Fraction of ray length lying on the backarc side of ``arc`` (right of the
-    directed polyline). Each sub-segment between arc crossings is classified
-    by the side of its midpoint against ``arc``, so a ray that only grazes a
-    vertex contributes zero backarc length. Linear intersection pieces (ray
-    exactly overlapping the arc) are skipped rather than allocated. Assumes
-    the ray crosses the arc at least once; callers filter by
-    ``shapely.crosses``.
+    directed polyline). Each sub-segment between intersections is classified
+    using its midpoint, so tangential contacts do not spuriously change the
+    propagation region. Linear intersection pieces (ray exactly overlapping
+    the arc) are skipped rather than allocated. Assumes the ray crosses the
+    arc at least once; callers filter by ``shapely.crosses``.
     """
     arc_pts = np.asarray(arc.coords)
     isect = ray.intersection(arc)

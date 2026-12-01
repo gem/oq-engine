@@ -142,12 +142,13 @@ class VolcanicPathsTestCase(unittest.TestCase):
             _ray_backarc_fraction(reversed_ray, self.ARC))
 
     def test_ray_multi_crossing_V_arc(self):
-        # V-shaped arc crossed twice: outer two sub-segments are backarc,
-        # middle one is forearc -> 3/6 = 0.5. Mirrors real Honshu cases
+        # V-arc crossed twice; asymmetric ray so a backarc/forearc label
+        # swap would change the result. Sub-segments 1.5 (backarc), 3
+        # (forearc), 0.5 (backarc) -> 2/5 = 0.4. Mirrors real Honshu cases
         # where a near-N-S ray threads the polyline's east-west wobbles.
         arc = LineString([(0.0, 10.0), (3.0, -10.0), (6.0, 10.0)])
-        ray = LineString([(0.0, 0.0), (6.0, 0.0)])
-        self.assertAlmostEqual(_ray_backarc_fraction(ray, arc), 0.5)
+        ray = LineString([(0.0, 0.0), (5.0, 0.0)])
+        self.assertAlmostEqual(_ray_backarc_fraction(ray, arc), 0.4)
 
 
 class BahrampouriEtAl2021IAAscTestCase(BaseGSIMTestCase):
