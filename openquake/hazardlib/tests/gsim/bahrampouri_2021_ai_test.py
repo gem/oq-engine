@@ -31,7 +31,36 @@ from openquake.hazardlib.gsim.bahrampouri_2021 import (
 )
 
 # Discrepency percentages to be applied to all tests
-MEAN_DISCREP = 0.1
+MAX_DISCREP = 0.1
+
+
+class BahrampouriEtAl2021IAAscTestCase(BaseGSIMTestCase):
+    GSIM_CLASS = BahrampouriEtAl2021Asc
+    MEAN_FILE = "BMG20/BMG20_AI_ASC_mean.csv"
+    TOTAL_FILE = "BMG20/BMG20_AI_ASC_TOTAL.csv"
+    INTRA_FILE = "BMG20/BMG20_AI_ASC_INTRA.csv"
+
+    def test_all(self):
+        self.check( self.MEAN_FILE, self.TOTAL_FILE,self.INTRA_FILE,  max_discrep_percentage=MAX_DISCREP)
+
+class BahrampouriEtAl2021IAInterTestCase(BaseGSIMTestCase):
+    GSIM_CLASS = BahrampouriEtAl2021SInter
+    MEAN_FILE = "BMG20/BMG20_AI_SInter_mean.csv"
+    TOTAL_FILE = "BMG20/BMG20_AI_SInter_TOTAL.csv"
+    INTRA_FILE = "BMG20/BMG20_AI_SInter_INTRA.csv"
+
+    def test_all(self):
+        self.check(self.MEAN_FILE, self.TOTAL_FILE, self.INTRA_FILE, max_discrep_percentage=MAX_DISCREP)
+
+class BahrampouriEtAl2021IATestSlabCase(BaseGSIMTestCase):
+    GSIM_CLASS = BahrampouriEtAl2021SSlab
+    MEAN_FILE = "BMG20/BMG20_AI_SSlab_mean.csv"
+    TOTAL_FILE = "BMG20/BMG20_AI_SSlab_TOTAL.csv"
+    INTRA_FILE = "BMG20/BMG20_AI_SSlab_INTRA.csv"
+
+    def test_all(self):
+        self.check(self.MEAN_FILE, self.TOTAL_FILE,self.INTRA_FILE,
+                   max_discrep_percentage=MAX_DISCREP)
 
 
 def _make_ctx(hypo_lon, hypo_lat, lon, lat, rrup):
@@ -149,34 +178,3 @@ class VolcanicPathsTestCase(unittest.TestCase):
         arc = LineString([(0.0, 10.0), (3.0, -10.0), (6.0, 10.0)])
         ray = LineString([(0.0, 0.0), (5.0, 0.0)])
         self.assertAlmostEqual(_ray_backarc_fraction(ray, arc), 0.4)
-
-
-class BahrampouriEtAl2021IAAscTestCase(BaseGSIMTestCase):
-    GSIM_CLASS = BahrampouriEtAl2021Asc
-    MEAN_FILE = "BMG20/BMG20_AI_ASC_mean.csv"
-    TOTAL_FILE = "BMG20/BMG20_AI_ASC_TOTAL.csv"
-    INTRA_FILE = "BMG20/BMG20_AI_ASC_INTRA.csv"
-
-    def test_all(self):
-        self.check( self.MEAN_FILE, self.TOTAL_FILE,self.INTRA_FILE,  max_discrep_percentage=MEAN_DISCREP)
-
-class BahrampouriEtAl2021IAInterTestCase(BaseGSIMTestCase):
-    GSIM_CLASS = BahrampouriEtAl2021SInter
-
-    MEAN_FILE = "BMG20/BMG20_AI_SInter_mean.csv"
-    TOTAL_FILE = "BMG20/BMG20_AI_SInter_TOTAL.csv"
-    INTRA_FILE = "BMG20/BMG20_AI_SInter_INTRA.csv"
-
-    def test_all(self):
-        self.check(self.MEAN_FILE, self.TOTAL_FILE, self.INTRA_FILE, max_discrep_percentage=MEAN_DISCREP)
-
-class BahrampouriEtAl2021IATestSlabCase(BaseGSIMTestCase):
-    GSIM_CLASS = BahrampouriEtAl2021SSlab
-
-    MEAN_FILE = "BMG20/BMG20_AI_SSlab_mean.csv"
-    TOTAL_FILE = "BMG20/BMG20_AI_SSlab_TOTAL.csv"
-    INTRA_FILE = "BMG20/BMG20_AI_SSlab_INTRA.csv"
-
-    def test_all(self):
-        self.check(self.MEAN_FILE, self.TOTAL_FILE,self.INTRA_FILE,
-                   max_discrep_percentage=MEAN_DISCREP)
