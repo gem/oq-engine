@@ -52,14 +52,11 @@ KYUSHU_LONLAT = np.array([
 # shapely planar operations produce km-consistent results. ctx.rrup is used
 # as-is; the projection is only for classifying path sides and locating
 # crossings of the hypocenter-to-site ray on the arcs.
-_PROJ = OrthographicProjection.from_(
-    np.concatenate([HONSHU_LONLAT[:, 0], KYUSHU_LONLAT[:, 0]]),
-    np.concatenate([HONSHU_LONLAT[:, 1], KYUSHU_LONLAT[:, 1]]))
-_hx, _hy = _PROJ(HONSHU_LONLAT[:, 0], HONSHU_LONLAT[:, 1])
-_kx, _ky = _PROJ(KYUSHU_LONLAT[:, 0], KYUSHU_LONLAT[:, 1])
-HONSHU_KM = LineString(np.column_stack([_hx, _hy]))
-KYUSHU_KM = LineString(np.column_stack([_kx, _ky]))
-_HONSHU_PTS = np.column_stack([_hx, _hy])
+_ALL_LONLAT = np.vstack([HONSHU_LONLAT, KYUSHU_LONLAT])
+_PROJ = OrthographicProjection.from_(_ALL_LONLAT[:, 0], _ALL_LONLAT[:, 1])
+_HONSHU_PTS = _PROJ(HONSHU_LONLAT[:, 0], HONSHU_LONLAT[:, 1]).T
+HONSHU_KM = LineString(_HONSHU_PTS)
+KYUSHU_KM = LineString(_PROJ(KYUSHU_LONLAT[:, 0], KYUSHU_LONLAT[:, 1]).T)
 
 
 def _compute_magnitude(ctx, C, trt):
