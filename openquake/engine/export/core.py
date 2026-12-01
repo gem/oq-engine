@@ -24,6 +24,7 @@ file formats."""
 import os
 import sys
 import traceback
+from contextlib import closing
 
 from openquake.calculators.export import export
 from openquake.commonlib import logs, datastore, __version__
@@ -57,7 +58,7 @@ def export_from_db(output_key, calc_id, datadir, target):
     """
     makedirs(target)
     export.from_db = True
-    with datastore.read(calc_id, datadir=datadir) as dstore:
+    with closing(datastore.read(calc_id, datadir=datadir)) as dstore:
         dstore.export_dir = target
         try:
             exported = export(output_key, dstore)
