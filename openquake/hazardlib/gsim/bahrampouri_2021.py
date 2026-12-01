@@ -316,7 +316,7 @@ class BahrampouriEtAl2021SInter(GMPE):
     Kik-net database'.
     """
 
-    #: Supported tectonic region type is SUBDUCTION INTERFACE, see title!
+    #: Supported tectonic region type is SUBDUCTION INTERFACE
     DEFINED_FOR_TECTONIC_REGION_TYPE = const.TRT.SUBDUCTION_INTERFACE
 
     #: Supported intensity measure type is Arias intensity
