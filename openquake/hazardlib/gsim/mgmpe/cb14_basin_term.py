@@ -72,10 +72,8 @@ class CB14BasinTerm(GMPE):
         self.gmpe = registry[gmpe_name](**kwargs)
         self.set_parameters()
 
-        # Need z2pt5 in req site params to ensure in ctx site col
-        if 'z2pt5' not in self.gmpe.REQUIRES_SITES_PARAMETERS:
-            self.REQUIRES_SITES_PARAMETERS = frozenset(
-                self.gmpe.REQUIRES_SITES_PARAMETERS | {'z2pt5'})
+        # Vs30 is needed to estimate missing z2pt5 values.
+        self.REQUIRES_SITES_PARAMETERS |= {'vs30', 'z2pt5'}
 
     def compute(self, ctx: np.recarray, imts, mean, sig, tau, phi):
         """

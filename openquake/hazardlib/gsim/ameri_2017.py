@@ -521,6 +521,7 @@ class AmeriEtAl2017RepiStressDrop(AmeriEtAl2017Repi):
     REQUIRES_RUPTURE_PARAMETERS = {'rake', 'mag'}
 
     def __init__(self, norm_stress_drop=1.1, adjustment_factor=1.0):
+        # AmeriEtAl2017Rjb.__init__ sets the stress drop and the factor
         super().__init__(adjustment_factor=adjustment_factor)
         self.norm_stress_drop = norm_stress_drop
 

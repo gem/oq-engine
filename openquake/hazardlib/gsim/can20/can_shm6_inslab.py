@@ -331,6 +331,7 @@ class CanadaSHM6_InSlab_ZhaoEtAl2006SSlabCascadia55(ZhaoEtAl2006SSlabCascadia):
     HYPO_DEPTH = 55.
 
     def __init__(self):
+        # ZhaoEtAl2006Asc.__init__ sets the basin term flags
         super().__init__()
         self.COEFFS_SSLAB = CoeffsTable_CanadaSHM6(self.COEFFS_SSLAB,
                                                    self.MAX_SA, self.MIN_SA,
@@ -435,7 +436,6 @@ class CanadaSHM6_InSlab_AtkinsonBoore2003SSlabCascadia55(
     HYPO_DEPTH = 55.
 
     def __init__(self):
-        super().__init__()
         self.COEFFS_SSLAB = CoeffsTable_CanadaSHM6(self.COEFFS_SSLAB,
                                                    self.MAX_SA, self.MIN_SA,
                                                    self.MAX_SA_EXTRAP,
@@ -561,7 +561,6 @@ class CanadaSHM6_InSlab_GarciaEtAl2005SSlab55(GarciaEtAl2005SSlab):
     HYPO_DEPTH = 55.
 
     def __init__(self):
-        super().__init__()
         # Need to use new CoeffsTable to be able to handle extrapolation
         self.COEFFS = CoeffsTable_CanadaSHM6(self.COEFFS, self.MAX_SA,
                                              self.MIN_SA, self.MAX_SA_EXTRAP,

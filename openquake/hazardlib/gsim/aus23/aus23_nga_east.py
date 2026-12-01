@@ -31,6 +31,7 @@ path = pathlib.Path(__file__).parent
 
 class NGAEastAUS2023GMPE(GMPETable):
     def __init__(self, table_relpath):
+        # GMPETable.__init__ reads the gmpe_table file
         super().__init__(gmpe_table=path / table_relpath)
 
 

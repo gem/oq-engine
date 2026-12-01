@@ -22,19 +22,6 @@ Swiss amplification modifiers and their site parameter requirements for
 
 import numpy as np
 
-from openquake.hazardlib.const import StdDev
-
-
-ADJUSTMENT_REQUIREMENTS = {
-    'apply_swiss_amplification': {
-        'gmpe_sites': frozenset(['amplfactor']),
-    },
-    'apply_swiss_site_specific_amplification_sa': {
-        'requires_gmpe_stddev': StdDev.INTER_EVENT,
-    },
-}
-
-
 # These are natural-log amplification and uncertainty columns, not rock-model
 # coefficients. Register new period columns in site.py before adding them here.
 SWISS_SITE_SPECIFIC_FIELDS = {
@@ -72,27 +59,18 @@ def _swiss_site_specific_fields(imt, periods):
     return SWISS_SITE_SPECIFIC_FIELDS[imt.period]
 
 
-def get_site_parameters(params):
+def prepare_site_specific(**options):
     """
-    Validate Swiss modifier options and return selected site columns.
+    Return validated Swiss modifier options and their site columns.
     """
-    # Only the new modifier advertises its selected correction columns.
-    # Do not extend the legacy Swiss context requirements or mutate the
-    # caller's options: nested kwargs also determine the GSIM's TOML
-    # identity.
-    name = 'apply_swiss_site_specific_amplification_sa'
-    if name not in params:
-        return set()
-    options = params[name]
-    if not isinstance(options, dict) or set(options) - {'periods'}:
+    # The selected correction columns are known before loading the site CSV.
+    if set(options) - {'periods'}:
         raise ValueError('Swiss site-specific options only accept periods')
-    if 'apply_swiss_amplification_sa' in params:
-        raise ValueError('Swiss and Swiss site-specific SA amplification '
-                         'cannot be applied together')
     periods = _swiss_site_specific_periods(
         options.get('periods', SWISS_SITE_SPECIFIC_PERIODS))
-    return {field for period in periods
-            for field in SWISS_SITE_SPECIFIC_FIELDS[period]}
+    fields = tuple(field for period in periods
+                   for field in SWISS_SITE_SPECIFIC_FIELDS[period])
+    return dict(periods=periods), fields
 
 
 def _check_stddevs(**stddevs):

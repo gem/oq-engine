@@ -1,5 +1,14 @@
   [Michele Simionato]
   * Internal: the data files of the GSIMs are stored as datasets
+  * Internal: declare ModifiableGMPE adjustments and their requirements
+    in one place and use GSIM metadata for context and IMT validation
+  * Fixed Al Atik quantile options in ModifiableGMPE
+  * Fixed ModifiableGMPE total sigma adjustments to use tau for each site
+  * Preserve ModifiableGMPE adjustment order and validate requirements in order
+  * Removed **kwargs for the GSIMs not needing generic parameters, so that
+    mispelled arguments raise clear error messages
+  * Faster AbrahamsonEtAl2014: the hanging wall tapers are computed once
+    for all the IMTs and only where they can be nonzero
   * Share ground-motion computations across compatible GSIM logic-tree branches
   * Reduced the data sent to the calibration subtasks
   * Require literal GSIM constructor options

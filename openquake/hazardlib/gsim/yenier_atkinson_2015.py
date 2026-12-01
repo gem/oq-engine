@@ -464,4 +464,5 @@ class YenierAtkinson2015ACME2019(YenierAtkinson2015BSSA):
         Initialize the CENA model with focal depth 10 km and required rake.
         """
         # Initialise using the super class
+        # YenierAtkinson2015BSSA.__init__ sets focal_depth and region
         super().__init__(focal_depth=10., region='CENA')

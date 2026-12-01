@@ -247,7 +247,6 @@ class Taherian2024Offshore(GMPE):
 
     def __init__(self):
         """Initialize with model path only"""
-        super().__init__()
         base_dir = os.path.dirname(__file__)
         self.session = PicklableInferenceSession(os.path.join(
             base_dir, "taherian_2024_data", "ANN_Portugal_rock.onnx"))

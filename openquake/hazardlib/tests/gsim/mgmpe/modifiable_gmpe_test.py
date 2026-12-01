@@ -16,6 +16,7 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with OpenQuake.  If not, see <http://www.gnu.org/licenses/>.
 import unittest
+from unittest.mock import patch
 import numpy as np
 
 from openquake.hazardlib import valid
@@ -73,6 +74,14 @@ class ModifiableGMPETest(unittest.TestCase):
         with self.assertRaises(ValueError):
             ModifiableGMPE(gmpe={'Campbell2003': {}},
                            set_between_epsilon={'epsilon_tau': 0.5})
+
+    def test_alatik_site_params(self):
+        base = valid.gsim('Campbell2003')
+        default = valid.modified_gsim(base, sigma_model_alatik2015={})
+        nonergodic = valid.modified_gsim(
+            base, sigma_model_alatik2015={'ergodic': False})
+        self.assertIn('vs30', default.REQUIRES_SITES_PARAMETERS)
+        self.assertNotIn('vs30', nonergodic.REQUIRES_SITES_PARAMETERS)
 
     def test_AkkarEtAlRjb2014(self):
         """
@@ -228,6 +237,109 @@ class ModifiableGMPETest(unittest.TestCase):
         aae(phi[MODI, 1], 0.66637846) # SA(0.2) - modified gmm
         aae(sig[ORIG, 1], 0.76757403) # Test total sigma for SA(0.2)
         aae(sig[MODI, 1], 0.76920081) # given recomputed after phi adj
+
+    def test_sigma_uses_tau_for_each_context_row(self):
+        base = valid.gsim('AbrahamsonEtAl2014')
+        modified = valid.modified_gsim(
+            base, set_total_std_as_tau_plus_delta={'delta': 0.45})
+        cmaker = simple_cmaker([base, modified], ['PGA'])
+        ctx = cmaker.new_ctx(3)
+        ctx.mag = [4.5, 5.5, 7.]
+        ctx.vs30 = 760.
+        ctx.rrup = ctx.rjb = 10.
+        ctx.z1pt0 = -999.
+        original = np.zeros((4, 1, len(ctx)))
+        adjusted = np.zeros_like(original)
+        base.compute(ctx, cmaker.imts, *original)
+        modified.compute(ctx, cmaker.imts, *adjusted)
+        self.assertGreater(np.ptp(original[2]), 0.)
+        aae(adjusted[1], np.sqrt(original[2]**2 + 0.45**2))
+        modified.compute(ctx[:1], cmaker.imts, *adjusted[:, :, :1])
+        aae(adjusted[1, :, :1], np.sqrt(original[2, :, :1]**2 + 0.45**2))
+
+    def test_requires_components_from_prior_adjustment(self):
+        base = valid.gsim('Campbell2003')
+        split = dict(with_betw_ratio=1.5)
+        epsilon = dict(epsilon_tau=0.5)
+        modified = valid.modified_gsim(
+            base, add_between_within_stds=split, set_between_epsilon=epsilon)
+        with self.assertRaisesRegex(ValueError, 'Inter event'):
+            valid.modified_gsim(base, set_between_epsilon=epsilon,
+                                add_between_within_stds=split)
+        cmaker = simple_cmaker([base, modified], ['PGA'])
+        ctx = cmaker.new_ctx(1)
+        ctx.mag, ctx.rrup = 6., 20.
+        mean, sigma, tau, phi = cmaker.get_mean_stds([ctx])
+        expected_tau = sigma[ORIG] / np.sqrt(1 + 1.5**2)
+        aae(mean[MODI], mean[ORIG] + 0.5 * expected_tau)
+        aae(tau[MODI], 0.)
+        aae(sigma[MODI], phi[MODI])
+
+    def test_conditional_adjustment_order_survives_toml_round_trip(self):
+        base = valid.gsim('AkkarEtAlRjb2014')
+        conditional = {'PGV': {'gmpe': {'AbrahamsonBhasin2020PGA': {}}}}
+        scale = dict(scaling_factor=2.)
+        before = valid.modified_gsim(
+            base, set_scale_median_scalar=scale, conditional_gmpe=conditional)
+        after = valid.modified_gsim(
+            base, conditional_gmpe=conditional, set_scale_median_scalar=scale)
+        cmaker = simple_cmaker([before, after], ['PGA', 'PGV'])
+        ctx = cmaker.new_ctx(1)
+        ctx.mag, ctx.vs30, ctx.rjb, ctx.rrup = 6., 450., 10., 10.
+        mean, sigma, tau, phi = cmaker.get_mean_stds([ctx])
+        aae(mean[1, 0], mean[0, 0])
+        aae(mean[1, 1], mean[0, 1] + np.log(2.))
+        restored = np.zeros((4, 2, 1))
+        valid.gsim(repr(after)).compute(ctx, cmaker.imts, *restored)
+        for values, expected in zip(restored, (mean, sigma, tau, phi)):
+            aae(values, expected[1])
+
+    def test_alatik_quantile_options(self):
+        base = valid.gsim('YenierAtkinson2015BSSA')
+        gsims = [valid.modified_gsim(base, sigma_model_alatik2015={
+            'ergodic': False, 'tau_quantile': q, 'phi_ss_quantile': q,
+            'phi_model': 'cena'}) for q in (0.1, 0.9)]
+        cmaker = simple_cmaker(gsims, ['PGA'])
+        ctx = cmaker.new_ctx(1)
+        ctx.mag, ctx.hypo_depth, ctx.vs30, ctx.rrup = 6., 10., 760., 10.
+        _, sigma, tau, phi = cmaker.get_mean_stds([ctx])
+        for values in (sigma, tau, phi):
+            self.assertGreater(values[1, 0, 0], values[0, 0, 0])
+
+    def test_ceus_with_conditional_pgv(self):
+        base = valid.gsim('AkkarEtAlRjb2014')
+        cond = {'PGV': {'gmpe': {'AbrahamsonBhasin2020PGA': {}}}}
+        site = dict(ref_vs30=3000., wimp=0.8)
+        ceus = valid.modified_gsim(base, ceus2020_site_term=site)
+        before = valid.modified_gsim(
+            base, ceus2020_site_term=site, conditional_gmpe=cond)
+        after = valid.modified_gsim(
+            base, conditional_gmpe=cond, ceus2020_site_term=site)
+        cmaker = simple_cmaker([ceus, before, after], ['PGA', 'PGV'])
+        ctx = cmaker.new_ctx(2)
+        ctx.mag, ctx.vs30, ctx.rjb, ctx.rrup = 6., [300., 500.], 10., 10.
+        with patch.object(after.gmpe, 'compute',
+                          wraps=after.gmpe.compute) as compute:
+            mean, sig, tau, phi = cmaker.get_mean_stds([ctx])
+        # One backbone call and one reference PGA call serve both IMTs.
+        backbone, reference = compute.call_args_list
+        aae(backbone.args[0].vs30, [760., 760.])
+        aae(reference.args[0].vs30, [3000., 3000.])
+        self.assertEqual(tuple(reference.args[1]), (PGA(),))
+        aae(ctx.vs30, [300., 500.])
+
+        # Conditioning overwrites an earlier site correction for PGV.
+        # A later correction must shift PGV by the standalone CEUS term.
+        rock = ctx.copy()
+        rock.vs30 = 760.
+        rock_stds = np.zeros((4, 2, len(ctx)))
+        base.compute(rock, cmaker.imts, *rock_stds)
+        correction = mean[0, 1] - rock_stds[0, 1]
+        self.assertTrue(np.all(np.abs(correction) > 0.01))
+        aae(mean[2, 1] - mean[1, 1], correction)
+        aae(mean[2, 0], mean[1, 0])
+        for values in (sig, tau, phi):
+            aae(values[2], values[1])
 
     def test_avg_gmpe_mgmpe(self):
         """

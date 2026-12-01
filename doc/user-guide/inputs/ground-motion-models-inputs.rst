@@ -251,6 +251,10 @@ but it is much simpler to use. An example is:
    [ModifiableGMPE.add_between_within_stds]
    with_betw_ratio = 1.5
 
+When you configure several modifiers, they run in the order listed. For a
+model that supplies only total sigma, list ``add_between_within_stds`` before
+``set_between_epsilon`` so the epsilon adjustment has between-event sigma.
+
 Period-dependent site corrections
 ---------------------------------
 

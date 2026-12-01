@@ -111,6 +111,26 @@ def fix_toml(v, basedir=''):
     return v
 
 
+def _ordered_sections(encoder, options, prefix=''):
+    # Emit each table and all its children before moving to the next sibling.
+    values, tables = encoder.dump_sections(options, prefix)
+    if prefix and (values or not tables):
+        yield f'[{prefix}]\n'
+    if values:
+        yield values
+    for name, table in tables.items():
+        section = f'{prefix}.{name}' if prefix else name
+        yield from _ordered_sections(encoder, table, section)
+
+
+def dump_gsim_toml(options):
+    """Serialize GSIM options with modifier tables in execution order."""
+    data = toml.dumps(options)
+    if 'ModifiableGMPE' in data:
+        data = ''.join(_ordered_sections(toml.TomlEncoder(), options))
+    return data.strip()
+
+
 # Convert filenames and NumPy values to their Python equivalents.
 def _normalize_option(value):
     if isinstance(value, pathlib.PurePath):
@@ -133,7 +153,8 @@ def get_central_key(gsim):
     Return a TOML representation of the central constructor options.
 
     Parameters following ``gsim, ctx, imts, mean_stds, adj`` in the
-    GSIM's ``apply_adj`` method are omitted from the key.
+    GSIM's ``apply_adj`` method and options in ``central_key_exclusions``
+    are omitted from the key.
     Constructor options are assumed to stay fixed after instantiation.
     The key is None for an ordinary compute method or a GSIM instance
     that disables sharing.
@@ -151,11 +172,12 @@ def get_central_key(gsim):
     apply_adj = getattr(type(gsim), 'apply_adj', None)
     if apply_adj is None:
         return None
-    exclusions = adjustment_options(apply_adj)
+    exclusions = (*adjustment_options(apply_adj),
+                  *getattr(gsim, 'central_key_exclusions', ()))
     if not getattr(gsim, 'share_central', True):
         return None
     options = tuple((name, value) for name, value in gsim.kwargs.items()
                     if name != 'weight' and name not in exclusions)
     options = dict(options)
     name = type(gsim).__name__
-    return toml.dumps({name: fix_toml(options, basedir=None)}).strip()
+    return dump_gsim_toml({name: fix_toml(options, basedir=None)})
