@@ -308,8 +308,7 @@ def _sextets(cmaker, src, sitecol, psdists):
     valid = {mag: dist for mag, dist in magdist.items() if dist > 0}
     if not valid:  # the source is irrelevant, no site is in range
         return
-    maxmag = max(valid)
-    maxdist = valid[maxmag]
+    maxdist = (max(valid.values()) if src.code == b'p' else valid[max(valid)])
     cdist = sitecol.get_cdist(src.location)
     # Reuse the rupture radii while handling this source; get_psdist is
     # called once per rupture and recomputing the whole vector is expensive.
@@ -355,14 +354,13 @@ def _sextets_single(cmaker, src, magdist, ks, sites):
             yield ks, m, mag, magdist[mag], pla, sites
 
 
-def pointsource_masks(src, cdist, psdist, maxdist, radius, fewsites):
+def pointsource_masks(src, cdist, psdist, maxdist, radius, fewsites, mags):
     """Return masks for full ruptures and for per-point means at the cutoff."""
     near = cdist <= src.pointsource_limit(psdist, maxdist, radius)[..., None]
     if fewsites:
         near[...] = near.any(axis=-1, keepdims=True)
     edge = src.code == b'p' and src.in_cutoff_band(
-        cdist, numpy.asarray(maxdist)[..., None],
-        numpy.asarray(radius)[..., None])
+        cdist, numpy.asarray(maxdist)[..., None], mags)
     return near, edge
 
 
@@ -391,7 +389,7 @@ def _sextets_multi(cmaker, src, magdist, ks, sites, cd, psdists, radii):
         # close sites use all the nodal planes/hypocenters
         meanpla = [rup.surface.array.reshape(-1, 3)]
         near, boundary = pointsource_masks(
-            src, cd, psdists, mdist, radii[m], cmaker.fewsites)
+            src, cd, psdists, mdist, radii[m], cmaker.fewsites, mag)
         # A site of band i is far for the distances before i and close
         # for the others.
         bands = len(ks) - near.sum(axis=0)

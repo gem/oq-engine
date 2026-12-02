@@ -547,16 +547,20 @@ class SourceFilter(object):
             return self._close_sids(lon, lat, dep, dist)
         else:  # source
             trt = src_or_rec.tectonic_region_type
+            collapsed = src_or_rec.code == b'p'
             if maxdist is None:
-                if hasattr(self.integration_distance, 'y'):  # interp1d
-                    maxdist = self.integration_distance.y[-1]
+                if hasattr(self.integration_distance, 'y'):
+                    distances = self.integration_distance.y
                 else:
-                    maxdist = getdefault(self.integration_distance, trt)[-1][1]
+                    distances = [dist for _, dist in getdefault(
+                        self.integration_distance, trt)]
+                maxdist = max(distances) if collapsed else distances[-1]
             loc = getattr(src_or_rec, 'location', None)
             if loc:
-                # special case for pointlike sources
+                # The cutoff bound requires a non-approximate KDTree query.
                 maxdist += src_or_rec.max_radius(maxdist)
-                return self._close_sids(loc.x, loc.y, loc.z, maxdist)
+                eps = 0. if collapsed else .001
+                return self._close_sids(loc.x, loc.y, loc.z, maxdist, eps)
             try:
                 bbox = self.get_enlarged_box(src_or_rec, maxdist)
             except FilteredAway:
@@ -566,11 +570,11 @@ class SourceFilter(object):
                 return self.sitecol.sids
             return self.sitecol.within_bbox(bbox)
 
-    def _close_sids(self, lon, lat, dep, dist):
+    def _close_sids(self, lon, lat, dep, dist, eps=.001):
         if not hasattr(self, 'kdt'):
             self.kdt = KDTree(self.sitecol.xyz)
         xyz = spherical_to_cartesian(lon, lat, dep)
-        ids = U32(self.kdt.query_ball_point(xyz, dist, eps=.001))
+        ids = U32(self.kdt.query_ball_point(xyz, dist, eps=eps))
         ids.sort()  # for cross-platform consistency
         return self.sitecol.sids[ids]  # works also for filtered sitecol
 

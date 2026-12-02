@@ -341,7 +341,7 @@ def _grid_site_selection(src, cmaker, srcfilter):
     valid = mdists > 0
     if not valid.any():
         return ()
-    mdist = mdists[valid][-1]
+    mdist = mdists[valid].max()
     radii = src._get_rupture_projection_radii(magd)
     cdist = nearby.get_cdist(src.location)
     keep = cdist <= mdist + src.max_radius(mdist, radii)
@@ -350,7 +350,7 @@ def _grid_site_selection(src, cmaker, srcfilter):
     fewsites = len(nearby.complete) <= cmaker.max_sites_disagg
     close, boundary = pointsource_masks(
         src, cdist[keep], cmaker.pointsource_distance, mdists[valid],
-        radii[valid], fewsites)
+        radii[valid], fewsites, mags[valid])
     mode = numpy.where(close, 1, 2 * boundary)
     return nearby.sids[keep], numpy.round(mags[valid], 3), mode
 

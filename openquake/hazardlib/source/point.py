@@ -18,6 +18,8 @@ Module :mod:`openquake.hazardlib.source.point` defines :class:`PointSource`.
 """
 import math
 import copy
+import pickle
+from functools import cached_property
 import numpy
 from openquake.baselib.general import AccumDict, Deduplicate
 from openquake.baselib.performance import compile
@@ -33,7 +35,8 @@ from openquake.hazardlib.source.base import ParametricSeismicSource, SourceParam
 from openquake.hazardlib.source.rupture import (
     ParametricProbabilisticRupture)
 from openquake.hazardlib.geo.utils import (
-    get_bounding_box, angular_mean, KM_TO_DEGREES, DEGREES_TO_RAD)
+    get_bounding_box, angular_mean, KM_TO_DEGREES, DEGREES_TO_RAD,
+    spherical_to_cartesian)
 from openquake.hazardlib.mfd.evenly_discretized import EvenlyDiscretizedMFD
 
 
@@ -303,11 +306,18 @@ class PointSource(ParametricSeismicSource):
         :returns: a dictionary mag -> list of arrays of shape (U, 3)
         """
         magd = [(r, mag) for mag, r in self.get_annual_occurrence_rates()]
+        planar = self._build_planars(magd, shift_hypo)
+        return {mag: [pla.reshape(-1, 3)]   # MND3
+                for (_rate, mag), pla in zip(magd, planar)}
+
+    # Build all magnitudes in one array so the cutoff check can use them
+    # directly, without splitting and reassembling the rupture geometries.
+    def _build_planars(self, magd, shift_hypo=False):
         hdd = numpy.array(self.hypocenter_distribution.data)
         clon, clat = self.location.x, self.location.y
         usd = self.upper_seismogenic_depth
         lsd = self.lower_seismogenic_depth
-        planin = self.get_planin()
+        planin = self.get_planin(magd)
         if isinstance(self.rupture_aspect_ratio, MagDepAspectRatio):
             # Get the mag-dependent aratio for each rup
             rar = numpy.array([[self.get_aspect_ratio(planin.mag[m, n])
@@ -319,11 +329,8 @@ class PointSource(ParametricSeismicSource):
         dip_fracs = (None if self.hypo_dip_fracs is None else
                      numpy.array([0.5 if f is None else f
                                   for f in self.hypo_dip_fracs]))
-        planar = build_planar(
+        return build_planar(
             planin, hdd, clon, clat, usd, lsd, rar, shift_hypo, dip_fracs)
-        dic = {mag: [pla.reshape(-1, 3)]   # MND3
-               for (_rate, mag), pla in zip(magd, planar)}
-        return dic
 
     def _gen_ruptures(self, shift_hypo=False, iruptures=False):
         magrate = dict(self.get_annual_occurrence_rates())
@@ -647,6 +654,7 @@ class CollapsedPointSource(PointSource):
     def _update_pointsources(self, pointsources):
         self.pdata = psources_to_pdata(pointsources, self.source_id)
         self.__dict__.pop('_rates', None)  # see get_annual_occurrence_rates
+        self.__dict__.pop('cutoff_radii', None)
         vars(self).update(calc_average(pointsources))
         self.location = Point(self.lon, self.lat, self.dep)
         self.nodal_plane_distribution = PMF(
@@ -659,11 +667,26 @@ class CollapsedPointSource(PointSource):
         """
         Include the cell extent in the source distance prefilter.
         """
-        return self.extent + super().max_radius(maxdist, radii)
+        return max(self.cutoff_radii.values())
 
-    def in_cutoff_band(self, cdist, maxdist, radius):
+    @cached_property
+    def cutoff_radii(self):
+        """Return the rupture reach from the cell location by magnitude."""
+        # Round the reference depth so that variants share the cache.
+        depth = round(self.dep, 3)
+        extent = self.extent * (1. + max(0., -depth) / geodetic.EARTH_RADIUS)
+        bounds = _rupture_reach(self, depth).copy()
+        for src in self.pointsources:
+            for mag, reach in _rupture_reach(src, depth).items():
+                bounds[mag] = max(bounds[mag], extent + reach)
+        return {mag: reach + .001 for mag, reach in bounds.items()}
+
+    def in_cutoff_band(self, cdist, maxdist, mags):
         """Find sites where a cell can straddle the integration cutoff."""
-        return numpy.abs(cdist - maxdist) <= self.extent + radius
+        bounds = self.cutoff_radii
+        reach = (bounds[mags] if numpy.ndim(mags) == 0 else
+                 numpy.array([bounds[mag] for mag in mags])[:, None])
+        return numpy.abs(cdist - maxdist) <= reach
 
     def count_ruptures(self):
         """
@@ -671,6 +694,51 @@ class CollapsedPointSource(PointSource):
         """
         return sum(src.num_ruptures
                    for src in pdata_to_psources(self.pdata))
+
+
+# Workers reuse the same point geometries across many MFD variants.
+_REACH_CACHE = {}
+
+
+def _rupture_reach(src, depth):
+    # Rates do not enter the geometry. Include the magnitude support.
+    mags = tuple(mag for mag, _ in src.get_annual_occurrence_rates())
+    ratio = src.rupture_aspect_ratio
+    if isinstance(ratio, MagDepAspectRatio):
+        ratio = tuple(src.get_aspect_ratio(mag) for mag in mags)
+    geometry = (
+        src.location.x, src.location.y, depth, src.upper_seismogenic_depth,
+        src.lower_seismogenic_depth,
+        pickle.dumps(src.magnitude_scaling_relationship), ratio, mags,
+        tuple((w, plane.strike, plane.dip, plane.rake)
+              for w, plane in src.nodal_plane_distribution.data),
+        tuple(src.hypocenter_distribution.data),
+        tuple(src.hypo_dip_fracs or ()), src.code)
+    try:
+        return _REACH_CACHE[geometry]
+    except KeyError:
+        pass
+    xyz = spherical_to_cartesian(src.location.x, src.location.y, depth)
+    variants = [src]
+    if src.code == POINT and src.count_nphc() > 1:
+        variants.append(src.mean_point())
+    radii = numpy.zeros(len(mags))
+    for variant in variants:
+        magd = [(0., mag) for mag in mags]  # weights come from the PMFs
+        blocks = variant._build_planars(magd).reshape(len(mags), -1, 3)
+        # Match project(): its rectangle uses the averaged side lengths.
+        origin = blocks.xyz[..., 0] - xyz
+        length = blocks.uv1 * blocks.wlr[..., 1, None]
+        width = blocks.uv2 * blocks.wlr[..., 0, None]
+        for corner in (origin, origin + length, origin + width,
+                       origin + length + width):
+            reach = numpy.linalg.norm(corner, axis=-1).max(axis=-1)
+            numpy.maximum(radii, reach, out=radii)
+    reaches = dict(zip(mags, radii))
+    if len(_REACH_CACHE) >= 8192:
+        _REACH_CACHE.clear()
+    _REACH_CACHE[geometry] = reaches
+    return reaches
 
 
 def _cps_key(src):

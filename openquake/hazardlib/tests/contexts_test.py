@@ -433,6 +433,27 @@ class PlanarDistancesTestCase(unittest.TestCase):
 
 
 class GriddedCutoffTestCase(unittest.TestCase):
+    def test_long_rupture_inside_cutoff(self):
+        points = [PointSource(
+            str(i), 'point', TRT.ACTIVE_SHALLOW_CRUST,
+            ArbitraryMFD([7.5], [rate]), 5., WC1994(), ratio,
+            PoissonTOM(50.), 0., lsd, Point(lon, lat),
+            PMF([(1., NodalPlane(90., dip, 0.))]), PMF([(1., depth)]))
+            for i, (lon, lat, rate, ratio, lsd, dip, depth) in enumerate([
+                (0., 0., .02, 1., 30., 45., 8.),
+                (.06, .01, .01, 4., 12., 90., 6.)])]
+        cell = CollapsedPointSource('cell', points)
+        location = cell.location.point_at(255., 0., 90.)
+        sites = SiteCollection([Site(location)])
+        cmaker = contexts.simple_cmaker(
+            [valid.gsim('ToroEtAl2002')], ['PGA'],
+            maximum_distance={'default': [(4., 200.), (9., 200.)]},
+            pointsource_distance={'default': 0.})
+        ungridded = cmaker.from_srcs(points, sites)
+        gridded = cmaker.from_srcs([cell], sites)
+        aac(gridded.occurrence_rate, ungridded.occurrence_rate)
+        aac(gridded.rrup, ungridded.rrup)
+
     def test_retains_point_inside_cutoff(self):
         # The site is within 200 km of the west point only. The cell's
         # centroid is beyond the cutoff, but the west point must survive.
