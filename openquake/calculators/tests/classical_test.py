@@ -26,8 +26,7 @@ from unittest import mock
 
 from openquake.baselib import parallel, general, config, hdf5, performance
 from openquake.baselib.general import decode, gettemp
-from openquake.hazardlib import (
-    InvalidFile, nrml, calc, rmap_maker)
+from openquake.hazardlib import InvalidFile, nrml, calc, rmap_maker
 from openquake.hazardlib.source.rupture import get_ruptures_aw
 from openquake.hazardlib.source_group import read_src_group
 from openquake.hazardlib.sourcewriter import write_source_model
@@ -50,7 +49,8 @@ from openquake.qa_tests_data.classical import (
     case_67, case_68, case_69, case_70, case_71, case_72, case_74, case_75,
     case_76, case_77, case_78, case_79, case_80, case_81, case_82, case_83,
     case_84, case_85, case_86, case_87, case_88, case_89, case_90, case_91,
-    case_92, case_93, case_94, case_95, case_96, case_97, case_98)
+    case_92, case_93, case_94, case_95, case_96, case_97, case_98
+    )
 
 ae = numpy.testing.assert_equal
 aac = numpy.testing.assert_allclose

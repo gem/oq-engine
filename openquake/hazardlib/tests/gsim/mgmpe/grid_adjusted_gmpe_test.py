@@ -564,9 +564,10 @@ class GridAdjustedGMPERealizationTest(unittest.TestCase):
             self.central_mean + 0.05,  # r=2
         ]).T  # shape (4, 3)
         self._write_fixture(self.rlz_hdf5, with_realizations=True)
-        # A legacy-style file WITHOUT the realizations stack
-        self.legacy_hdf5 = os.path.join(self.tmp_dir, "legacy.hdf5")
-        self._write_fixture(self.legacy_hdf5, with_realizations=False)
+        # A central-mean-only file (no realizations stack) so the
+        # request-but-missing path can be exercised
+        self.no_rlz_hdf5 = os.path.join(self.tmp_dir, "no_rlz.hdf5")
+        self._write_fixture(self.no_rlz_hdf5, with_realizations=False)
         # Clear cache so each test starts from a cold load
         mod._GRID_CACHE.clear()
 
@@ -633,10 +634,10 @@ class GridAdjustedGMPERealizationTest(unittest.TestCase):
         self.assertIn("out of range", str(cm.exception))
 
     def test_realization_index_requires_stack(self):
-        # A legacy HDF5 without <term>_realizations must raise when the
-        # caller asks for a realization column
+        # An HDF5 without <term>_realizations must raise when the caller
+        # asks for a realization column (no silent fallback to central)
         with self.assertRaises(ValueError) as cm:
-            load_residual_grids(self.legacy_hdf5, realization_index=0)
+            load_residual_grids(self.no_rlz_hdf5, realization_index=0)
         self.assertIn("dL2L_realizations", str(cm.exception))
 
     def test_cache_key_includes_realization_index(self):

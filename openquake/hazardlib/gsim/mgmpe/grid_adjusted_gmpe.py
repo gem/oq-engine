@@ -296,9 +296,10 @@ def _normalise_realization_index(realization_index):
 
 def _check_double_count(realization_index, epsilons):
     """
-    Reject combinations of a posterior realization and a non-zero per-term
-    epsilon: the realization already encodes epistemic uncertainty on the
-    mean, so an additional eps*mean_se shift double-counts.
+    Reject the combination of a posterior realization with a non-zero
+    per-term epsilon. The realization is already a sample from the
+    posterior, so adding ``eps * mean_se`` on top of it counts the same
+    uncertainty twice.
     """
     if realization_index is None:
         return
@@ -306,7 +307,7 @@ def _check_double_count(realization_index, epsilons):
     if nonzero:
         raise ValueError(
             f"realization_index={realization_index} cannot be combined "
-            f"with non-zero epsilons {nonzero}; pick one propagation mode.")
+            f"with non-zero epsilons {nonzero}; use one or the other.")
 
 
 def load_residual_grids(hdf5_path, realization_index=None):
@@ -343,8 +344,8 @@ def load_residual_grids(hdf5_path, realization_index=None):
 
         {(term, imt_str): (lon_origin, lat_origin, mask)}
 
-      Starts empty and is filled lazily on first use so unused IMTs don't
-      pay for their mask.
+      Starts empty and is filled on first use so masks are only built
+      for the terms/IMTs the calculation actually touches.
 
     * sig_scalars: one sigma adjustment scalar per (IMT, term)::
 
@@ -995,9 +996,10 @@ class GridAdjustedGMPE(GMPE):
 
         Accepted values:
 
-        - ``""`` (default, the gmmLT XML idiom) uses the 1D central mean.
-        - ``None`` is accepted from direct Python callers but not from
-          TOML/XML (where ``""`` plays that role).
+        - ``""`` (default; this is the value gmmLT XML passes for an
+          omitted kwarg) uses the 1D central mean.
+        - ``None`` is accepted when the kwarg is set from Python; TOML
+          and XML use ``""`` instead.
         - An ``int`` picks the corresponding column.
         - Floats, bools and non-int strings are rejected.
 
@@ -1010,10 +1012,10 @@ class GridAdjustedGMPE(GMPE):
         (``{term}_sig``) are shared across columns and are not perturbed
         by this kwarg.
 
-        A non-None ``realization_index`` must not be combined with any
-        non-zero ``epsilons`` entry: the realization already encodes
-        epistemic uncertainty on the mean, so an additional
-        ``eps * mean_se`` shift double-counts and is rejected at GSIM
+        A non-None ``realization_index`` cannot be combined with any
+        non-zero ``epsilons`` entry: a realization is already one sample
+        from the posterior, so adding ``eps * mean_se`` on top of it
+        would count the same uncertainty twice. Rejected at GSIM
         construction.
 
     :param gmpe_options:
