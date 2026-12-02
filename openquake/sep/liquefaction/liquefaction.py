@@ -19,10 +19,7 @@
 from typing import Union
 import numpy as np
 
-try:
-    import onnxruntime
-except ImportError:
-    onnxruntime = None
+import onnxruntime
 
 # Table mapping the qualitative susceptibility of soils to liquefaction
 # to the minimum PGA level necessary to induce liquefaction
