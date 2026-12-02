@@ -220,10 +220,12 @@ This variable specifies whether to use a TLS (secure) connection when talking to
 `EMAIL_USER`
 
 This variable sets Django's `EMAIL_HOST_USER` setting, the username for the
-SMTP server. It is also used as the sender (From) address for user creation
-and calculation notifications, so it must be a valid email address accepted
-by the SMTP server. In RESTRICTED mode it defaults to
-`noreply@openquake.org`.
+SMTP server. It is also used as the sender (From) address of the emails
+sent when a user is created with the `createuser` Django management command
+(the startup script creates the superuser without sending any email) and of the
+calculation notifications, which are sent only in the AELO and IMPACT modes,
+so it must be a valid email address accepted by the SMTP server. In
+RESTRICTED mode it defaults to `noreply@openquake.org`.
 
 Password reset emails use Django's `DEFAULT_FROM_EMAIL` setting, which
 defaults to `webmaster@localhost`. Set `DEFAULT_FROM_EMAIL` in
@@ -237,8 +239,9 @@ not read by the default settings; use `EMAIL_USER` and `EMAIL_PASS` instead.
 
 `EMAIL_SUPPORT`
 
-This variable specifies the reply-to address for OpenQuake email notifications.
-In RESTRICTED mode it defaults to `support@openquake.org`.
+This variable specifies the reply-to address of the calculation
+notifications, which are sent only in the AELO and IMPACT modes, so it is not
+used in RESTRICTED mode.
 
 `DJANGO_SETTINGS_MODULE`
 
