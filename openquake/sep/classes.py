@@ -85,6 +85,7 @@ class SecondaryPeril(metaclass=abc.ABCMeta):
     """
     peril = ''  # overriden in subclasses
     outputs = []
+    requires_onnx = False  # True in subclasses needing onnxruntime
 
     @classmethod
     def __init_subclass__(cls):
@@ -488,6 +489,7 @@ class TodorovicSilva2022NonParametric(SecondaryPeril):
     peril = 'liquefaction'
     inputs = ["dw", "gwd", "precip"]
     outputs = ["LiqOccur", "LiqProb"]
+    requires_onnx = True
 
     def prepare(self, sites=None):
         model_file = "liquefaction/data/todorovic_silva_2022/" + \
