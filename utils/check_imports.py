@@ -24,7 +24,14 @@ imports of external packages and check them against the dependencies
 Usage::
 
   python utils/check_imports.py [ROOT] [-p pyproject.toml] [-v]
-                                [--exclude DIR ...]
+                                [--exclude DIR_OR_FILE ...]
+                                [--no-default-excludes]
+
+A name without "/" in --exclude (i.e. "ansible" or "setup.py") skips
+every directory or file with that name; a path with "/" is relative to
+ROOT and skips only that directory or file. The names given with
+--exclude are added to DEFAULT_EXCLUDES, unless --no-default-excludes
+is passed.
 
 Each external top-level module is classified as
 
@@ -34,14 +41,24 @@ Each external top-level module is classified as
   the declared distribution <dist> (it works by accident, better declare it)
 - MISSING: not provided by any declared dependency
 
+The modules in LOCAL_MODULES are local files searched in sys.path (like
+local_settings.py), not packages: they are listed separately.
+The imports with a comment containing the keyword "optional-dep" on the
+same line(s), i.e. `import IPython  # optional-dep`, are listed separately
+too and are not considered as packages to install.
+
 Imports inside a `try` catching ImportError/ModuleNotFoundError are
-marked as "guarded", since they are optional by construction.
+marked as "guarded", since they are optional by construction; the
+guarded imports of mandatory (core) dependencies are listed separately,
+since the guard is useless there.
 The exit code is 1 if there are missing dependencies, 0 otherwise.
 """
+import io
 import os
 import re
 import ast
 import sys
+import tokenize
 import tomllib
 import argparse
 import importlib.metadata
@@ -68,6 +85,18 @@ KNOWN = {
     'django_auth_ldap': 'django-auth-ldap', 'pkg_resources': 'setuptools',
     'setuptools': 'setuptools', 'distutils': 'setuptools'}
 
+# directories and files skipped by default: the ansible tests, the
+# build script (setuptools is a build requirement) and the _unc package
+DEFAULT_EXCLUDES = ['ansible', 'setup.py', 'openquake/_unc']
+
+# local (and possibly missing) files imported from sys.path, i.e.
+# local_settings.py in the current folder: they are not packages
+LOCAL_MODULES = {'local_settings'}
+
+# keyword in a comment marking an import as optional, i.e.
+# import IPython  # optional-dep
+OPTIONAL = r'\boptional-dep\b'
+
 IMPORT_ERRORS = {'ImportError', 'ModuleNotFoundError', 'Exception'}
 
 
@@ -89,17 +118,19 @@ def req_name(req):
 def read_deps(pyproject):
     """
     :returns: a dictionary normalized distribution name -> list of groups
-        ('core' or 'extra:<name>')
+        ('core' or 'extra:<name>') and the list of the groups in the order
+        of pyproject.toml
     """
     with open(pyproject, 'rb') as f:
         project = tomllib.load(f)['project']
     deps = defaultdict(list)
     for req in project.get('dependencies', []):
         deps[req_name(req)].append('core')
-    for extra, reqs in project.get('optional-dependencies', {}).items():
+    extras = project.get('optional-dependencies', {})
+    for extra, reqs in extras.items():
         for req in reqs:
             deps[req_name(req)].append('extra:' + extra)
-    return deps
+    return deps, ['core'] + ['extra:' + extra for extra in extras]
 
 
 def _requires(dist):
@@ -160,7 +191,7 @@ def _catches_import_error(handler):
 class ImportVisitor(ast.NodeVisitor):
     """
     Collect the absolute imports of a module as tuples
-    (top-level name, lineno, guarded)
+    (top-level name, lineno, end_lineno, guarded)
     """
     def __init__(self):
         self.imports = []
@@ -179,19 +210,19 @@ class ImportVisitor(ast.NodeVisitor):
 
     def visit_Import(self, node):
         for alias in node.names:
-            self.imports.append(
-                (alias.name.split('.')[0], node.lineno, self.guards > 0))
+            self.imports.append((alias.name.split('.')[0], node.lineno,
+                                 node.end_lineno, self.guards > 0))
 
     def visit_ImportFrom(self, node):
         if node.level == 0 and node.module:  # skip relative imports
-            self.imports.append(
-                (node.module.split('.')[0], node.lineno, self.guards > 0))
+            self.imports.append((node.module.split('.')[0], node.lineno,
+                                 node.end_lineno, self.guards > 0))
 
 
 def iter_pyfiles(root, excludes):
     """
     Yield the paths of the Python files under root, skipping hidden
-    directories and the excluded ones
+    directories and the excluded directories and files
     """
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = sorted(
@@ -199,8 +230,10 @@ def iter_pyfiles(root, excludes):
             and d not in excludes and d != '__pycache__'
             and os.path.join(dirpath, d) not in excludes)
         for fname in sorted(filenames):
-            if fname.endswith('.py'):
-                yield os.path.join(dirpath, fname)
+            path = os.path.join(dirpath, fname)
+            if (fname.endswith('.py') and fname not in excludes
+                    and path not in excludes):
+                yield path
 
 
 def _is_local(name, path, root, local_tops):
@@ -218,46 +251,77 @@ def _is_local(name, path, root, local_tops):
         dirname = os.path.dirname(dirname)
 
 
+def _optional_lines(source):
+    # line numbers of the comments containing the keyword OPTIONAL
+    lines = set()
+    try:
+        for tok in tokenize.tokenize(io.BytesIO(source).readline):
+            if tok.type == tokenize.COMMENT and re.search(
+                    OPTIONAL, tok.string, re.IGNORECASE):
+                lines.add(tok.start[0])
+    except (tokenize.TokenError, SyntaxError):
+        pass
+    return lines
+
+
 def collect_imports(root, excludes):
     """
-    :returns: a dictionary top-level module -> list of
-        (path, lineno, guarded) for the external imports
+    :returns: two dictionaries top-level module -> list of
+        (path, lineno, guarded) for the external imports, the second one
+        for the imports marked with an "optional-dep" comment
     """
     local_tops = {name[:-3] if name.endswith('.py') else name
                   for name in os.listdir(root)}
     stdlib = set(sys.stdlib_module_names) | {'__future__'}
     found = defaultdict(list)
+    optional = defaultdict(list)
     for path in iter_pyfiles(root, excludes):
         try:
             with open(path, 'rb') as f:
-                tree = ast.parse(f.read(), path)
+                source = f.read()
+            tree = ast.parse(source, path)
         except (SyntaxError, ValueError) as exc:
             print('Could not parse %s: %s' % (path, exc), file=sys.stderr)
             continue
         visitor = ImportVisitor()
         visitor.visit(tree)
-        for name, lineno, guarded in visitor.imports:
+        optlines = _optional_lines(source) if visitor.imports else set()
+        for name, lineno, end_lineno, guarded in visitor.imports:
             if name in stdlib or _is_local(name, path, root, local_tops):
                 continue
-            found[name].append((os.path.relpath(path, root), lineno,
-                                guarded))
-    return found
+            marked = optlines.intersection(range(lineno, end_lineno + 1))
+            dic = optional if marked else found
+            dic[name].append((os.path.relpath(path, root), lineno, guarded))
+    return found, optional
 
 
-def classify(found, deps, indirect, m2d):
+def _group_key(groups, order):
+    # sorting key of a row: core first, then the extras in the order of
+    # pyproject.toml, then the indirect dependencies and the missing ones
+    if not groups:
+        return len(order) + 1
+    elif groups[0].startswith('via:'):
+        return len(order)
+    return min(order.index(g) for g in groups)
+
+
+def classify(found, deps, indirect, m2d, order):
     """
     :returns: a list of rows (module, dists, groups, nfiles, guarded)
-        where groups is a list of strings, empty if missing
+        where groups is a list of strings, empty if missing; the rows
+        are sorted by group and then by module name
     """
     rows = []
-    for mod in sorted(found, key=str.lower):
+    for mod in found:
         dists = m2d.get(mod) or {normalize(mod)}
-        groups = sorted({g for d in dists for g in deps.get(d, [])})
+        groups = sorted({g for d in dists for g in deps.get(d, [])},
+                        key=order.index)
         if not groups:  # look at the transitive dependencies
             groups = sorted({g for d in dists for g in indirect.get(d, [])})
         guarded = all(g for _, _, g in found[mod])
         rows.append((mod, sorted(dists), groups,
                      len({p for p, _, _ in found[mod]}), guarded))
+    rows.sort(key=lambda row: (_group_key(row[2], order), row[0].lower()))
     return rows
 
 
@@ -279,16 +343,79 @@ def show(rows, found, verbose):
     print(fmt % ('module', 'distribution', 'provided by', 'files', 'guard'))
     print('-' * 90)
     missing = indirect = 0
+    prev = None
     for mod, dists, groups, nfiles, guarded in rows:
         status = ' '.join(groups) if groups else 'MISSING'
         missing += not groups
         via = bool(groups) and groups[0].startswith('via:')
         indirect += via
+        group = 'via' if via else groups[0] if groups else 'MISSING'
+        if prev is not None and group != prev:  # separate the groups
+            print()
+        prev = group
         print(fmt % (mod, ','.join(dists), status, nfiles,
                      'guarded' if guarded else ''))
         if verbose or not groups or via:
             _show_locations(found[mod])
     return missing, indirect
+
+
+def show_guarded_core(rows, found):
+    """
+    Print the imports of mandatory dependencies protected by a try/except
+    ImportError, which makes no sense since they are always installed.
+    Return the number of such imports
+    """
+    n = 0
+    for mod, dists, groups, _, _ in rows:
+        if 'core' not in groups:
+            continue
+        locs = [loc for loc in found[mod] if loc[2]]
+        if not locs:
+            continue
+        if n == 0:
+            print('\nGuarded imports of mandatory dependencies:')
+        print('%s (%s)' % (mod, ','.join(dists)))
+        _show_locations(locs)
+        n += len(locs)
+    return n
+
+
+def show_local_modules(local):
+    """
+    Print the imports of the LOCAL_MODULES; they should be guarded,
+    since the files may be missing
+    """
+    if not local:
+        return
+    print('\nLocal modules searched in sys.path (not packages):')
+    for mod in sorted(local, key=str.lower):
+        print(mod)
+        _show_locations(local[mod])
+
+
+def show_optional(optional):
+    """
+    Print the imports marked with an "optional-dep" comment
+    """
+    if not optional:
+        return
+    print('\nOptional imports (marked with "# optional-dep"):')
+    for mod in sorted(optional, key=str.lower):
+        print(mod)
+        _show_locations(optional[mod])
+
+
+def show_settings(root, excluded):
+    """
+    Print the scanned folder, the excluded directories and files and the
+    modules considered local
+    """
+    print('Scanned folder: %s' % root)
+    print('Excluded directories and files: %s' %
+          (', '.join(sorted(excluded)) or '-'))
+    print('Local modules: %s\n' % ', '.join(
+        sorted(LOCAL_MODULES, key=str.lower)))
 
 
 def unused_deps(rows, deps):
@@ -308,21 +435,34 @@ def main(argv=None):
                         help='path to pyproject.toml (default: ROOT/'
                         'pyproject.toml)')
     parser.add_argument('-e', '--exclude', nargs='*', default=[],
-                        help='directory names or paths to skip')
+                        help='names or paths of directories and files '
+                        'to skip, in addition to %s' % DEFAULT_EXCLUDES)
+    parser.add_argument('--no-default-excludes', action='store_true',
+                        help='do not skip DEFAULT_EXCLUDES')
     parser.add_argument('-v', '--verbose', action='store_true',
                         help='list the importing files for every module')
     args = parser.parse_args(argv)
     root = os.path.abspath(args.root)
     pyproject = args.pyproject or os.path.join(root, 'pyproject.toml')
-    excludes = {os.path.join(root, e) if os.sep in e else e
-                for e in args.exclude}
-    deps = read_deps(pyproject)
-    found = collect_imports(root, excludes)
-    rows = classify(found, deps, indirect_deps(deps), module_to_dists())
+    names = args.exclude + ([] if args.no_default_excludes
+                            else DEFAULT_EXCLUDES)
+    excludes = {os.path.join(root, e) if os.sep in e else e for e in names}
+    show_settings(root, names)
+    deps, order = read_deps(pyproject)
+    found, optional = collect_imports(root, excludes)
+    local = {mod: found.pop(mod) for mod in LOCAL_MODULES if mod in found}
+    rows = classify(found, deps, indirect_deps(deps), module_to_dists(),
+                    order)
     missing, indirect = show(rows, found, args.verbose)
     print('-' * 90)
     print('%d external modules, %d missing, %d only indirect '
           '(* = guarded import)' % (len(rows), missing, indirect))
+    nguarded = show_guarded_core(rows, found)
+    if nguarded:
+        print('%d guarded imports of mandatory dependencies' % nguarded)
+    show_local_modules(local)
+    show_optional(optional)
+    print()
     unused = unused_deps(rows, deps)
     if unused:
         print('Declared but never imported directly: %s' % ', '.join(unused))
