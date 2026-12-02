@@ -54,6 +54,7 @@
 |case\_54|Tests the modifiable GMPE with imt-dependent linear scaling factors on median and standard deviation|
 |case\_55|Tests the use of amplification functions|
 |case\_57|Test for sampling AvgPoeGMPE|
+|case\_59|Test GridAdjustedGMPE with per-column realization\_index logic tree|
 |case\_60|Test CampbellBozorgnia2003NSHMP2007 and no hazard|
 |case\_61|Test KiteFault source and an ESHM20 BCHydro GSIM without a FABA model specified|
 |case\_62|Tests a sample model from SHERIFS|
