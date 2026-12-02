@@ -694,12 +694,10 @@ class GridAdjustedGMPEJointPosteriorTest(unittest.TestCase):
         self.hdf5 = os.path.join(self.tmp_dir, "joint.hdf5")
         self._write_fixture()
         mod._GRID_CACHE.clear()
-        mod._SHARED_CACHE.clear()
 
     def tearDown(self):
         shutil.rmtree(self.tmp_dir, ignore_errors=True)
         mod._GRID_CACHE.clear()
-        mod._SHARED_CACHE.clear()
 
     def _write_fixture(self):
         # Three terms matching the production test file: dL2L (hypo),
@@ -859,7 +857,6 @@ class GridAdjustedGMPEJointPosteriorTest(unittest.TestCase):
             hf["dL2L"]["PGA"].create_dataset(
                 "dL2L_realizations", data=np.zeros(3, np.float32))
         mod._GRID_CACHE.clear()
-        mod._SHARED_CACHE.clear()
         with self.assertRaises(ValueError) as cm:
             load_residual_grids(self.hdf5, realization_index=0)
         msg = str(cm.exception)
@@ -879,7 +876,6 @@ class GridAdjustedGMPEJointPosteriorTest(unittest.TestCase):
                 data=np.zeros((n_cells, self.N_REALIZATIONS + 1),
                               np.float32))
         mod._GRID_CACHE.clear()
-        mod._SHARED_CACHE.clear()
         with self.assertRaises(ValueError) as cm:
             load_residual_grids(self.hdf5, realization_index=0)
         self.assertIn("single column count", str(cm.exception))
@@ -889,7 +885,6 @@ class GridAdjustedGMPEJointPosteriorTest(unittest.TestCase):
         # must both raise on an out-of-range realization_index, so the
         # cache can never serve a malformed branch.
         mod._GRID_CACHE.clear()
-        mod._SHARED_CACHE.clear()
         with self.assertRaises(ValueError):
             mod.get_residual_grids(self.hdf5, realization_index=99)  # cold
         mod.get_residual_grids(self.hdf5, realization_index=0)  # warm cache
@@ -908,7 +903,6 @@ class GridAdjustedGMPEJointPosteriorTest(unittest.TestCase):
                 data=np.zeros((n_cells + 1, self.N_REALIZATIONS),
                               np.float32))
         mod._GRID_CACHE.clear()
-        mod._SHARED_CACHE.clear()
         with self.assertRaises(ValueError) as cm:
             load_residual_grids(self.hdf5, realization_index=0)
         self.assertIn("rows", str(cm.exception))
