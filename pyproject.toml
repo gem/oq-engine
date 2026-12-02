@@ -45,12 +45,15 @@ dependencies = [
     "urllib3~=2.8.0",
     "sqlparse~=0.6.1",
     "onnxruntime~=1.32.0",
-
+    "matplotlib~=3.11.2",
+    "setproctitle~=1.3.7",
+    "networkx~=3.2.1",
     # geospatial packages
     "gdal~=3.13.3",
     "pyproj~=3.8.0",
     "geopandas~=1.2.0",
     "fiona~=1.10.1",
+    "shapely~=2.2.0",
 ]
 
 [project.optional-dependencies]
@@ -61,6 +64,9 @@ server = [
 test = [
     "pytest~=9.0.3",
     "pytest_django~=4.9.0",
+    "flake8~=6.1.0",
+    "playwright~=1.57.0; sys_platform == 'linux'",
+    "pytest_playwright~=0.7.2; sys_platform == 'linux'",
 ]
 impact = [
     "affine~=2.4.0",
