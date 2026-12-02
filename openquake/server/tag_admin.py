@@ -29,9 +29,9 @@ def get_models():
     Returns (Job, Tag, JobTag).
     """
     try:
-        Job = apps.get_model("server", "Job")
-        Tag = apps.get_model("server", "Tag")
-        JobTag = apps.get_model("server", "JobTag")
+        Job = apps.get_model("webui", "Job")
+        Tag = apps.get_model("webui", "Tag")
+        JobTag = apps.get_model("webui", "JobTag")
         return Job, Tag, JobTag
     except (LookupError, Exception):
         return None, None, None

@@ -299,7 +299,7 @@ def list_calculations(db, job_type, user_name):
 def list_outputs(db, job_id, full=True):
     """
     List the outputs for a given
-    :class:`~openquake.server.models.OqJob`.
+    :class:`~openquake.server.webui.models.OqJob`.
 
     :param db:
         a :class:`openquake.commonlib.dbapi.Db` instance
@@ -334,7 +334,7 @@ def get_outputs(db, job_id):
     :param job_id:
         ID of a calculation.
     :returns:
-        A sequence of :class:`openquake.server.models.Output` objects
+        A sequence of :class:`openquake.server.webui.models.Output` objects
     """
     return db('SELECT * FROM output WHERE oq_job_id=?x', job_id)
 
