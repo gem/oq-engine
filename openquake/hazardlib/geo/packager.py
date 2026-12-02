@@ -82,31 +82,20 @@ def build_mpg_geom_nodes(geomprops, coords):
     return geom_nodes
 
 
-def build_nodes(props):
+def build_mfd_node(props):
     [(mfd, dic)] = ast.literal_eval(props['mfd']).items()
     mfd_attrs = {k[1:]: scientificformat(v)
                  for k, v in dic.items() if k.startswith('_')}
     mfd_subnodes = [Node(tag, {}, scientificformat(dic[tag]))
                     for tag in dic.keys() if not tag.startswith('_')]
-    msr = Node('magScaleRel', text=props['magscalerel'])
-    raw_rar = props['ruptaspectratio']
-    if isinstance(raw_rar, str) and raw_rar.startswith('{'):
-        rar = build_aspect_ratio_node(
-            MagDepAspectRatio.from_dict(json.loads(raw_rar)))
-    else:
-        rar = Node('ruptAspectRatio', text=scientificformat(raw_rar))
-    mfd = Node(mfd, mfd_attrs, nodes=mfd_subnodes)
-    nodes = [msr, rar, mfd]
-    npd = ast.literal_eval(props['nodalplanedist'])
-    if npd:
-        nodes.append(
-            Node('nodalPlaneDist', nodes=[Node('nodalPlane', dic)
-                                          for dic in npd]))
-    hdd = ast.literal_eval(props['hypodepthdist'])
-    if hdd:
-        nodes.append(
-            Node('hypoDepthDist', nodes=[Node('hypoDepth', dic)
-                                         for dic in hdd]))
+    return Node(mfd, mfd_attrs, nodes=mfd_subnodes)
+
+
+def build_hypo_slip_nodes(props):
+    """
+    :returns: a list with the hypoList and slipList nodes, if present
+    """
+    nodes = []
     hyl = ast.literal_eval(props['hypoList'])
     if hyl:
         nodes.append(
@@ -118,6 +107,29 @@ def build_nodes(props):
                  {k.replace('_', ''): v for k, v in sl.items() if k != 'text'},
                  text=sl['text']) for sl in sll]
         nodes.append(Node('slipList', nodes=sll_nodes))
+    return nodes
+
+
+def build_nodes(props):
+    msr = Node('magScaleRel', text=props['magscalerel'])
+    raw_rar = props['ruptaspectratio']
+    if isinstance(raw_rar, str) and raw_rar.startswith('{'):
+        rar = build_aspect_ratio_node(
+            MagDepAspectRatio.from_dict(json.loads(raw_rar)))
+    else:
+        rar = Node('ruptAspectRatio', text=scientificformat(raw_rar))
+    nodes = [msr, rar, build_mfd_node(props)]
+    npd = ast.literal_eval(props['nodalplanedist'])
+    if npd:
+        nodes.append(
+            Node('nodalPlaneDist', nodes=[Node('nodalPlane', dic)
+                                          for dic in npd]))
+    hdd = ast.literal_eval(props['hypodepthdist'])
+    if hdd:
+        nodes.append(
+            Node('hypoDepthDist', nodes=[Node('hypoDepth', dic)
+                                         for dic in hdd]))
+    nodes.extend(build_hypo_slip_nodes(props))
     if 'rake' in props and props['rake']:
         nodes.append(Node('rake',
                      text=scientificformat(props['rake'])))
@@ -134,6 +146,77 @@ def build_edges(coords):
     return ([edge('faultTop', coords[0])] +
             [edge('intermediate', c) for c in coords[1:-1]] +
             [edge('faultBottom', coords[-1])])
+
+
+def build_surface_nodes(kind, geomprops, coords):
+    """
+    Build the surface nodes of a characteristic source from the kind of
+    surface, its properties (geomprops) and the coordinates of the row.
+    The planar and kite surfaces have a list of properties, one for each
+    surface (a single dictionary in the files saved by older versions)
+    """
+    gml = nrml.GML_NAMESPACE
+    if kind == 'griddedSurface':
+        return [Node(kind, nodes=[Node('{%s}posList' % gml, text=coords)])]
+    elif kind == 'simpleFaultGeometry':
+        line = Node('{%s}LineString' % gml, nodes=[
+            Node('{%s}posList' % gml, text=coords)])
+        nodes = [line] + [Node(k, text=scientificformat(geomprops[k]))
+                          for k in ('dip', 'upperSeismoDepth',
+                                    'lowerSeismoDepth')]
+        return [Node(kind, nodes=nodes)]
+    elif kind == 'complexFaultGeometry':
+        return [Node(kind, nodes=build_edges(coords))]
+    elif kind == 'kiteSurface':
+        # the profiles of each surface are consecutive in coords
+        surfaces, nodes, pos = as_list(geomprops), [], 0
+        for props in surfaces:
+            n = len(props['profile'])
+            profiles = [Node('profile', nodes=[Node(
+                '{%s}LineString' % gml, nodes=[Node(
+                    '{%s}posList' % gml, text=line)])])
+                for line in coords[pos:pos + n]]
+            nodes.append(Node(kind, nodes=profiles))
+            pos += n
+        return nodes
+    elif kind == 'planarSurface':
+        nodes = []
+        for props, [ring] in zip(as_list(geomprops), coords):
+            # the ring has the corners in the order topLeft, topRight,
+            # bottomRight, bottomLeft and then topLeft again (closing it)
+            # strike and dip are optional: without them the plane is
+            # defined by the corners only
+            attrs = {k[1:]: scientificformat(props[k])
+                     for k in ('_strike', '_dip') if k in props}
+            corners = [Node(name, dict(lon=scientificformat(lon),
+                                       lat=scientificformat(lat),
+                                       depth=scientificformat(depth)))
+                       for name, (lon, lat, depth) in zip(
+                               ['topLeft', 'topRight', 'bottomRight',
+                                'bottomLeft'], ring)]
+            nodes.append(Node(kind, attrs, nodes=corners))
+        return nodes
+    raise NotImplementedError(kind)
+
+
+def as_list(geomprops):
+    """
+    :returns: the geomprops as a list, wrapping a single dictionary
+    """
+    return geomprops if isinstance(geomprops, list) else [geomprops]
+
+
+def build_characteristic_node(attr, props, coords):
+    """
+    Build a characteristicFaultSource node from a row with code X
+    """
+    [(kind, geomprops)] = ast.literal_eval(props['geomprops']).items()
+    surface = Node('surface', nodes=build_surface_nodes(
+        kind, geomprops, coords))
+    nodes = [build_mfd_node(props)] + build_hypo_slip_nodes(props)
+    nodes.append(Node('rake', text=scientificformat(props['rake'])))
+    nodes.append(surface)
+    return Node('characteristicFaultSource', attr, nodes=nodes)
 
 
 def geodic2node(geodic):
@@ -188,6 +271,8 @@ def geodic2node(geodic):
         mpg = Node('multiPointGeometry', geomattrs, nodes=geom_nodes)
         nodes = (mpg,) + build_nodes(props)
         return Node('multiPointSource', attr, nodes=nodes)
+    elif code == 'X':
+        return build_characteristic_node(attr, props, coords)
     else:
         logging.error(f'Skipping source of code "{code}" and attributes '
                       f'"{attr}" (the converter is not implemented yet)')
