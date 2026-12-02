@@ -182,7 +182,8 @@ This variable sets the WebUI superuser email. When it is unset or empty, the
 startup script uses `admin@example.com`.
 
 On each startup in RESTRICTED mode, the script creates a superuser if the
-specified username does not exist yet. If you reuse the database (e.g. with
+specified username does not exist yet; otherwise it only prints a line
+saying that the superuser already exists. If you reuse the database (e.g. with
 a persistent `oqdata` volume), changing `OQ_ADMIN_USERNAME` to a new username
 creates another superuser. For an existing username, changing
 `OQ_ADMIN_PASSWORD` or `OQ_ADMIN_EMAIL` has no effect: update the existing
@@ -220,16 +221,16 @@ This variable specifies whether to use a TLS (secure) connection when talking to
 `EMAIL_USER`
 
 This variable sets Django's `EMAIL_HOST_USER` setting, the username for the
-SMTP server. It is also used as the sender (From) address of the emails
-sent when a user is created with the `createuser` Django management command
-(the startup script creates the superuser without sending any email) and of the
-calculation notifications, which are sent only in the AELO and IMPACT modes,
-so it must be a valid email address accepted by the SMTP server. In
-RESTRICTED mode it defaults to `noreply@openquake.org`.
+SMTP server. It is also used as the sender (From) address of the password
+reset emails, of the emails sent when a user is created with the
+`createuser` Django management command (the startup script creates the
+superuser without sending any email) and of the calculation notifications,
+which are sent only in the AELO and IMPACT modes, so it must be a valid email
+address accepted by the SMTP server. In RESTRICTED mode it defaults to
+`noreply@openquake.org`.
 
-Password reset emails use Django's `DEFAULT_FROM_EMAIL` setting, which
-defaults to `webmaster@localhost`. Set `DEFAULT_FROM_EMAIL` in
-`local_settings.py` to an address accepted by your SMTP server.
+To send the password reset emails from a different address, set Django's
+`DEFAULT_FROM_EMAIL` setting in `local_settings.py`.
 
 `EMAIL_PASS`
 

@@ -33,17 +33,22 @@ if [ "$OQ_APPLICATION_MODE" = "RESTRICTED" ]; then
     # The superuser is created only if it does not exist yet; when no
     # password is given, generate a random one instead of a known default
     admin_user="${OQ_ADMIN_USERNAME:-admin}"
-    admin_email="${OQ_ADMIN_EMAIL:-admin@example.com}"
-    admin_pass="$OQ_ADMIN_PASSWORD"
-    pass_generated=""
-    if [ -z "$admin_pass" ]; then
-        admin_pass=$(python3 -c "import secrets; print(secrets.token_urlsafe(12))")
-        pass_generated=1
+    # the username is passed through the environment, not in the code
+    if ADMIN_USER="$admin_user" python3 manage.py shell -v 0 -c "import os, sys; from django.contrib.auth import get_user_model; sys.exit(0 if get_user_model().objects.filter(username=os.environ['ADMIN_USER']).exists() else 1)"; then
+        echo "The WebUI superuser '$admin_user' already exists: not creating it"
+    else
+        admin_email="${OQ_ADMIN_EMAIL:-admin@example.com}"
+        admin_pass="$OQ_ADMIN_PASSWORD"
+        pass_generated=""
+        if [ -z "$admin_pass" ]; then
+            admin_pass=$(python3 -c "import secrets; print(secrets.token_urlsafe(12))")
+            pass_generated=1
+        fi
+        if python3 manage.py createuser "$admin_user" "$admin_email" --level 2 "--password=$admin_pass" --no-email --staff --superuser && [ -n "$pass_generated" ]; then
+            echo "Created the WebUI superuser '$admin_user' with the generated password: $admin_pass"
+        fi
+        unset admin_pass
     fi
-    if python3 manage.py createuser "$admin_user" "$admin_email" --level 2 "--password=$admin_pass" --no-email --staff --superuser && [ -n "$pass_generated" ]; then
-        echo "Created the WebUI superuser '$admin_user' with the generated password: $admin_pass"
-    fi
-    unset admin_pass
 fi
 
 if [ -t 1 ]; then

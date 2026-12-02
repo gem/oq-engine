@@ -473,6 +473,13 @@ if LOCKDOWN:
     else:
         EMAIL_HOST_USER = EMAIL_HOST_USER or 'noreply@openquake.org'
         EMAIL_SUPPORT = EMAIL_SUPPORT or 'support@openquake.org'
+    try:
+        # it is defined if it was specified in local_settings.py; otherwise
+        # send the password reset emails from the same address as the other
+        # emails, instead of Django's default 'webmaster@localhost'
+        DEFAULT_FROM_EMAIL  # noqa
+    except NameError:
+        DEFAULT_FROM_EMAIL = EMAIL_HOST_USER
 
     # NOTE: the following variables are needed to send pasword reset emails
     #       using the createnormaluser Django command.
