@@ -34,7 +34,7 @@ from openquake.calculators import base, views
 from openquake.commonlib import dbapi
 from openquake.engine.engine import create_jobs, run_jobs
 from openquake.engine.workflow import run_workflow
-from openquake.server import db
+from openquake.commonlib.db import actions
 
 calc_path = None  # set only when the flag --slowest is given
 
@@ -128,7 +128,7 @@ def main(job_ini,
 
     dbfile = os.path.expanduser(config.server.dbfile)
     if not os.path.exists(dbfile):
-        db.actions.upgrade_db(dbapi.db)
+        actions.upgrade_db(dbapi.db)
     try:
         host = socket.gethostname()
     except Exception:  # gaierror
