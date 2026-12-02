@@ -561,6 +561,12 @@ def calc_abort(calc_id):
 
 def calc_remove(calc_id, username):
     """Remove a calculation on behalf of its owner."""
+    job = logs.dbcmd('get_job', calc_id)
+    if job is not None and job.status in ('submitted', 'executing'):
+        # a running job would keep writing its files, and once removed from
+        # the list it could not be aborted from the WebUI anymore
+        return {'error': 'Job %s is running: abort it before removing it'
+                % job.id}
     message = logs.dbcmd('del_calc', calc_id, username)
     if 'success' in message or 'error' in message:
         return message
