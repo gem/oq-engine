@@ -22,8 +22,8 @@ from datetime import datetime, timezone
 
 from openquake.baselib import general
 from openquake.hazardlib import valid
-from openquake.server.db.schema.upgrades import upgrader
-from openquake.server.db import upgrade_manager
+from openquake.commonlib.db.schema.upgrades import upgrader
+from openquake.commonlib.db import upgrade_manager
 from openquake.commonlib.dbapi import NotFound
 from openquake.commonlib.outputs import DISPLAY_NAME
 
@@ -299,7 +299,7 @@ def list_calculations(db, job_type, user_name):
 def list_outputs(db, job_id, full=True):
     """
     List the outputs for a given
-    :class:`~openquake.server.db.models.OqJob`.
+    :class:`~openquake.server.models.OqJob`.
 
     :param db:
         a :class:`openquake.commonlib.dbapi.Db` instance
@@ -334,7 +334,7 @@ def get_outputs(db, job_id):
     :param job_id:
         ID of a calculation.
     :returns:
-        A sequence of :class:`openquake.server.db.models.Output` objects
+        A sequence of :class:`openquake.server.models.Output` objects
     """
     return db('SELECT * FROM output WHERE oq_job_id=?x', job_id)
 
@@ -564,24 +564,9 @@ def calc_info(db, calc_id):
     return response_data
 
 
-def get_calcs(db, request_get_dict, allowed_users, user_acl_on=False, id=None):
-    """
-    :param db:
-        a :class:`openquake.commonlib.dbapi.Db` instance
-    :param request_get_dict:
-        a dictionary
-    :param allowed_users:
-        a list of users
-    :param user_acl_on:
-        if True, returns only the calculations owned by the user or the group
-    :param id:
-        if given, extract only the specified calculation
-    :returns:
-        list of tuples (id, user_name, status, calculation_mode, is_running,
-                        description, pid, hazard_calculation_id, size_mb,
-                        host, start_time, relevant, tags)
-    """
-    # helper to get job+calculation data from the oq-engine database
+def _calcs_where(request_get_dict, allowed_users, user_acl_on, id):
+    # build the main filters of get_calcs: returns the WHERE clause and
+    # the query parameters, in the same order as their placeholders
     query_params = []
     filterdict = {}
 
@@ -589,7 +574,8 @@ def get_calcs(db, request_get_dict, allowed_users, user_acl_on=False, id=None):
         filterdict['j.id'] = id
 
     if 'calculation_mode' in request_get_dict:
-        filterdict['j.calculation_mode'] = request_get_dict.get('calculation_mode')
+        filterdict['j.calculation_mode'] = request_get_dict.get(
+            'calculation_mode')
 
     if 'status' in request_get_dict:
         filterdict['j.status'] = request_get_dict.get('status')
@@ -639,28 +625,20 @@ def get_calcs(db, request_get_dict, allowed_users, user_acl_on=False, id=None):
     else:
         search_filter = 1
 
-    preferred_only = int(request_get_dict.get('preferred_only', 0))
-    filter_by_tag = request_get_dict.get('filter_by_tag', 0)
-
-    count_only = valid.boolean(request_get_dict.get('count_only', 0))
-    relevant_only = valid.boolean(request_get_dict.get('relevant_only', 0))
-    limit = int(request_get_dict.get('limit', 100))
-    offset = int(request_get_dict.get('offset', 0))
-    allowed_sort_fields = [
-        'id', 'start_time', 'user_name', 'calculation_mode', 'status', 'description',
-        'size_mb']
-    order_by = request_get_dict.get('order_by', 'id')
-    if order_by not in allowed_sort_fields:
-        order_by = 'j.id'
-    order_dir = request_get_dict.get('order_dir', 'DESC').upper()
-    if order_dir not in ('ASC', 'DESC'):
-        order_dir = 'DESC'
-    tags_query = "GROUP_CONCAT(tag_value, ', ') AS tags"
     where_clause = f"?A AND ({users_filter} AND {user_name_like_filter}"
     if include_shared:
         where_clause += " OR j.status == 'shared'"
     where_clause += f") AND {time_filter} AND j.status != 'deleted'"
     where_clause += f" AND {search_filter}"
+    return where_clause, query_params
+
+
+def _calcs_tag_filters(request_get_dict, where_clause, query_params):
+    # add the relevant, preferred and tag filters to the WHERE clause;
+    # the tag parameter is appended to query_params
+    relevant_only = valid.boolean(request_get_dict.get('relevant_only', 0))
+    preferred_only = int(request_get_dict.get('preferred_only', 0))
+    filter_by_tag = request_get_dict.get('filter_by_tag', 0)
 
     if relevant_only:
         where_clause += " AND j.relevant != 0"
@@ -676,6 +654,49 @@ def get_calcs(db, request_get_dict, allowed_users, user_acl_on=False, id=None):
             "WHERE tg.name = ?x"
             ")")
         query_params.append(filter_by_tag)
+    return where_clause
+
+
+def _calcs_order(request_get_dict):
+    # return the sanitized (order_by, order_dir) for get_calcs
+    allowed_sort_fields = [
+        'id', 'start_time', 'user_name', 'calculation_mode', 'status',
+        'description', 'size_mb']
+    order_by = request_get_dict.get('order_by', 'id')
+    if order_by not in allowed_sort_fields:
+        order_by = 'j.id'
+    order_dir = request_get_dict.get('order_dir', 'DESC').upper()
+    if order_dir not in ('ASC', 'DESC'):
+        order_dir = 'DESC'
+    return order_by, order_dir
+
+
+def get_calcs(db, request_get_dict, allowed_users, user_acl_on=False, id=None):
+    """
+    :param db:
+        a :class:`openquake.commonlib.dbapi.Db` instance
+    :param request_get_dict:
+        a dictionary
+    :param allowed_users:
+        a list of users
+    :param user_acl_on:
+        if True, returns only the calculations owned by the user or the group
+    :param id:
+        if given, extract only the specified calculation
+    :returns:
+        list of tuples (id, user_name, status, calculation_mode, is_running,
+                        description, pid, hazard_calculation_id, size_mb,
+                        host, start_time, relevant, tags)
+    """
+    where_clause, query_params = _calcs_where(
+        request_get_dict, allowed_users, user_acl_on, id)
+    where_clause = _calcs_tag_filters(
+        request_get_dict, where_clause, query_params)
+    count_only = valid.boolean(request_get_dict.get('count_only', 0))
+    limit = int(request_get_dict.get('limit', 100))
+    offset = int(request_get_dict.get('offset', 0))
+    order_by, order_dir = _calcs_order(request_get_dict)
+    tags_query = "GROUP_CONCAT(tag_value, ', ') AS tags"
 
     # NOTE: GROUP BY j.id returns one row per job (identified by j.id), even if that
     # job has multiple tags, combining its tags into a single field using GROUP_CONCAT
@@ -711,7 +732,6 @@ LIMIT {limit} OFFSET {offset}
              job.hazard_calculation_id, job.size_mb, job.host,
              job.start_time, job.relevant, job.tags)
             for job in jobs]
-
 
 def update_job(db, job_id, dic):
     """

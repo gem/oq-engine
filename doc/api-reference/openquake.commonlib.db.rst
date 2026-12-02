@@ -1,18 +1,18 @@
-openquake.server.db package
+openquake.commonlib.db package
 ===========================
 
-openquake.server.db.actions module
+openquake.commonlib.db.actions module
 ----------------------------------
 
-.. automodule:: openquake.server.db.actions
+.. automodule:: openquake.commonlib.db.actions
     :members:
     :undoc-members:
     :show-inheritance:
 
-openquake.server.db.upgrade_manager module
+openquake.commonlib.db.upgrade_manager module
 ------------------------------------------
 
-.. automodule:: openquake.server.db.upgrade_manager
+.. automodule:: openquake.commonlib.db.upgrade_manager
     :members:
     :undoc-members:
     :show-inheritance:
@@ -21,7 +21,7 @@ openquake.server.db.upgrade_manager module
 Module contents
 ---------------
 
-.. automodule:: openquake.server.db
+.. automodule:: openquake.commonlib.db
     :members:
     :undoc-members:
     :show-inheritance:

@@ -53,7 +53,7 @@ WEBUI_USER = 'openquake'
 TEST = ('test' in sys.argv or any('pytest' in arg for arg in sys.argv)
         or os.environ.get('GITHUB_ACTIONS') or os.environ.get('OQ_TEST'))
 
-INSTALLED_APPS = ('openquake.server.db',)
+INSTALLED_APPS = ()
 
 OQSERVER_ROOT = os.path.dirname(__file__)
 
