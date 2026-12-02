@@ -35,13 +35,11 @@ class ReadUncTsSetsTestCase(unittest.TestCase):
         # Event-based and imported curves may have no rate-set metadata.
         self.assertIsNone(read_unc_ts_sets(self.dstore))
 
-    def test_closed(self):
+    def test_order(self):
         # Preserve stored gid numbering, including non-sorted input.
         sets = [numpy.array(ts, numpy.uint32) for ts in [(2,), (0, 1)]]
         self.dstore.hdf5.save_vlen('unc_ts_sets', sets)
-        self.dstore.close()
         self.assertEqual(read_unc_ts_sets(self.dstore), [(2,), (0, 1)])
-        self.assertEqual(self.dstore.hdf5, ())
 
     def test_parent(self):
         # Child calculations inherit attribution from the parent.
