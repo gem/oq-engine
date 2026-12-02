@@ -497,7 +497,8 @@ class TodorovicSilva2022NonParametric(SecondaryPeril):
         model_path = path.join(path.dirname(__file__), model_file)
         with gzip.open(model_path, "rb") as f:
             self.model = f.read()
-        self.inference_session = PicklableInferenceSession(self.model)
+        self.inference_session = PicklableInferenceSession(
+            self.model, type(self).__name__)
 
     def compute(self, mag, imt_gmf, sites):
         out = []

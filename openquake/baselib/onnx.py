@@ -44,12 +44,13 @@ def check_onnxruntime(who):
 # parallelization internal to onnxruntime to avoid oversubscription;
 # it is the same reason why in baselib/__init__.py we have a line
 # os.environ['OPENBLAS_NUM_THREADS'] = '1'
-def get_session(model):
+def get_session(model, who):
     """
     :param model: path to a machine learning model
+    :param who: name of the GSIM or secondary peril using the model
     :returns: an InferenceSession with threads disabled suitable for the engine
     """
-    check_onnxruntime('An ONNX model')
+    check_onnxruntime(who)
     opt = onnxruntime.SessionOptions()
     opt.inter_op_num_threads = 1
     opt.intra_op_num_threads = 1
@@ -58,9 +59,10 @@ def get_session(model):
 
 
 class PicklableInferenceSession:
-    def __init__(self, model):
+    def __init__(self, model, who):
         self.model = model
-        self.inference_session = get_session(self.model)
+        self.who = who
+        self.inference_session = get_session(self.model, self.who)
 
     def get_inputs(self):
         return self.inference_session.get_inputs()
@@ -69,8 +71,9 @@ class PicklableInferenceSession:
         return self.inference_session.run(*args)
 
     def __getstate__(self):
-        return {"model": self.model}
+        return {"model": self.model, "who": self.who}
 
     def __setstate__(self, values):
         self.model = values["model"]
-        self.inference_session = get_session(self.model)
+        self.who = values["who"]
+        self.inference_session = get_session(self.model, self.who)

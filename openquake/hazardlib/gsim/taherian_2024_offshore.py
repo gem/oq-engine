@@ -250,7 +250,8 @@ class Taherian2024Offshore(GMPE):
         super().__init__()
         base_dir = os.path.dirname(__file__)
         self.session = PicklableInferenceSession(os.path.join(
-            base_dir, "taherian_2024_data", "ANN_Portugal_rock.onnx"))
+            base_dir, "taherian_2024_data", "ANN_Portugal_rock.onnx"),
+            type(self).__name__)
 
     def compute(self, ctx: np.recarray, imts, mean, sig, tau, phi):
         """Compute ground motion using cached ONNX session"""

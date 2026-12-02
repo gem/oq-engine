@@ -246,7 +246,8 @@ class Mohammadi2023Turkiye(GMPE):
         model_path = os.path.join(_DATA_DIR, _BUNDLED_MODEL_NAME)
         with gzip.open(model_path, "rb") as f:
             model_bytes = f.read()
-        self.session = PicklableInferenceSession(model_bytes)
+        self.session = PicklableInferenceSession(
+            model_bytes, type(self).__name__)
 
     def compute(self, ctx: np.recarray, imts, mean, sig, tau, phi):
         """

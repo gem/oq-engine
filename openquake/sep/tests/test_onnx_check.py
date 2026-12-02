@@ -23,6 +23,7 @@ from unittest import mock
 from openquake import qa_tests_data
 from openquake.baselib import onnx
 from openquake.commonlib import readinput
+from openquake.hazardlib import valid
 
 # scenario job using the TodorovicSilva2022NonParametric secondary peril
 JOB_INI = os.path.join(os.path.dirname(qa_tests_data.__file__),
@@ -36,6 +37,13 @@ class OnnxCheckTestCase(unittest.TestCase):
             with self.assertRaises(ImportError) as ctx:
                 onnx.check_onnxruntime('Some model')
         self.assertIn('Some model requires onnxruntime', str(ctx.exception))
+
+    def test_gsim_error_names_the_gsim(self):
+        with mock.patch.object(onnx, 'onnxruntime', None):
+            with self.assertRaises(ImportError) as ctx:
+                valid.gsim('Karimzadeh2023Azores')
+        self.assertIn('Karimzadeh2023Azores requires onnxruntime',
+                      str(ctx.exception))
 
     def test_validation_fails_before_the_calculation(self):
         # the missing dependency must be reported by the validation of
