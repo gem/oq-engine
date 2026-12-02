@@ -22,7 +22,23 @@ from openquake.hazardlib.gsim.si_midorikawa_1999 import SiMidorikawa1999Asc, \
     SiMidorikawa1999SSlabNorthEastCorrection, \
     SiMidorikawa1999SInterSouthWestCorrection, \
     SiMidorikawa1999SSlabSouthWestCorrection
+import numpy as np
+import pytest
+from openquake.hazardlib.gsim.si_midorikawa_1999 import (
+    _apply_amplification_factor)
 from openquake.hazardlib.tests.gsim.utils import BaseGSIMTestCase
+
+
+def test_mixed_vs30():
+    values = np.array([400., 600., 800.])
+    mean = np.array([1., 2., 3.])
+    combined = _apply_amplification_factor(1.5, mean, values)
+    separate = np.array([
+        _apply_amplification_factor(1.5, mean[i:i+1], values[i:i+1])[0]
+        for i in range(len(values))])
+    np.testing.assert_allclose(combined, separate)
+    with pytest.raises(ValueError, match='do not support'):
+        _apply_amplification_factor(1.5, mean, np.array([400., 500., 800.]))
 # test data was generated using alternative implementation of GMPE.
 
 
