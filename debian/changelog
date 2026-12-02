@@ -1,4 +1,9 @@
   [Michele Simionato]
+  * Better load balancing of the classical calculator: the tasks submitted
+    after the first ones are split by sites in subtasks when slow and the
+    arrays of rates are stored by the tasks, not by the master
+
+  [Michele Simionato]
   * Faster computation of the PoEs: the curves are interpolated from
     tables, with an absolute error below 1e-5 for truncation levels >= 3.5
   * Faster aggregation of the rates in the master in classical calculations

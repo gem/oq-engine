@@ -30,6 +30,7 @@ from openquake.baselib import parallel, hdf5, config, general
 from openquake.baselib.general import (
     AccumDict, DictArray, groupby, humansize, delta)
 from openquake.hazardlib import valid, InvalidFile
+from openquake.hazardlib.site import TileGetter
 from openquake.hazardlib.source_group import (
     read_csm, read_src_group, get_allargs)
 from openquake.hazardlib.source_reader import (
@@ -209,7 +210,16 @@ def baseclassical(grp, tgetter, cmaker, remove_zeros, gids, dstore=None,
         result['rmap'] = result['rmap'].remove_zeros()
     result['rmap'].gid = gids
     if not as_rmap:
-        result['rmap'] = result['rmap'].to_array(gids)
+        rates = result['rmap'].to_array(gids)
+        num_chunks = getattr(cmaker.oq, '_num_chunks', None)
+        if num_chunks:
+            # the rates are stored by the task in calc_dir/task_no.hdf5,
+            # so that the master is not blocked storing them; that would
+            # starve the workers waiting for the subtasks
+            _store(rates, num_chunks, None, cmaker.gmf_mon)
+            result['rmap'] = None
+        else:
+            result['rmap'] = rates
     return result
 
 
@@ -498,14 +508,12 @@ def bysrc_results(grps, sites, cmaker, ts2gids, bset_values, remove_zeros,
                 sg, sites, cmaker, remove_zeros, gids, as_rmap=as_rmap)
 
 
-# NB: _split_src is used in conjunction with the split_time mechanism,
-# i.e. only for the groups without sources modified by the uncertainties
-# and with many sites, see classical
-def _split_src(srcs, n):
-    for i in range(n):
-        blk = srcs[i::n]
-        if len(blk):
-            yield blk
+# a classical task with many sites is split in subtasks taking around
+# 1/SPLIT_FACTOR of the time of a busy core, but not less than
+# MIN_SPLIT_TIME seconds, see _split_by_sites
+SPLIT_FACTOR = 8
+MIN_SPLIT_TIME = 10
+NSUBTILES = 4  # the first subtile is computed by the task, see above
 
 
 def read_task_input(grp_keys, tilegetter, cmaker, dstore, monitor):
@@ -520,7 +528,7 @@ def read_task_input(grp_keys, tilegetter, cmaker, dstore, monitor):
 
 
 def classical_bysrc(grp_keys, tilegetter, cmaker, ts2gids, bset_values,
-                    dstore, monitor):
+                    dstore, tail, monitor):
     """
     Call the classical calculator in hazardlib with few sites, i.e. with
     disagg_by_src or with at most max_sites_disagg sites. `grp_keys`
@@ -556,11 +564,12 @@ def classical_bysrc(grp_keys, tilegetter, cmaker, ts2gids, bset_values,
 
 
 def classical(grp_keys, tilegetter, cmaker, ts2gids, bset_values,
-              dstore, monitor):
+              dstore, tail, monitor):
     """
     Call the classical calculator in hazardlib with many sites.
     `grp_keys` contains always a single element except in the case of
-    multiple atomic groups.
+    multiple atomic groups. If `tail` is true, i.e. the task is one of the
+    last ones, it can be split in subtasks (see _split_by_sites).
 
     The rates of a task whose groups are not split in blocks are returned
     as arrays of rates, stored right away by the master, while the rates
@@ -569,15 +578,16 @@ def classical(grp_keys, tilegetter, cmaker, ts2gids, bset_values,
     """
     grps, sites = read_task_input(
         grp_keys, tilegetter, cmaker, dstore, monitor)
-    oq = cmaker.oq
     remove_zeros = True  # reduce the size of the arrays of rates
     as_rmap = any('-' in grp_key for grp_key in grp_keys)
-    unsplit = len(grps) != 1 or len(grps[0]) < 2 or grps[0].multifault
+    # NB: the blocks with a single source can be split too, since the
+    # subtasks split the sites, not the sources
+    unsplit = len(grps) != 1 or grps[0].multifault
     bysrc = any(src.bysrc_unc for src in grps[0])
     # NB: the sources are split in blocks by time only if the rates are
     # accumulated in a RateMap in the master, i.e. if the groups are
     # already split in blocks
-    if unsplit or bysrc or not as_rmap:
+    if unsplit or bysrc or not as_rmap or not tail:
         yield from bysrc_results(grps, sites, cmaker, ts2gids, bset_values,
                                  remove_zeros, as_rmap)
         return
@@ -585,10 +595,47 @@ def classical(grp_keys, tilegetter, cmaker, ts2gids, bset_values,
     # bysrc is false here: the sources have no uncertainties and one ts set.
     [ts] = grps[0][0].get_ts_sets()
     gids = ts2gids[ts]
-    b0, *blks = _split_src(list(grps[0]), 5)
+    yield from _split_by_sites(list(grps[0]), sites, tilegetter, cmaker,
+                               gids, dstore, monitor.weight, as_rmap)
+
+
+def _subtile(tilegetter, j, k):
+    # the j-th of k subtiles of the given tile; the subtile of a subtile
+    # is a subtile too, since the sites of a tile are sid % ntiles == tileno
+    return TileGetter(tilegetter.tileno + j * tilegetter.ntiles,
+                      tilegetter.ntiles * k)
+
+
+def _split_by_sites(srcs, sites, tilegetter, cmaker, gids, dstore, weight,
+                    as_rmap):
+    # the first of NSUBTILES subtiles of the sites is computed here,
+    # measuring the time dt; then the time of the busy cores is estimated
+    # from the weights and each of the other subtiles is split in subtasks
+    # taking around split_time, i.e. 1/SPLIT_FACTOR of the time of a busy
+    # core; the sources are not split, so that the bytes sent to the
+    # master do not increase; the ruptures and the contexts are built
+    # again in each subtask, which is why only the last tasks are split
+    oq = cmaker.oq
+    n = NSUBTILES
+    tile0 = _subtile(tilegetter, 0, n)
     t0 = time.time()
-    yield baseclassical(b0, sites, cmaker, remove_zeros, gids, as_rmap=as_rmap)
+    yield baseclassical(srcs, tile0(sites), cmaker, True, gids,
+                        as_rmap=as_rmap)
     dt = time.time() - t0
+    split_time = oq.split_time
+    if split_time is None:
+        # weight of the first subtile of the task, which has 1/ntiles of
+        # the weight of the block, and time of a core with core_weight
+        core_time = dt * n * tilegetter.ntiles / weight * oq._core_weight
+        split_time = max(core_time / SPLIT_FACTOR, MIN_SPLIT_TIME)
+    m = round(dt / split_time)  # subtasks for each of the other subtiles
+    if m == 0 and (n - 1) * dt > split_time:
+        m = 1  # the rest of the task would be too long
+    if m == 0:
+        rest = sites.filtered(numpy.flatnonzero(
+            sites.sids % tile0.ntiles != tile0.tileno))
+        yield baseclassical(srcs, rest, cmaker, True, gids, as_rmap=as_rmap)
+        return
     # NB: the tasks generated below are called baseclassical, i.e. they
     # have a different name than the Starmap (classical), but their busy
     # times are summed to the classical ones in the starmap_info dataset;
@@ -599,23 +646,11 @@ def classical(grp_keys, tilegetter, cmaker, ts2gids, bset_values,
     # is passed explicitly, so that the monitor appended by the Starmap
     # ends up in the monitor argument; otherwise the performance info of
     # the subtasks (computing mean_std, get_poes, ...) would be lost
-    if dt > 2 * oq.split_time:
-        # all the remaining blocks go to subtasks: computing one of them
-        # here would double the time of a task with two heavy sources
-        # (6280s instead of 3400s for two HimalayanThrust pieces in CHN)
-        for blk in blks:
-            yield (baseclassical, blk, tilegetter, cmaker, remove_zeros,
-                   gids, dstore, as_rmap)
-    elif dt > oq.split_time:
-        yield (baseclassical, sum(blks[:2], []), tilegetter, cmaker,
-               remove_zeros, gids, dstore, as_rmap)
-        rest = sum(blks[2:], [])
-        if rest:
-            yield baseclassical(
-                rest, sites, cmaker, remove_zeros, gids, as_rmap=as_rmap)
-    else:
-        yield baseclassical(
-            sum(blks, []), sites, cmaker, remove_zeros, gids, as_rmap=as_rmap)
+    for j in range(1, n):
+        for i in range(m):
+            tile = _subtile(_subtile(tilegetter, j, n), i, m)
+            yield (baseclassical, srcs, tile, cmaker, True, gids, dstore,
+                   as_rmap)
 
 
 # for instance for New Zealand G~1000 while R[full_enum]~1_000_000
@@ -1135,10 +1170,6 @@ class ClassicalCalculator(base.HazardCalculator):
                            self.max_weight, self.num_chunks)
         maxtiles = 1
         num_blocks = 0
-        max_gb, _, _ = getters.get_rmap_gb(self.datastore, self.full_lt)
-        # NB: the multiplier 60 is chosen so that SAM runs well on engine192
-        if oq.split_time is None:
-            oq.split_time = max(max_gb * 100, 10)
         gids = group_gids(self.csm.src_groups, ts2gids)
         for cmaker, tilegetters, grp_keys, atomic, grp_weights in data:
             num_blocks += sum('-' in key for key in grp_keys)
@@ -1166,18 +1197,32 @@ class ClassicalCalculator(base.HazardCalculator):
                     # JPN, send the grp_keys together, they will all send
                     # rates to the RateMap associated to the first grp_id
                     allargs.append((grp_keys, tgetter, cmaker,
-                                    task_ts2gids, bset_values, ds))
+                                    task_ts2gids, bset_values, ds, False))
                     weights.append(sum(grp_weights) / len(tilegetters))
                 else:
                     # send a grp_key at the time
                     for grp_key, w in zip(grp_keys, grp_weights):
                         allargs.append(([grp_key], tgetter, cmaker,
-                                        task_ts2gids, bset_values, ds))
+                                        task_ts2gids, bset_values, ds,
+                                        False))
                         weights.append(w / len(tilegetters))
             maxtiles = max(maxtiles, len(tilegetters))
         allargs = parallel.heaviest_first(allargs, weights)
+        # weight of the tasks of a core, used to determine the split_time
+        # of the tasks, see _split_by_sites
+        oq._core_weight = sum(weights) / parallel.num_cores
+        # the arrays of rates are stored by the tasks, see baseclassical
+        oq._num_chunks = self.num_chunks
+        # the tasks after the first num_cores, i.e. the ones submitted
+        # when a core becomes free, can be split in subtasks to shorten
+        # the tail of the calculation; the first ones start all together
+        # and are not split, since the subtasks have an overhead (the
+        # ruptures are built again)
+        for i in range(parallel.num_cores, len(allargs)):
+            allargs[i] = allargs[i][:-1] + (True,)
         if num_blocks and not self.few_sites:
-            logging.info(f'{oq.split_time=:.0f} seconds')
+            logging.info('split_time=%s, core_weight=%d', oq.split_time,
+                         oq._core_weight)
         logging.warning('This is a calculation with %d tasks, maxtiles=%d, '
                         'num_blocks=%d', len(allargs), maxtiles, num_blocks)
 
