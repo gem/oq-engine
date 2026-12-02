@@ -13,7 +13,8 @@ For more information about operating system support (which includes Linux, macOS
 
 Each container includes:
 
-- Python 3.12 from official docker image
+- Python 3.13 from the official Docker image (for the _nightly_ image; release
+  and _LTS_ images may ship a different Python version)
 - Python dependencies (numpy, scipy, h5py...)
 - OpenQuake Engine
 - The `oq` command line tool
@@ -79,7 +80,8 @@ $ docker logs <containername> --timestamp --follow
 ```
 
 After the logs show that the WebUI has started (and, if authentication is enabled, after the necessary migrations have been applied),
-then you can connect to [http://127.0.0.1:8800](http://127.0.0.1:8800) to be able to access the [WebUI or the API server](server.md).
+then you can connect to [http://127.0.0.1:8800](http://127.0.0.1:8800) to be able to access the [WebUI or the API server](server.md)
+(if `WEBUI_PATHPREFIX` is set, connect to `http://127.0.0.1:8800${WEBUI_PATHPREFIX}/engine/` instead).
 
 You can stop and start again your container with the following commands:
 
@@ -146,7 +148,13 @@ You can print the list of containers and images using `$ docker ps -a` and `$ do
 
 ### Environment Variables
 
-The Openquake image uses several environment variables:
+The OpenQuake image uses the following environment variables with the default
+Django settings. A custom `local_settings.py`, placed in the container as
+`/home/openquake/local_settings.py`, can override the Django settings defined
+by these variables, except for `OQ_APPLICATION_MODE`, which takes precedence
+over local settings. The `OQ_ADMIN_*` variables are read only by the startup
+script, and `DJANGO_SETTINGS_MODULE` selects the settings module itself, so
+`local_settings.py` cannot replace them.
 
 `OQ_APPLICATION_MODE`
 
@@ -158,23 +166,45 @@ The comma-separated host names used to reach the WebUI (e.g. `example.org,localh
 
 `OQ_ADMIN_USERNAME`
 
-This variable defines the superuser admin username in the WebUI
+In RESTRICTED mode, this variable defines the WebUI superuser username.
+When it is unset or empty, the startup script uses the username `admin`.
 
 `OQ_ADMIN_PASSWORD`
 
-This variable sets the superuser admin password for WebUI
+This variable sets the WebUI superuser password. When it is unset or empty,
+the startup script generates a random password and prints it once in the
+container log (`docker logs <containername>`), in a line starting with
+`Created the WebUI superuser`.
 
 `OQ_ADMIN_EMAIL`
 
-This variable sets the superuser admin email for WebUI
+This variable sets the WebUI superuser email. When it is unset or empty, the
+startup script uses `admin@example.com`.
+
+On each startup in RESTRICTED mode, the script creates a superuser if the
+specified username does not exist yet; otherwise it only prints a line
+saying that the superuser already exists. If you reuse the database (e.g. with
+a persistent `oqdata` volume), changing `OQ_ADMIN_USERNAME` to a new username
+creates another superuser. For an existing username, changing
+`OQ_ADMIN_PASSWORD` or `OQ_ADMIN_EMAIL` has no effect: update the existing
+user through the WebUI or Django admin instead.
 
 `WEBUI_PATHPREFIX`
 
-This variable overrides the default prefix path (`/engine`) for the WebUI
+This variable sets an optional prefix before the WebUI route `/engine/`.
+It is empty by default; for example, `/path` makes the route `/path/engine/`.
 
 `EMAIL_BACKEND`
 
-This variable specifies the backend used by Django to send emails (e.g. `django.core.mail.backends.smtp.EmailBackend`)
+This variable specifies the backend used by Django to send emails. In
+RESTRICTED mode it defaults to `django.core.mail.backends.smtp.EmailBackend`.
+With this backend, `EMAIL_HOST`, `EMAIL_PORT` and `EMAIL_PASS` must be
+set, otherwise the WebUI refuses to start; `EMAIL_PASS` may be set to an
+empty value (`EMAIL_PASS=`) for an SMTP server that does not require
+authentication. Without an SMTP server, set
+`EMAIL_BACKEND=django.core.mail.backends.console.EmailBackend`: emails are
+then printed on the WebUI output (`docker logs <containername>`, or
+`~/oqdata/webui.log` in TTY mode) instead of being sent.
 
 `EMAIL_HOST`
 
@@ -188,38 +218,54 @@ This variable specifies the port to use for the SMTP server defined in EMAIL_HOS
 
 This variable specifies whether to use a TLS (secure) connection when talking to the SMTP server. This is used for explicit TLS connections, generally on port 587
 
-`EMAIL_HOST_USER`
+`EMAIL_USER`
 
-This variable specifies the username to use for the SMTP server defined in EMAIL_HOST
+This variable sets Django's `EMAIL_HOST_USER` setting, the username for the
+SMTP server. It is also used as the sender (From) address of the password
+reset emails, of the emails sent when a user is created with the
+`createuser` Django management command (the startup script creates the
+superuser without sending any email) and of the calculation notifications,
+which are sent only in the AELO and IMPACT modes, so it must be a valid email
+address accepted by the SMTP server. In RESTRICTED mode it defaults to
+`noreply@openquake.org`.
 
-`EMAIL_HOST_PASSWORD`
+To send the password reset emails from a different address, set Django's
+`DEFAULT_FROM_EMAIL` setting in `local_settings.py`.
 
-This variable specifies the password to use for the SMTP server defined in EMAIL_HOST. This setting is used in conjunction with EMAIL_HOST_USER when authenticating to the SMTP server. If either of these settings is empty, Django won’t attempt authentication
+`EMAIL_PASS`
+
+This variable sets Django's `EMAIL_HOST_PASSWORD` setting, the SMTP password.
+The environment variables `EMAIL_HOST_USER` and `EMAIL_HOST_PASSWORD` are
+not read by the default settings; use `EMAIL_USER` and `EMAIL_PASS` instead.
 
 `EMAIL_SUPPORT`
 
-This variable specifies the email address to be used when replying to a Django email notification
+This variable specifies the reply-to address of the calculation
+notifications, which are sent only in the AELO and IMPACT modes, so it is not
+used in RESTRICTED mode.
 
 `DJANGO_SETTINGS_MODULE`
 
 This variable specifies the path to the python module containing Django settings, formatted in Python path syntax, e.g. `mysite.settings`. Note that the settings module should be on the Python sys.path.
 
 
-To define all the environment variables, you can use a `.env` file with the following format:
+For example, configure restricted mode and SMTP in a `.env` file. Replace the
+example values with your own; Docker's `--env-file` passes quotation marks as
+part of the value, so do not quote the values:
 
 ```bash
 OQ_APPLICATION_MODE=RESTRICTED
 OQ_ALLOWED_HOSTS=localhost,127.0.0.1
 OQ_ADMIN_USERNAME=example
-OQ_ADMIN_PASSWORD=example
+OQ_ADMIN_PASSWORD=replace-with-a-strong-password
 OQ_ADMIN_EMAIL=login@example.com
-EMAIL_BACKEND='django.core.mail.backends.smtp.EmailBackend'
-EMAIL_HOST=
-EMAIL_PORT=
-EMAIL_USE_TLS=
-EMAIL_HOST_USER=
-EMAIL_HOST_PASSWORD=
-EMAIL_SUPPORT=
+EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend
+EMAIL_HOST=smtp.example.com
+EMAIL_PORT=587
+EMAIL_USE_TLS=true
+EMAIL_USER=login@example.com
+EMAIL_PASS=replace-with-the-smtp-password
+EMAIL_SUPPORT=support@example.com
 DJANGO_SETTINGS_MODULE=openquake.server.settings
 ```
 
@@ -233,7 +279,8 @@ This example runs a container named `<containername>` using the `openquake/engin
 
 This binds port 8800 of the container to TCP port 8800 on 127.0.0.1 of the host machine, so the WebUI is reachable from the host machine using the url: `http://127.0.0.1:8800/engine`.
 
-If the `WEBUI_PATHPREFIX` variable is specified (e.g. with the value `/path`), the WebUI is reachable from the host machine using the url: `http://127.0.0.1:8080/path` instead.
+If `WEBUI_PATHPREFIX` is set to `/path`, the WebUI is reachable at
+`http://127.0.0.1:8800/path/engine/` instead.
 
 You can show the logs of the container running:
 
@@ -242,7 +289,8 @@ $ docker logs <containername> --timestamp --follow
 ```
 
 After the logs show that the WebUI has started (and, if authentication is enabled, after the necessary migrations have been applied),
-then you can connect to [http://127.0.0.1:8800](http://127.0.0.1:8800) to be able to access the [WebUI or the API server](server.md).
+then you can connect to [http://127.0.0.1:8800](http://127.0.0.1:8800) to be able to access the [WebUI or the API server](server.md)
+(if `WEBUI_PATHPREFIX` is set, connect to `http://127.0.0.1:8800${WEBUI_PATHPREFIX}/engine/` instead).
 
 
 ## Getting help
