@@ -20,7 +20,7 @@ from django.contrib import admin, messages
 from django.db import IntegrityError, transaction
 from django.apps import apps
 from django.db.models import Q
-from openquake.server.db.tag_site import tag_admin_site
+from openquake.commonlib.db.tag_site import tag_admin_site
 
 
 def get_models():

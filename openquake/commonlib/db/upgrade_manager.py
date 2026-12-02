@@ -142,7 +142,7 @@ class UpgradeManager(object):
         a regulation expression for the script version number (\d\d\d\d)
     """
     ENGINE_URL = 'https://github.com/gem/oq-engine/tree/master/'
-    UPGRADES = 'openquake/server/db/schema/upgrades/'
+    UPGRADES = 'openquake/commonlib/db/schema/upgrades/'
 
     def __init__(self, upgrade_dir, version_table='revision_info',
                  version_pattern=r'\d\d\d\d', flag_pattern='(-slow|-danger)?'):
@@ -309,7 +309,7 @@ class UpgradeManager(object):
                 yield self.parse_script_name(scriptname)
 
     @classmethod
-    def instance(cls, conn, pkg_name='openquake.server.db.schema.upgrades'):
+    def instance(cls, conn, pkg_name='openquake.commonlib.db.schema.upgrades'):
         """
         Return an :class:`UpgradeManager` instance.
 
@@ -338,7 +338,7 @@ class UpgradeManager(object):
         return upgrader
 
 
-def upgrade_db(conn=None, pkg_name='openquake.server.db.schema.upgrades',
+def upgrade_db(conn=None, pkg_name='openquake.commonlib.db.schema.upgrades',
                skip_versions=()):
     """
     Upgrade a database by running several scripts in a single transaction.
@@ -365,7 +365,7 @@ def upgrade_db(conn=None, pkg_name='openquake.server.db.schema.upgrades',
     return versions_applied
 
 
-def db_version(conn, pkg_name='openquake.server.db.schema.upgrades'):
+def db_version(conn, pkg_name='openquake.commonlib.db.schema.upgrades'):
     """
     :param conn: a DB API 2 connection
     :param str pkg_name: the name of the package with the upgrade scripts
@@ -375,7 +375,7 @@ def db_version(conn, pkg_name='openquake.server.db.schema.upgrades'):
     return max(upgrader.get_db_versions(conn))
 
 
-def what_if_I_upgrade(conn, pkg_name='openquake.server.db.schema.upgrades',
+def what_if_I_upgrade(conn, pkg_name='openquake.commonlib.db.schema.upgrades',
                       extract_scripts='extract_upgrade_scripts'):
     """
     :param conn:

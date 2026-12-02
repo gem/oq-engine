@@ -22,8 +22,8 @@ from datetime import datetime, timezone
 
 from openquake.baselib import general
 from openquake.hazardlib import valid
-from openquake.server.db.schema.upgrades import upgrader
-from openquake.server.db import upgrade_manager
+from openquake.commonlib.db.schema.upgrades import upgrader
+from openquake.commonlib.db import upgrade_manager
 from openquake.commonlib.dbapi import NotFound
 from openquake.commonlib.outputs import DISPLAY_NAME
 
@@ -299,7 +299,7 @@ def list_calculations(db, job_type, user_name):
 def list_outputs(db, job_id, full=True):
     """
     List the outputs for a given
-    :class:`~openquake.server.db.models.OqJob`.
+    :class:`~openquake.commonlib.db.models.OqJob`.
 
     :param db:
         a :class:`openquake.commonlib.dbapi.Db` instance
@@ -334,7 +334,7 @@ def get_outputs(db, job_id):
     :param job_id:
         ID of a calculation.
     :returns:
-        A sequence of :class:`openquake.server.db.models.Output` objects
+        A sequence of :class:`openquake.commonlib.db.models.Output` objects
     """
     return db('SELECT * FROM output WHERE oq_job_id=?x', job_id)
 
@@ -623,21 +623,7 @@ def get_calcs(db, request_get_dict, allowed_users, user_acl_on=False, id=None):
     else:
         time_filter = 1
 
-    # search by id, description and user
-    if 'search' in request_get_dict:
-        search = request_get_dict.get('search').strip()
-        # isdigit() alone accepts non-ASCII digits like '²' (int() fails)
-        # and huge numbers overflowing SQLite INTEGER (max 19 digits)
-        if search.isascii() and search.isdigit() and len(search) < 19:
-            search_filter = "j.id = ?x"
-            query_params.append(int(search))
-        else:
-            search_filter = ("(j.description LIKE ?x COLLATE NOCASE "
-                             "OR j.user_name LIKE ?x COLLATE NOCASE)")
-            query_params.append(f'%{search}%')  # description placeholder
-            query_params.append(f'%{search}%')  # user_name placeholder
-    else:
-        search_filter = 1
+    search_filter = _calcs_search_filter(request_get_dict, query_params)
 
     preferred_only = int(request_get_dict.get('preferred_only', 0))
     filter_by_tag = request_get_dict.get('filter_by_tag', 0)
@@ -646,16 +632,7 @@ def get_calcs(db, request_get_dict, allowed_users, user_acl_on=False, id=None):
     relevant_only = valid.boolean(request_get_dict.get('relevant_only', 0))
     limit = int(request_get_dict.get('limit', 100))
     offset = int(request_get_dict.get('offset', 0))
-    allowed_sort_fields = [
-        'id', 'start_time', 'user_name', 'calculation_mode', 'status', 'description',
-        'size_mb']
-    order_by = request_get_dict.get('order_by', 'id')
-    if order_by not in allowed_sort_fields:
-        order_by = 'j.id'
-    order_dir = request_get_dict.get('order_dir', 'DESC').upper()
-    if order_dir not in ('ASC', 'DESC'):
-        order_dir = 'DESC'
-    tags_query = "GROUP_CONCAT(tag_value, ', ') AS tags"
+    order_by, order_dir = _calcs_order(request_get_dict)
     where_clause = f"?A AND ({users_filter} AND {user_name_like_filter}"
     if include_shared:
         where_clause += " OR j.status == 'shared'"
@@ -677,6 +654,48 @@ def get_calcs(db, request_get_dict, allowed_users, user_acl_on=False, id=None):
             ")")
         query_params.append(filter_by_tag)
 
+    return _get_calcs_query(db, where_clause, query_params, count_only,
+                            order_by, order_dir, limit, offset)
+
+
+def _calcs_order(request_get_dict):
+    # Validate the SQL ordering fields.
+    allowed_sort_fields = [
+        'id', 'start_time', 'user_name', 'calculation_mode', 'status', 'description',
+        'size_mb']
+    order_by = request_get_dict.get('order_by', 'id')
+    if order_by not in allowed_sort_fields:
+        order_by = 'j.id'
+    order_dir = request_get_dict.get('order_dir', 'DESC').upper()
+    if order_dir not in ('ASC', 'DESC'):
+        order_dir = 'DESC'
+    return order_by, order_dir
+
+
+def _calcs_search_filter(request_get_dict, query_params):
+    # Search by id, description and user
+    if 'search' in request_get_dict:
+        search = request_get_dict.get('search').strip()
+        # isdigit() alone accepts non-ASCII digits like '²' (int() fails)
+        # and huge numbers overflowing SQLite INTEGER (max 19 digits)
+        if search.isascii() and search.isdigit() and len(search) < 19:
+            search_filter = "j.id = ?x"
+            query_params.append(int(search))
+        else:
+            search_filter = ("(j.description LIKE ?x COLLATE NOCASE "
+                             "OR j.user_name LIKE ?x COLLATE NOCASE)")
+            query_params.append(f'%{search}%')  # description placeholder
+            query_params.append(f'%{search}%')  # user_name placeholder
+    else:
+        search_filter = 1
+
+    return search_filter
+
+
+def _get_calcs_query(db, where_clause, query_params, count_only,
+                     order_by, order_dir, limit, offset):
+    # Execute the calculation query and collect tags for each job.
+    tags_query = "GROUP_CONCAT(tag_value, ', ') AS tags"
     # NOTE: GROUP BY j.id returns one row per job (identified by j.id), even if that
     # job has multiple tags, combining its tags into a single field using GROUP_CONCAT
 

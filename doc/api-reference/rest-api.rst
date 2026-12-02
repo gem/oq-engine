@@ -1413,7 +1413,7 @@ The allowlisted database action names currently include:
 	get_job_from_checksum
 
 This API is an internal compatibility interface, not a general SQL endpoint.
-The authoritative allowlist is ``openquake.server.db.registry``.
+The authoritative allowlist is ``openquake.commonlib.db.registry``.
 
 ************************
 POST /v0/worker\_:action

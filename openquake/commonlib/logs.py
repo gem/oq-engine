@@ -115,9 +115,8 @@ def dbcmd(action, *args):
             return getattr(WorkerMaster(-1), action[8:])()
         return _worker_api(action, *args)
     if not use_server():
-        # keep local: importing server DB actions at module load breaks
-        # the dependency boundary between the engine and the server.
-        from openquake.server.db import actions as db_actions
+        # Keep local to avoid a circular import through database actions.
+        from openquake.commonlib.db import actions as db_actions
         return getattr(db_actions, action)(dbapi.db, *args)
     return _db_api(action, *args)
 
