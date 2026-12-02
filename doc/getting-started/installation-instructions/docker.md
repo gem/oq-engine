@@ -13,7 +13,7 @@ For more information about operating system support (which includes Linux, macOS
 
 Each container includes:
 
-- Python 3.12 from official docker image
+- Python 3.13 from the official Docker image (for the current master image)
 - Python dependencies (numpy, scipy, h5py...)
 - OpenQuake Engine
 - The `oq` command line tool
@@ -146,7 +146,9 @@ You can print the list of containers and images using `$ docker ps -a` and `$ do
 
 ### Environment Variables
 
-The Openquake image uses several environment variables:
+The OpenQuake image uses the following environment variables with the default
+Django settings. A custom `local_settings.py` can override these settings,
+except for `OQ_APPLICATION_MODE`, which takes precedence over local settings.
 
 `OQ_APPLICATION_MODE`
 
@@ -158,7 +160,10 @@ The comma-separated host names used to reach the WebUI (e.g. `example.org,localh
 
 `OQ_ADMIN_USERNAME`
 
-This variable defines the superuser admin username in the WebUI
+In RESTRICTED mode, this variable defines the WebUI superuser username.
+When it is set, also set `OQ_ADMIN_EMAIL` and `OQ_ADMIN_PASSWORD`.
+When it is unset or empty, the startup script uses the default credentials
+`admin` / `admin` and the email address `admin@example.com`.
 
 `OQ_ADMIN_PASSWORD`
 
@@ -170,11 +175,13 @@ This variable sets the superuser admin email for WebUI
 
 `WEBUI_PATHPREFIX`
 
-This variable overrides the default prefix path (`/engine`) for the WebUI
+This variable sets an optional prefix before the WebUI route `/engine/`.
+It is empty by default; for example, `/path` makes the route `/path/engine/`.
 
 `EMAIL_BACKEND`
 
-This variable specifies the backend used by Django to send emails (e.g. `django.core.mail.backends.smtp.EmailBackend`)
+This variable specifies the backend used by Django to send emails. In
+RESTRICTED mode it defaults to `django.core.mail.backends.smtp.EmailBackend`.
 
 `EMAIL_HOST`
 
@@ -188,38 +195,44 @@ This variable specifies the port to use for the SMTP server defined in EMAIL_HOS
 
 This variable specifies whether to use a TLS (secure) connection when talking to the SMTP server. This is used for explicit TLS connections, generally on port 587
 
-`EMAIL_HOST_USER`
+`EMAIL_USER`
 
-This variable specifies the username to use for the SMTP server defined in EMAIL_HOST
+This variable sets Django's `EMAIL_HOST_USER` setting, the username for the
+SMTP server. In RESTRICTED mode it defaults to `noreply@openquake.org`.
 
-`EMAIL_HOST_PASSWORD`
+`EMAIL_PASS`
 
-This variable specifies the password to use for the SMTP server defined in EMAIL_HOST. This setting is used in conjunction with EMAIL_HOST_USER when authenticating to the SMTP server. If either of these settings is empty, Django won’t attempt authentication
+This variable sets Django's `EMAIL_HOST_PASSWORD` setting, the SMTP password.
+The environment variables `EMAIL_HOST_USER` and `EMAIL_HOST_PASSWORD` are
+not read by the default settings; use `EMAIL_USER` and `EMAIL_PASS` instead.
 
 `EMAIL_SUPPORT`
 
-This variable specifies the email address to be used when replying to a Django email notification
+This variable specifies the reply-to address for OpenQuake email notifications.
+In RESTRICTED mode it defaults to `support@openquake.org`.
 
 `DJANGO_SETTINGS_MODULE`
 
 This variable specifies the path to the python module containing Django settings, formatted in Python path syntax, e.g. `mysite.settings`. Note that the settings module should be on the Python sys.path.
 
 
-To define all the environment variables, you can use a `.env` file with the following format:
+For example, configure restricted mode and SMTP in a `.env` file. Replace the
+example values with your own; Docker's `--env-file` passes quotation marks as
+part of the value, so do not quote the values:
 
 ```bash
 OQ_APPLICATION_MODE=RESTRICTED
 OQ_ALLOWED_HOSTS=localhost,127.0.0.1
 OQ_ADMIN_USERNAME=example
-OQ_ADMIN_PASSWORD=example
+OQ_ADMIN_PASSWORD=replace-with-a-strong-password
 OQ_ADMIN_EMAIL=login@example.com
-EMAIL_BACKEND='django.core.mail.backends.smtp.EmailBackend'
-EMAIL_HOST=
-EMAIL_PORT=
-EMAIL_USE_TLS=
-EMAIL_HOST_USER=
-EMAIL_HOST_PASSWORD=
-EMAIL_SUPPORT=
+EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend
+EMAIL_HOST=smtp.example.com
+EMAIL_PORT=587
+EMAIL_USE_TLS=true
+EMAIL_USER=login@example.com
+EMAIL_PASS=replace-with-the-smtp-password
+EMAIL_SUPPORT=support@example.com
 DJANGO_SETTINGS_MODULE=openquake.server.settings
 ```
 
@@ -233,7 +246,8 @@ This example runs a container named `<containername>` using the `openquake/engin
 
 This binds port 8800 of the container to TCP port 8800 on 127.0.0.1 of the host machine, so the WebUI is reachable from the host machine using the url: `http://127.0.0.1:8800/engine`.
 
-If the `WEBUI_PATHPREFIX` variable is specified (e.g. with the value `/path`), the WebUI is reachable from the host machine using the url: `http://127.0.0.1:8080/path` instead.
+If `WEBUI_PATHPREFIX` is set to `/path`, the WebUI is reachable at
+`http://127.0.0.1:8800/path/engine/` instead.
 
 You can show the logs of the container running:
 
