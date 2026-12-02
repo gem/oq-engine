@@ -14,6 +14,11 @@
     venv_bin: "{{ venv_dir }}/bin"
     server_host: "{{hostvars['server']['ansible_host']}}"
     worker_nodes_zmq: "{{ groups['worker'] | map('extract', hostvars, ['ansible_host']) | join(' -1,') }} -1"
+    # key of the internal API of the WebUI, written in openquake.cfg: the
+    # first run generates it in credentials/oq_api_key, next to the playbook
+    # and outside git, and the later runs reuse it; a key of your choice can
+    # be given with -e oq_api_key=...
+    oq_api_key: "{{ lookup('password', playbook_dir + '/credentials/oq_api_key length=43 chars=ascii_letters,digits') }}"
 
   environment:
     HDF5_USE_FILE_LOCKING: FALSE

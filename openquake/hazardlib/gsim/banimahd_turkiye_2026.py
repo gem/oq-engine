@@ -115,7 +115,8 @@ class Banimahd2026Turkiye(GMPE):
 
         with gzip.open(_ONNX_FILE, "rb") as f:
             model_bytes = f.read()
-        self.session = PicklableInferenceSession(model_bytes)
+        self.session = PicklableInferenceSession(
+            model_bytes, type(self).__name__)
  
     def compute(self, ctx: np.recarray, imts, mean, sig, tau, phi):
         """

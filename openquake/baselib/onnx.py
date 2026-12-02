@@ -25,15 +25,32 @@ except ImportError:
     onnxruntime = None
 
 
+def check_onnxruntime(who):
+    """
+    Raise an error if onnxruntime could not be imported. It is meant to
+    be called before starting a calculation, so that the user gets a
+    clear message instead of an AttributeError in the middle of it.
+
+    :param who: name of the model or feature needing onnxruntime
+    :raises ImportError: if onnxruntime is not available
+    """
+    if onnxruntime is None:
+        raise ImportError(
+            f'{who} requires onnxruntime, which could not be imported: '
+            'install it (it may not be available for your Python version)')
+
+
 # NB: the engine is already parallelizing, so we must disable the
 # parallelization internal to onnxruntime to avoid oversubscription;
 # it is the same reason why in baselib/__init__.py we have a line
 # os.environ['OPENBLAS_NUM_THREADS'] = '1'
-def get_session(model):
+def get_session(model, who):
     """
     :param model: path to a machine learning model
+    :param who: name of the GSIM or secondary peril using the model
     :returns: an InferenceSession with threads disabled suitable for the engine
     """
+    check_onnxruntime(who)
     opt = onnxruntime.SessionOptions()
     opt.inter_op_num_threads = 1
     opt.intra_op_num_threads = 1
@@ -42,9 +59,10 @@ def get_session(model):
 
 
 class PicklableInferenceSession:
-    def __init__(self, model):
+    def __init__(self, model, who):
         self.model = model
-        self.inference_session = get_session(self.model)
+        self.who = who
+        self.inference_session = get_session(self.model, self.who)
 
     def get_inputs(self):
         return self.inference_session.get_inputs()
@@ -53,8 +71,9 @@ class PicklableInferenceSession:
         return self.inference_session.run(*args)
 
     def __getstate__(self):
-        return {"model": self.model}
+        return {"model": self.model, "who": self.who}
 
     def __setstate__(self, values):
         self.model = values["model"]
-        self.inference_session = get_session(self.model)
+        self.who = values["who"]
+        self.inference_session = get_session(self.model, self.who)
