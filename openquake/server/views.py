@@ -1809,27 +1809,27 @@ def web_engine_get_outputs(request, calc_id, **kwargs):
                     if k.startswith('disagg_by_src-') and 'All' in k]
                 pngs['mce'] = 'mce.png' in ds['png']
                 pngs['mce_spectra'] = 'mce_spectra.png' in ds['png']
+        if application_mode == 'AELO':
+            # e.g. [[-61.071, 14.686, 0.0]]
+            kwargs['lon'], kwargs['lat'] = ds['oqparam'].sites[0][:2]
+            kwargs['site_class'] = get_site_class_display_name(ds)
+            # e.g. 'AELO for CCA'->'CCA'
+            kwargs['site_name'] = ds['oqparam'].description[9:]
+            try:
+                asce_version = ds['oqparam'].asce_version
+            except AttributeError:
+                # for backwards compatibility on old calculations
+                asce_version = oqvalidation.OqParam.asce_version.default
+            try:
+                kwargs['calc_aelo_version'] = ds.get_attr('/', 'aelo_version')
+            except KeyError:
+                kwargs['calc_aelo_version'] = '1.0.0'
+            kwargs['asce_version'] = oqvalidation.ASCE_VERSIONS[asce_version]
+            notes, warnings = get_aelo_notes_and_warnings(ds)
+            kwargs.update(notes=notes, warnings=warnings)
+        elif application_mode == 'IMPACT':
+            kwargs['warnings'] = get_impact_warnings(ds)
     kwargs['pngs'] = pngs
-    if application_mode == 'AELO':
-        # e.g. [[-61.071, 14.686, 0.0]]
-        kwargs['lon'], kwargs['lat'] = ds['oqparam'].sites[0][:2]
-        kwargs['site_class'] = get_site_class_display_name(ds)
-        # e.g. 'AELO for CCA'->'CCA'
-        kwargs['site_name'] = ds['oqparam'].description[9:]
-        try:
-            asce_version = ds['oqparam'].asce_version
-        except AttributeError:
-            # for backwards compatibility on old calculations
-            asce_version = oqvalidation.OqParam.asce_version.default
-        kwargs['asce_version'] = oqvalidation.ASCE_VERSIONS[asce_version]
-        try:
-            kwargs['calc_aelo_version'] = ds.get_attr('/', 'aelo_version')
-        except KeyError:
-            kwargs['calc_aelo_version'] = '1.0.0'
-        kwargs['asce_version'] = oqvalidation.ASCE_VERSIONS[asce_version]
-        kwargs['notes'], kwargs['warnings'] = get_aelo_notes_and_warnings(ds)
-    elif application_mode == 'IMPACT':
-        kwargs['warnings'] = get_impact_warnings(ds)
     return render(request, "engine/get_outputs.html", kwargs)
 
 
@@ -2163,8 +2163,8 @@ def web_engine_get_outputs_impact(request, calc_id):
                 oqparam.local_timestamp if oqparam.local_timestamp != 'None'
                 else None)
         impact_resources = build_impact_resources(request, calc_id, ds)
+        warnings = get_impact_warnings(ds)
     size_mb = '?' if job.size_mb is None else '%.2f' % job.size_mb
-    warnings = get_impact_warnings(ds)
     if local_timestamp_str is not None:
         local_timestamp = datetime.strptime(
             local_timestamp_str, '%Y-%m-%d %H:%M:%S%z')
