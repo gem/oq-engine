@@ -181,11 +181,12 @@ container log (`docker logs <containername>`), in a line starting with
 This variable sets the WebUI superuser email. When it is unset or empty, the
 startup script uses `admin@example.com`.
 
-The startup script creates the superuser only if it does not exist yet, i.e.
-the `OQ_ADMIN_*` variables are used only when the database is created. If you
-reuse the database (e.g. with a persistent `oqdata` volume), changing these
-variables has no effect: change the password from the WebUI or the Django
-admin instead.
+On each startup in RESTRICTED mode, the script creates a superuser if the
+specified username does not exist yet. If you reuse the database (e.g. with
+a persistent `oqdata` volume), changing `OQ_ADMIN_USERNAME` to a new username
+creates another superuser. For an existing username, changing
+`OQ_ADMIN_PASSWORD` or `OQ_ADMIN_EMAIL` has no effect: update the existing
+user through the WebUI or Django admin instead.
 
 `WEBUI_PATHPREFIX`
 
@@ -219,9 +220,14 @@ This variable specifies whether to use a TLS (secure) connection when talking to
 `EMAIL_USER`
 
 This variable sets Django's `EMAIL_HOST_USER` setting, the username for the
-SMTP server. It is also used as the sender (From) address of the emails sent
-by the WebUI, so it must be a valid email address accepted by the SMTP
-server. In RESTRICTED mode it defaults to `noreply@openquake.org`.
+SMTP server. It is also used as the sender (From) address for user creation
+and calculation notifications, so it must be a valid email address accepted
+by the SMTP server. In RESTRICTED mode it defaults to
+`noreply@openquake.org`.
+
+Password reset emails use Django's `DEFAULT_FROM_EMAIL` setting, which
+defaults to `webmaster@localhost`. Set `DEFAULT_FROM_EMAIL` in
+`local_settings.py` to an address accepted by your SMTP server.
 
 `EMAIL_PASS`
 
