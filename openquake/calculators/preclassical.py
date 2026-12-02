@@ -241,12 +241,11 @@ def filter_weight(srcs, sf, cmaker, secparams, monitor):
 
 
 def _warn_ungridded(src_groups, ps_grid_spacing):
-    # the area and multipoint sources modified by the uncertainties are
-    # split in the workers (see classical.groups_gkeys) and never gridded
+    # Atomic groups bypass classical.groups_gkeys and are not gridded.
     if not ps_grid_spacing:
         return
-    ids = sorted({valid.corename(src) for sg in src_groups for src in sg
-                  if src.code in b'AM' and src.bysrc_unc})
+    ids = sorted({valid.corename(src) for sg in src_groups if sg.atomic
+                  for src in sg if src.code in b'AM' and src.bysrc_unc})
     if ids:
         logging.warning(
             'ps_grid_spacing is not used for %d source(s) modified by the '

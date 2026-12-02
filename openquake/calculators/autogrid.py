@@ -148,11 +148,10 @@ def _calibrate_batch(srcs, sites, cmaker, keys):
 def to_be_gridded(src):
     """
     :param src: a source object
-    :returns: True for the sources gridded by the engine, i.e. the point
-        sources and the area and multipoint sources, except the ones
-        modified by the uncertainties (bysrc_unc), which are split in the
-        workers and never gridded (see preclassical.preclassical and
-        classical.groups_gkeys), so they are ignored by the calibration
+    :returns: True for the sources gridded before the uncertainties are
+        applied. Modified area and multipoint sources are gridded in the
+        classical workers after applying the uncertainties, so this
+        calibration does not sample them.
     """
     return src.code == b'P' or (src.code in b'AM' and not src.bysrc_unc)
 

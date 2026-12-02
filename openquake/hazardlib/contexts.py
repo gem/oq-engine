@@ -355,6 +355,17 @@ def _sextets_single(cmaker, src, magdist, ks, sites):
             yield ks, m, mag, magdist[mag], pla, sites
 
 
+def pointsource_masks(src, cdist, psdist, maxdist, radius, fewsites):
+    """Return masks for full ruptures and for per-point means at the cutoff."""
+    near = cdist <= src.pointsource_limit(psdist, maxdist, radius)[..., None]
+    if fewsites:
+        near[...] = near.any(axis=-1, keepdims=True)
+    edge = src.code == b'p' and src.in_cutoff_band(
+        cdist, numpy.asarray(maxdist)[..., None],
+        numpy.asarray(radius)[..., None])
+    return near, edge
+
+
 # sextets for the sources with several nodal planes/hypocenters (including
 # the collapsed point sources): for each magnitude the sites far from the
 # source use the mean rupture, while the close sites use all the ruptures;
@@ -368,6 +379,9 @@ def _sextets_multi(cmaker, src, magdist, ks, sites, cd, psdists, radii):
     # only if some site is within the pointsource distance (in alaska
     # building them upfront was taking 1/3 of the total runtime)
     planardict = None
+    point_means = None
+    gridded = src.code == b'p'
+    psdists = numpy.asarray(psdists)
     for m, rup in enumerate(src.iruptures()):
         mag = rup.mag
         if mag > maxmag or mag < minmag:
@@ -376,28 +390,29 @@ def _sextets_multi(cmaker, src, magdist, ks, sites, cd, psdists, radii):
         # far sites use the mean rupture from src.iruptures(),
         # close sites use all the nodal planes/hypocenters
         meanpla = [rup.surface.array.reshape(-1, 3)]
-        # NB: having a good psdist is essential for performance!
-        psdist = numpy.array([src.get_psdist(m, mag, psd, magdist, radii)
-                              for psd in psdists])
-        # a site of band i, i.e. psdist[i-1] < cd <= psdist[i], is far
-        # for the distances before i and close for the others
-        bands = numpy.searchsorted(psdist, cd)
+        near, boundary = pointsource_masks(
+            src, cd, psdists, mdist, radii[m], cmaker.fewsites)
+        # A site of band i is far for the distances before i and close
+        # for the others.
+        bands = len(ks) - near.sum(axis=0)
         if (bands < len(ks)).any():  # some site is close
             if planardict is None:
                 with cmaker.ir_mon:
                     # building planar geometries
                     planardict = src.get_planar(cmaker.shift_hypo)
             allpla = planardict[mag]
-        if cmaker.fewsites:
-            # all the sites are far for the distances without close sites
-            nfar = bands.min()
-            if nfar:  # common for small mag
-                yield ks[:nfar], m, mag, mdist, meanpla, sites
-            if nfar < len(ks):  # something is close
-                yield ks[nfar:], m, mag, mdist, allpla, sites
-            continue
+        # Near the cutoff, keep one mean rupture per point instead of
+        # applying the total cell rate at a single location.
         for i in range(1, len(ks) + 1):
-            far = sites.filter(bands == i)
+            mask = bands == i
+            edge = sites.filter(mask & boundary) if gridded else None
+            if edge is not None:
+                if point_means is None:
+                    with cmaker.ir_mon:
+                        point_means = src.get_planar(point_means=True)
+                yield ks[:i], m, mag, mdist, point_means[mag], edge
+                mask &= ~boundary
+            far = sites.filter(mask)
             if far is not None:
                 yield ks[:i], m, mag, mdist, meanpla, far
         for i in range(len(ks)):

@@ -20,6 +20,7 @@ import math
 import copy
 import numpy
 from openquake.baselib.general import AccumDict, Deduplicate
+from openquake.baselib.performance import compile
 from openquake.hazardlib.geo import Point, geodetic
 from openquake.hazardlib.codes import POINT, COLLAPSED_POINT
 from openquake.hazardlib.geo.nodalplane import NodalPlane
@@ -47,7 +48,7 @@ def msr_name(src):
         return 'Undefined'
 
 
-def calc_average(pointsources):
+def calc_average(pointsources, uniform_weights=False):
     """
     :returns:
         a dict with average strike, dip, rake, lon, lat, dep,
@@ -61,7 +62,8 @@ def calc_average(pointsources):
     multiple = len(pointsources) > 1
     for src in pointsources:
         assert src.tectonic_region_type == trt
-        rate = sum(r for m, r in src.get_annual_occurrence_rates())
+        rate = (1. if uniform_weights else
+                sum(r for m, r in src.get_annual_occurrence_rates()))
         factor = rate if multiple else 1.
         ws, ds = zip(*src.nodal_plane_distribution.data)
         acc['strike'].extend([np.strike for np in ds])
@@ -122,6 +124,16 @@ def calc_average(pointsources):
     return acc
 
 
+# Reuse the dimensions of the planar builder for the distance filters.
+@compile('(f8, f8, f8[:], f8[:], f8[:])')
+def _projection_radii(usd, lsd, ratios, areas, dips):
+    radii = numpy.empty(len(areas))
+    for i, area in enumerate(areas):
+        length, width, _ = get_rupdims(usd, lsd, ratios[i], area, dips[i])
+        radii[i] = math.sqrt(length ** 2 + width ** 2) / 2
+    return radii
+
+
 class PointSource(ParametricSeismicSource):
     """
     Point source typology represents seismicity on a single geographical
@@ -170,6 +182,7 @@ class PointSource(ParametricSeismicSource):
         'set_hypo_depth_dist',
     }
     ps_grid_spacing = 0  # updated in CollapsedPointSource
+    extent = 0.  # distance from the centroid to the most distant point
 
     def __init__(self, source_id, name, tectonic_region_type,
                  mfd, rupture_mesh_spacing,
@@ -259,7 +272,11 @@ class PointSource(ParametricSeismicSource):
         """
         if radii is None:
             radii = self._get_rupture_projection_radii()
-        return psdist + min(radii[m], magdist[mag] / 2)
+        return self.pointsource_limit(psdist, magdist[mag], radii[m])
+
+    def pointsource_limit(self, psdist, maxdist, radius):
+        """Include the rupture radius and any cell extent in the limit."""
+        return self.extent + (psdist + numpy.minimum(radius, maxdist / 2))
 
     def _get_rupture_projection_radii(self, magd=None):
         """
@@ -270,33 +287,22 @@ class PointSource(ParametricSeismicSource):
             magd = [(r, mag) for mag, r in self.get_annual_occurrence_rates()]
         if isinstance(self.magnitude_scaling_relationship, PointMSR):
             return numpy.zeros(len(magd))
-        radii = numpy.zeros(len(magd))
-        usd = self.upper_seismogenic_depth
-        lsd = self.lower_seismogenic_depth
-        for m, planin in enumerate(self.get_planin(magd)):
-            rup_length, rup_width, _ = get_rupdims(
-                usd, lsd, self.get_aspect_ratio(magd[m][1]),
-                planin.area[-1], planin.dip[-1])
-            radii[m] = math.sqrt(rup_length ** 2 + rup_width ** 2) / 2.0
-        return radii
+        planin = self.get_planin(magd)[:, -1]
+        if isinstance(self.rupture_aspect_ratio, MagDepAspectRatio):
+            ratios = numpy.array([self.get_aspect_ratio(mag)
+                                  for _, mag in magd])
+        else:
+            ratios = numpy.full(len(magd), self.rupture_aspect_ratio,
+                                dtype=float)
+        return _projection_radii(self.upper_seismogenic_depth,
+                                 self.lower_seismogenic_depth,
+                                 ratios, planin.area, planin.dip)
 
     def get_planar(self, shift_hypo=False, iruptures=False):
         """
         :returns: a dictionary mag -> list of arrays of shape (U, 3)
         """
         magd = [(r, mag) for mag, r in self.get_annual_occurrence_rates()]
-        if isinstance(self, CollapsedPointSource) and not iruptures:
-            out = AccumDict(accum=[])
-            total_rates = dict(self.get_annual_occurrence_rates())
-            for src in self.pointsources:
-                src_rates = dict(src.get_annual_occurrence_rates())
-                for mag, [pla] in src.get_planar(shift_hypo).items():
-                    # The context builder applies the aggregate magnitude
-                    # rate. Normalize each source block by its own rate.
-                    pla.wlr[:, 2] *= src_rates[mag] / total_rates[mag]
-                    out += {mag: [pla]}
-            return out
-
         hdd = numpy.array(self.hypocenter_distribution.data)
         clon, clat = self.location.x, self.location.y
         usd = self.upper_seismogenic_depth
@@ -344,10 +350,13 @@ class PointSource(ParametricSeismicSource):
         """
         Generate one rupture for each magnitude, called only if nphc > 1
         """
+        yield from self.mean_point()._gen_ruptures(iruptures=True)
+
+    def mean_point(self):
+        """Return the point source with a mean nodal plane and hypocenter."""
         avg = calc_average([self])  # over nodal planes and hypocenters
         np = NodalPlane(avg['strike'], avg['dip'], avg['rake'])
-        yield from self.restrict(
-            np, avg['dep'], avg['hypo_dip_frac'])._gen_ruptures(iruptures=True)
+        return self.restrict(np, avg['dep'], avg['hypo_dip_frac'])
 
     def count_nphc(self):
         """
@@ -502,7 +511,7 @@ class CollapsedPointSource(PointSource):
     code = COLLAPSED_POINT
     MODIFICATIONS = PointSource.MODIFICATIONS | {'set_recurrow'}
 
-    def __init__(self, source_id, pointsources):
+    def __init__(self, source_id, pointsources, uniform_weights=False):
         self.source_id = source_id
         self.pdata = psources_to_pdata(pointsources, source_id)
         if hasattr(pointsources[0], 'mmax_offset'):
@@ -514,7 +523,7 @@ class CollapsedPointSource(PointSource):
             pointsources[0].magnitude_scaling_relationship)
         self.temporal_occurrence_model = (
             pointsources[0].temporal_occurrence_model)
-        vars(self).update(calc_average(pointsources))
+        vars(self).update(calc_average(pointsources, uniform_weights))
         self.location = Point(self.lon, self.lat, self.dep)
         self.nodal_plane_distribution = PMF(
             [(1., NodalPlane(self.strike, self.dip, self.rake))])
@@ -539,6 +548,22 @@ class CollapsedPointSource(PointSource):
         :returns: the underlying point sources
         """
         return pdata_to_psources(self.pdata)
+
+    def get_planar(self, shift_hypo=False, iruptures=False, point_means=False):
+        """Return the cell mean or the planars of its underlying points."""
+        if iruptures:
+            return super().get_planar(shift_hypo)
+        out = AccumDict(accum=[])
+        total_rates = dict(self.get_annual_occurrence_rates())
+        for src in self.pointsources:
+            if point_means and src.count_nphc() > 1:
+                src = src.mean_point()
+            src_rates = dict(src.get_annual_occurrence_rates())
+            for mag, [pla] in src.get_planar(shift_hypo).items():
+                # The context builder multiplies by the aggregate rate.
+                pla.wlr[:, 2] *= src_rates[mag] / total_rates[mag]
+                out += {mag: [pla]}
+        return out
 
     def get_annual_occurrence_rates(self):
         """
@@ -630,16 +655,15 @@ class CollapsedPointSource(PointSource):
         self.hypo_dip_fracs = (self.hypo_dip_frac,)
         self.extent = self.get_extent(pointsources)
 
-    def get_psdist(self, m, mag, psdist, magdist, radii=None):
+    def max_radius(self, maxdist, radii=None):
         """
-        :returns:
-            the effective pointsource distance for the given magnitude,
-            measured from the centroid, i.e. including the extent of
-            the cell, so that a site close to an underlying point source
-            is never considered far
+        Include the cell extent in the source distance prefilter.
         """
-        return self.extent + super().get_psdist(
-            m, mag, psdist, magdist, radii)
+        return self.extent + super().max_radius(maxdist, radii)
+
+    def in_cutoff_band(self, cdist, maxdist, radius):
+        """Find sites where a cell can straddle the integration cutoff."""
+        return numpy.abs(cdist - maxdist) <= self.extent + radius
 
     def count_ruptures(self):
         """
@@ -682,7 +706,7 @@ def _cell_indices(lons, lats, spacing):
                     numpy.floor(ykm / spacing).astype(int)))
 
 
-def _grid_points(points, ps_grid_spacing, grp_id, cnt):
+def _grid_points(points, ps_grid_spacing, grp_id, cnt, uniform_weights):
     if len(points) < 2:  # nothing to collapse
         return list(points), cnt
     coords = numpy.array([(p.location.x, p.location.y, p.location.z)
@@ -707,7 +731,8 @@ def _grid_points(points, ps_grid_spacing, grp_id, cnt):
         if len(idxs) > 1 or bysrc:
             cnt += 1
             cps = CollapsedPointSource(  # slow part
-                src_id or 'cps-%03d-%04d' % (grp_id, cnt), points[idxs])
+                src_id or 'cps-%03d-%04d' % (grp_id, cnt), points[idxs],
+                uniform_weights)
             cps.grp_id = points[0].grp_id
             cps.ts_samples = points[0].ts_samples
             cps.ps_grid_spacing = ps_grid_spacing
@@ -719,7 +744,7 @@ def _grid_points(points, ps_grid_spacing, grp_id, cnt):
     return out, cnt
 
 
-def grid_point_sources(sources, ps_grid_spacing):
+def grid_point_sources(sources, ps_grid_spacing, uniform_weights=False):
     """
     :param sources:
         a list of sources with the same grp_id (point sources and not)
@@ -742,7 +767,8 @@ def grid_point_sources(sources, ps_grid_spacing):
         groups.setdefault(_cps_key(src), []).append(index)
     cnt = 0
     for indices in groups.values():
-        block, cnt = _grid_points(ps[indices], ps_grid_spacing, grp_id, cnt)
+        block, cnt = _grid_points(ps[indices], ps_grid_spacing, grp_id,
+                                  cnt, uniform_weights)
         out.extend(block)
     return out
 

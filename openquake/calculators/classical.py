@@ -263,7 +263,19 @@ def groups_gkeys(srcs, grp, cmaker, ts2gids, bset_values):
         sources = []
         for src in sg:
             if src.bysrc_unc and src.code in b'AM':
-                sources.extend(preclassical.split_source(src))
+                splits = preclassical.split_source(src)
+                if (cmaker.ps_grid_spacing and cmaker.split_sources and
+                        not sg.atomic):
+                    splits = preclassical.filter_mag(
+                        splits, cmaker.oq.minimum_magnitude, cmaker.oq.strict)
+                    if splits:
+                        splits = preclassical.grid_point_sources(
+                            splits, cmaker.ps_grid_spacing,
+                            uniform_weights=src.code == b'A')
+                        for cell in splits:
+                            if cell.code == b'p':
+                                cell.grid_variant = src.code
+                sources.extend(splits)
             else:
                 sources.append(src)
         sg.sources = sources

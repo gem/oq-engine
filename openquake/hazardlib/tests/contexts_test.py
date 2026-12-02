@@ -38,7 +38,8 @@ from openquake.hazardlib.geo import Line, Point, Polygon
 from openquake.hazardlib.geo.surface.multi import build_secparams
 from openquake.hazardlib.site import Site, SiteCollection
 from openquake.hazardlib.source import PointSource, AreaSource
-from openquake.hazardlib.source.point import grid_point_sources
+from openquake.hazardlib.source.point import (
+    CollapsedPointSource, grid_point_sources)
 from openquake.hazardlib.calc.filters import split_source
 from openquake.hazardlib.mfd import ArbitraryMFD, TruncatedGRMFD
 from openquake.hazardlib.scalerel import WC1994, PointMSR
@@ -429,6 +430,31 @@ class PlanarDistancesTestCase(unittest.TestCase):
         [ctx] = cmaker.get_ctxs(src, sites)
         aac(ctx.clat, 0., atol=1e-6)  # sites and source on the equator
         self.assertTrue(numpy.all(numpy.isfinite(ctx.clon)))
+
+
+class GriddedCutoffTestCase(unittest.TestCase):
+    def test_retains_point_inside_cutoff(self):
+        # The site is within 200 km of the west point only. The cell's
+        # centroid is beyond the cutoff, but the west point must survive.
+        points = [PointSource(
+            str(i), 'point', TRT.ACTIVE_SHALLOW_CRUST,
+            ArbitraryMFD([5.], [rate]), 1., PointMSR(), 1., PoissonTOM(1.),
+            0., 20., Point(lon, lat),
+            PMF([(1., NodalPlane(0., 90., 0.))]),
+            PMF([(.5, 5.), (.5, 10.)]))
+            for i, (lon, lat, rate) in enumerate([(0., 0., .1),
+                                                  (.15, .01, .2)])]
+        sites = SiteCollection([Site(Point(0, 0).point_at(199, 0, 270))])
+        cmaker = contexts.simple_cmaker(
+            [valid.gsim('ToroEtAl2002')], ['PGA'],
+            maximum_distance={'default': [(4., 200.), (6., 200.)]},
+            pointsource_distance={'default': 80.})
+        cell = CollapsedPointSource('cell', points)
+        self.assertGreater(sites.get_cdist(cell.location)[0], 200.)
+        ungridded = cmaker.from_srcs(points, sites)
+        gridded = cmaker.from_srcs([cell], sites)
+        aac(gridded.occurrence_rate, [.1])
+        aac(gridded.rrup, ungridded.rrup)
 
 
 class EstimateNctxsTestCase(unittest.TestCase):
