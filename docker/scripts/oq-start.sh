@@ -30,11 +30,20 @@ if [ "$OQ_APPLICATION_MODE" = "RESTRICTED" ]; then
     done
 	cd ${oq_basedir}/openquake/server
     python3 manage.py migrate
-    if [ -n "$OQ_ADMIN_USERNAME" ]; then
-        python3 manage.py createuser ${OQ_ADMIN_USERNAME} ${OQ_ADMIN_EMAIL} --level 2 --password ${OQ_ADMIN_PASSWORD} --no-email --staff --superuser
-    else
-        python3 manage.py createuser admin admin@example.com --level 2 --password admin --no-email --staff --superuser
+    # The superuser is created only if it does not exist yet; when no
+    # password is given, generate a random one instead of a known default
+    admin_user="${OQ_ADMIN_USERNAME:-admin}"
+    admin_email="${OQ_ADMIN_EMAIL:-admin@example.com}"
+    admin_pass="$OQ_ADMIN_PASSWORD"
+    pass_generated=""
+    if [ -z "$admin_pass" ]; then
+        admin_pass=$(python3 -c "import secrets; print(secrets.token_urlsafe(12))")
+        pass_generated=1
     fi
+    if python3 manage.py createuser "$admin_user" "$admin_email" --level 2 --password "$admin_pass" --no-email --staff --superuser && [ -n "$pass_generated" ]; then
+        echo "Created the WebUI superuser '$admin_user' with the generated password: $admin_pass"
+    fi
+    unset admin_pass
 fi
 
 if [ -t 1 ]; then
