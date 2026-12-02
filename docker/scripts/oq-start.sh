@@ -40,7 +40,7 @@ if [ "$OQ_APPLICATION_MODE" = "RESTRICTED" ]; then
         admin_pass=$(python3 -c "import secrets; print(secrets.token_urlsafe(12))")
         pass_generated=1
     fi
-    if python3 manage.py createuser "$admin_user" "$admin_email" --level 2 --password "$admin_pass" --no-email --staff --superuser && [ -n "$pass_generated" ]; then
+    if python3 manage.py createuser "$admin_user" "$admin_email" --level 2 "--password=$admin_pass" --no-email --staff --superuser && [ -n "$pass_generated" ]; then
         echo "Created the WebUI superuser '$admin_user' with the generated password: $admin_pass"
     fi
     unset admin_pass
