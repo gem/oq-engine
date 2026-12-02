@@ -216,6 +216,22 @@ class StarmapTestCase(unittest.TestCase):
         partial_sums = sorted(dic['n'] for dic in res)
         self.assertEqual(partial_sums, [1, 2, 2])
 
+    def test_receiver_is_bound_to_localhost(self):
+        for distribute in ('no', 'processpool'):
+            with self.subTest(distribute=distribute):
+                smap = parallel.Starmap(
+                    get_length, [('ab',), ('cde',)], distribute=distribute)
+                results = iter(smap.submit_all())
+                # the receiver socket is open while the results arrive
+                first = next(results)
+                endpoint = smap.socket.zsocket.getsockopt(
+                    zeromq.zmq.LAST_ENDPOINT).decode('ascii')
+                rest = list(results)
+                self.assertTrue(endpoint.startswith('tcp://127.0.0.1:'),
+                                endpoint)
+                self.assertEqual(sorted(r['n'] for r in [first] + rest),
+                                 [2, 3])
+
     def test_spawn(self):
         all_data = [
             ('a', list(range(10))), ('b', list(range(20))),
