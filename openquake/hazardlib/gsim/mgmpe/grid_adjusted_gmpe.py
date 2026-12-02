@@ -142,15 +142,49 @@ def _load_shared(hf, hdf5_path):
     }
 
 
+def _validate_realization_stack(stack, cell_ids, realization_index,
+                                  expected_n_rlz, realizations_key,
+                                  hdf5_path, term, imt_str):
+    """
+    Check one ``{term}_realizations`` dataset: 2D shape, row count matches
+    ``cell_id``, column count matches the file-wide ``expected_n_rlz``
+    (None on the first dataset encountered) and ``realization_index`` is
+    in range. Returns the dataset's second dimension for cross-dataset
+    propagation of ``expected_n_rlz``.
+    """
+    ctx = f"{hdf5_path} [{term}/{imt_str}] '{realizations_key}'"
+    if stack.ndim != 2:
+        raise ValueError(
+            f"{ctx}: must be 2D (n_cells, n_realizations), "
+            f"got ndim={stack.ndim}")
+    if stack.shape[0] != len(cell_ids):
+        raise ValueError(
+            f"{ctx}: {stack.shape[0]} rows but 'cell_id' has "
+            f"{len(cell_ids)}")
+    if expected_n_rlz is not None and stack.shape[1] != expected_n_rlz:
+        raise ValueError(
+            f"{ctx}: {stack.shape[1]} columns but file declared "
+            f"{expected_n_rlz}; every '<term>_realizations' must share "
+            f"a single column count")
+    if not 0 <= realization_index < stack.shape[1]:
+        raise ValueError(
+            f"{ctx}: realization_index={realization_index} out of range "
+            f"for {stack.shape[1]} columns")
+    return stack.shape[1]
+
+
 def _load_realization_means(hf, res_terms, hdf5_path, realization_index):
     """
     Load only the per-realization mean dicts and raytrace mean grids.
 
     Everything realization-independent (sig, mean_se, scalars, metadata)
-    comes from :func:`_load_shared`.
+    comes from :func:`_load_shared`. For a joint-posterior load this also
+    enforces a single file-wide ``n_realizations`` so a mismatched stack
+    at one term/IMT cannot silently misalign branches with the gmmLT.
     """
     grids_mean = {}
     raytrace_grids = {}
+    expected_n_rlz = None
     for term in res_terms:
         location = res_terms[term]["location"]
         for imt_str in hf[term]:
@@ -162,36 +196,19 @@ def _load_realization_means(hf, res_terms, hdf5_path, realization_index):
                 realizations_key = f"{term}_realizations"
                 if realizations_key not in grp:
                     raise ValueError(
-                        f"{hdf5_path}: realization_index="
-                        f"{realization_index} requested but "
-                        f"'{realizations_key}' is missing for "
-                        f"term '{term}', IMT '{imt_str}'")
+                        f"{hdf5_path} [{term}/{imt_str}]: "
+                        f"'{realizations_key}' missing; required when "
+                        f"realization_index={realization_index}")
                 stack = grp[realizations_key]
-                if stack.ndim != 2:
-                    raise ValueError(
-                        f"{hdf5_path}: '{realizations_key}' for "
-                        f"term '{term}', IMT '{imt_str}' must be a 2D "
-                        f"dataset of shape (n_cells, n_realizations), "
-                        f"got ndim={stack.ndim}")
-                if stack.shape[0] != len(cell_ids):
-                    raise ValueError(
-                        f"{hdf5_path}: '{realizations_key}' for "
-                        f"term '{term}', IMT '{imt_str}' has "
-                        f"{stack.shape[0]} rows but 'cell_id' has "
-                        f"{len(cell_ids)} entries")
-                if not 0 <= realization_index < stack.shape[1]:
-                    raise ValueError(
-                        f"{hdf5_path}: realization_index="
-                        f"{realization_index} is out of range for "
-                        f"'{realizations_key}' with {stack.shape[1]} "
-                        f"realizations (term '{term}', IMT '{imt_str}')")
+                expected_n_rlz = _validate_realization_stack(
+                    stack, cell_ids, realization_index, expected_n_rlz,
+                    realizations_key, hdf5_path, term, imt_str)
                 mean_vals = stack[:, realization_index]
                 if not np.all(np.isfinite(mean_vals)):
                     raise ValueError(
-                        f"{hdf5_path}: non-finite values in "
-                        f"'{realizations_key}' column "
-                        f"{realization_index} for term '{term}', "
-                        f"IMT '{imt_str}'")
+                        f"{hdf5_path} [{term}/{imt_str}] "
+                        f"'{realizations_key}': non-finite values in "
+                        f"column {realization_index}")
             if location == "path":
                 raytrace_grids.setdefault(term, {})
                 raytrace_grids[term][imt_str] = build_raytrace_grid(
@@ -243,30 +260,24 @@ def _normalise_realization_index(realization_index):
     if isinstance(realization_index, bool) or not isinstance(
             realization_index, int):
         raise TypeError(
-            f"realization_index must be an int (got "
-            f"{type(realization_index).__name__}: {realization_index!r})")
+            f"realization_index must be int, got "
+            f"{type(realization_index).__name__}: {realization_index!r}")
     return realization_index
 
 
-def _warn_double_count(realization_index, epsilons):
+def _check_double_count(realization_index, epsilons):
     """
-    Emit a warning (not an error) when a non-None ``realization_index`` is
-    combined with any non-zero per-term epsilon. The realization already
-    carries epistemic uncertainty on the mean, so an additional
-    eps*mean_se shift mixes two propagation modes.
+    Reject combinations of a posterior realization and a non-zero per-term
+    epsilon: the realization already encodes epistemic uncertainty on the
+    mean, so an additional eps*mean_se shift double-counts.
     """
-    if realization_index is None or not epsilons:
+    if realization_index is None:
         return
-    nonzero = {t: e for t, e in epsilons.items() if e}
-    if not nonzero:
-        return
-    import warnings
-    warnings.warn(
-        f"GridAdjustedGMPE: realization_index={realization_index} is "
-        f"combined with non-zero epsilons {nonzero}; the posterior "
-        f"realization already encodes epistemic uncertainty on the mean, "
-        f"so this double-counts it. Set epsilons to zero or omit "
-        f"realization_index.", stacklevel=3)
+    nonzero = {t: e for t, e in (epsilons or {}).items() if e}
+    if nonzero:
+        raise ValueError(
+            f"realization_index={realization_index} cannot be combined "
+            f"with non-zero epsilons {nonzero}; pick one propagation mode.")
 
 
 def load_residual_grids(hdf5_path, realization_index=None):
@@ -890,19 +901,21 @@ class GridAdjustedGMPE(GMPE):
         and cached per index. Each logic-tree branch wires in a different
         ``realization_index``; all branches share one HDF5 file and the
         engine cache serves each column once per process. Use ``""``
-        (default, the gmmLT XML idiom) to fall back to the 1D central
-        posterior mean; ``None`` is accepted from direct Python callers
-        but not from TOML/XML. Floats and bools are rejected.
+        (default, the gmmLT XML idiom) to select the 1D central posterior
+        mean; ``None`` is accepted from direct Python callers but not
+        from TOML/XML. Floats and bools are rejected.
 
         Column ordering of ``{term}_realizations`` is the file writer's
         responsibility: column ``r`` must refer to the same posterior
         draw across every term, IMT and cell for a branch to see a
-        coherent joint realization. The aleatory sigma attributes
-        (``{term}_sig``) are shared across columns and are not perturbed
-        by this kwarg. Combining ``realization_index`` with non-zero
-        ``epsilons`` double-counts epistemic uncertainty on the mean and
-        emits a warning. Follows the same pattern as
-        :class:`SungEtAl2022NonErgodic`.
+        coherent joint realization. Every term/IMT in the file must
+        declare the same number of columns; a mismatch raises on load.
+        The aleatory sigma attributes (``{term}_sig``) are shared across
+        columns and are not perturbed by this kwarg. Combining a non-None
+        ``realization_index`` with any non-zero ``epsilons`` entry is
+        rejected: the posterior realization already encodes epistemic
+        uncertainty on the mean, so an additional eps*mean_se shift
+        double-counts.
 
     :param gmpe_options:
         Additional keyword arguments accepted by the model selected by
@@ -932,11 +945,11 @@ class GridAdjustedGMPE(GMPE):
         self.gmpe = registry[gmpe_name](**gmpe_options)
         self.set_parameters()
 
-        # Normalise the realization index and warn if it would double-count
-        # epistemic uncertainty when combined with non-zero epsilons.
+        # Normalise the realization index and reject combinations that
+        # would double-count epistemic uncertainty on the mean.
         self.realization_index = _normalise_realization_index(
             realization_index)
-        _warn_double_count(self.realization_index, epsilons)
+        _check_double_count(self.realization_index, epsilons)
 
         # Load grid-based corrections from the hdf5; they are shared with
         # the other instances reading the same file. Like GMPETable, keep

@@ -20,7 +20,6 @@ import pickle
 import shutil
 import tempfile
 import unittest
-import warnings
 from unittest import mock, skipIf
 from pathlib import Path
 import h5py
@@ -540,12 +539,12 @@ class GridAdjustedGMPETest(unittest.TestCase):
 
 
 class GridAdjustedGMPERealizationTest(unittest.TestCase):
-    """Tests for the realization_index kwarg of GridAdjustedGMPE.
+    """
+    Tests for the realization_index kwarg of GridAdjustedGMPE.
 
     The multi-realization HDF5 layout is the same as the standard one plus
     a 2D dataset ``{term}_realizations`` of shape (n_cells, N) per IMT; the
-    kwarg selects the r-th column as the mean grid. Pattern matches
-    :class:`SungEtAl2022NonErgodic`.
+    kwarg selects the r-th column as the mean grid.
     """
 
     N_REALIZATIONS = 3
@@ -811,19 +810,23 @@ class GridAdjustedGMPEJointPosteriorTest(unittest.TestCase):
             np.testing.assert_array_equal(tau[r], tau[0])
             np.testing.assert_array_equal(phi[r], phi[0])
 
-    def test_double_count_warning_for_rlz_plus_nonzero_epsilon(self):
-        # realization_index + non-zero epsilon mixes two propagation modes;
-        # the GSIM warns rather than silently double-counting.
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always")
+    def test_double_count_rlz_plus_nonzero_epsilon_raises(self):
+        # realization_index + non-zero epsilon mixes two propagation modes
+        # and is rejected at GSIM construction.
+        with self.assertRaises(ValueError) as cm:
             GridAdjustedGMPE(
                 gmpe_name=BASE_GSIM, grid_hdf5_file=self.hdf5,
                 realization_index=0,
                 epsilons={"dL2L": 1.0})
-        self.assertTrue(any("double-counts" in str(w.message)
-                            for w in caught),
-                        f"Expected a double-count warning, got "
-                        f"{[str(w.message) for w in caught]}")
+        self.assertIn("cannot be combined", str(cm.exception))
+
+    def test_zero_epsilons_do_not_trigger_double_count(self):
+        # A fully-zero epsilons dict is the default case and must remain
+        # compatible with any realization_index
+        GridAdjustedGMPE(
+            gmpe_name=BASE_GSIM, grid_hdf5_file=self.hdf5,
+            realization_index=0,
+            epsilons={"dL2L": 0.0, "dS2S": 0.0, "adj_per_km": 0.0})
 
     def test_realization_index_rejects_float(self):
         with self.assertRaises(TypeError):
@@ -852,6 +855,35 @@ class GridAdjustedGMPEJointPosteriorTest(unittest.TestCase):
         self.assertIn("ndim=1", msg)
         self.assertIn("dL2L", msg)
         self.assertIn("PGA", msg)
+
+    def test_column_count_consistency_validation(self):
+        # Every <term>_realizations in the file must declare the same
+        # second dimension; a mismatched term/IMT must raise
+        with h5py.File(self.hdf5, "a") as hf:
+            grp = hf["dS2S"]["PGA"]
+            n_cells = grp["cell_id"][:].shape[0]
+            del grp["dS2S_realizations"]
+            grp.create_dataset(
+                "dS2S_realizations",
+                data=np.zeros((n_cells, self.N_REALIZATIONS + 1),
+                              np.float32))
+        mod._GRID_CACHE.clear()
+        mod._SHARED_CACHE.clear()
+        with self.assertRaises(ValueError) as cm:
+            load_residual_grids(self.hdf5, realization_index=0)
+        self.assertIn("single column count", str(cm.exception))
+
+    def test_invalid_index_raises_cold_and_warm_cache(self):
+        # A cold cache miss and a subsequent hit on a cached valid entry
+        # must both raise on an out-of-range realization_index, so the
+        # cache can never serve a malformed branch.
+        mod._GRID_CACHE.clear()
+        mod._SHARED_CACHE.clear()
+        with self.assertRaises(ValueError):
+            mod.get_residual_grids(self.hdf5, realization_index=99)  # cold
+        mod.get_residual_grids(self.hdf5, realization_index=0)  # warm cache
+        with self.assertRaises(ValueError):
+            mod.get_residual_grids(self.hdf5, realization_index=99)  # warm
 
     def test_row_count_validation(self):
         # If the realizations stack has a different number of rows than

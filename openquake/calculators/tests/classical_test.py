@@ -326,10 +326,18 @@ class ClassicalTestCase(CalculatorTestCase):
     def test_case_59(self):
         # GridAdjustedGMPE with the realization_index kwarg: 3 equal-weight
         # branches share one multi-realization HDF5 and read distinct
-        # columns of the <term>_realizations stack (Sung2022 pattern).
+        # columns of the <term>_realizations stack. Check mean AND
+        # per-branch curves so each realization_index's column selection
+        # is exercised individually.
         self.assert_curves_ok(
             ['hazard_curve-mean-PGA.csv',
-             'hazard_curve-mean-SA(0.5).csv'],
+             'hazard_curve-mean-SA(0.5).csv',
+             'hazard_curve-rlz-000-PGA.csv',
+             'hazard_curve-rlz-000-SA(0.5).csv',
+             'hazard_curve-rlz-001-PGA.csv',
+             'hazard_curve-rlz-001-SA(0.5).csv',
+             'hazard_curve-rlz-002-PGA.csv',
+             'hazard_curve-rlz-002-SA(0.5).csv'],
             case_59.__file__)
 
     def test_case_12(self):

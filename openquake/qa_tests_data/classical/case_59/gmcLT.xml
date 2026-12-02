@@ -6,9 +6,8 @@
 
     <!-- Three equal-weight branches sharing one multi-realization HDF5.
          Each branch picks column `realization_index` of the per-term
-         <term>_realizations stack as the mean adjustment grid, matching
-         the SungEtAl2022NonErgodic pattern (one file, column-sliced at
-         compute time). -->
+         <term>_realizations stack as the mean adjustment grid (one file,
+         column-sliced at GSIM construction). -->
 
     <logicTreeBranch branchID="grid_adjusted_r0">
       <uncertaintyModel>
