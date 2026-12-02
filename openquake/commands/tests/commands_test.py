@@ -633,15 +633,22 @@ class EngineRunJobTestCase(unittest.TestCase):
             sap.runline(f'openquake.commands sensitivity_analysis {job_ini} '
                         'area_source_discretization=[39.9,40.0]')
         print(p)
-        subprocess.run(['bash', '-c', str(p)])  # run the generated script
+        # run the generated script; its last line has the IDs of the
+        # calculations it created, in the order of the parameter values
+        out = subprocess.run(['bash', '-c', str(p)], capture_output=True,
+                             text=True).stdout
+        calc_ids = out.splitlines()[-1].split()
+        self.assertEqual(len(calc_ids), 2, out)
+        # NB: the newest calculation (40.0) comes first, as before
+        newer, older = calc_ids[1], calc_ids[0]
         with Print.patch() as p:
-            sap.runline('openquake.commands compare uhs -1 -2')
+            sap.runline(f'openquake.commands compare uhs {newer} {older}')
         print(p)
         self.assertIn('There are no differences', str(p))
 
         # test compare oqparam
         with Print.patch() as p:
-            sap.runline("openquake.commands compare oqparam -1 -2")
+            sap.runline(f'openquake.commands compare oqparam {newer} {older}')
         self.assertIn('area_source_discretization: 40.0 != 39.9', str(p))
 
     def test_ebr(self):
