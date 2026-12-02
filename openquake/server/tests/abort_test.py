@@ -79,8 +79,9 @@ def test_job_on_another_host_is_not_signalled(running_job):
     job_id, proc = running_job(OTHER_HOST)
     response = services.calc_abort(job_id)
     assert OTHER_HOST in response['error']
+    # a signalled process exits within milliseconds (see the next test)
     with pytest.raises(subprocess.TimeoutExpired):
-        proc.wait(timeout=2)  # the process is still alive
+        proc.wait(timeout=0.5)  # the process is still alive
     assert logs.dbcmd('get_job', job_id).status == 'executing'
 
 
