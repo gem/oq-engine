@@ -1,7 +1,5 @@
-  [Documentation]
-  * Correct Docker environment variable names and configuration examples.
-
   [Michele Simionato]
+  * Correct Docker environment variable names and configuration examples.
   * Fixed the extraction of `losses_by_site` in rupture-based impact
     calculations, where the sites with assets are a subset of the grid
 
