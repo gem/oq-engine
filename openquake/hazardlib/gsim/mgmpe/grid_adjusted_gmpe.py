@@ -86,7 +86,7 @@ def build_raytrace_grid(cell_ids, mean_vals):
             for cell, value in zip(cell_ids, mean_vals)}
 
 
-def load_residual_grids(hdf5_path):
+def load_residual_grids(hdf5_path, realization_index=None):
     """
     Load the hdf5 residual grids into a dict with seven keys:
 
@@ -100,6 +100,13 @@ def load_residual_grids(hdf5_path):
       the HDF5 includes a per-cell dataset "{term}_mean_se" (used by the
       epsilons kwarg of GridAdjustedGMPE). Per-cell sigma is not supported
       for path-based terms.
+
+      When ``realization_index`` is an int, the "mean" entries are built
+      from the r-th column of ``{term}_realizations`` (shape (n_cells, N))
+      rather than the 1D ``{term}`` dataset. The 1D central mean is still
+      required to exist and is reported as the fallback for terms that
+      omit the realization stack. Out-of-range indices and HDF5s missing
+      a required realization stack raise ValueError.
 
     * raytrace_grids: {term: {imt_str: {cell_id: val}, ...}} - H3 cell-id
       lookups for path-based terms (used in raytracing), stored per term
@@ -162,9 +169,27 @@ def load_residual_grids(hdf5_path):
                 grids.setdefault(imt_str, {})
                 sig_scalars.setdefault(imt_str, {})
 
-                # Get group and the mean adj values
+                # Get group and the mean adj values. When a realization
+                # index is requested, slice the r-th column of the 2D
+                # {term}_realizations dataset; the 1D {term} dataset is
+                # the central posterior mean used as the default.
                 grp = hf[term][imt_str]
-                mean_vals = grp[term][:]
+                if realization_index is None:
+                    mean_vals = grp[term][:]
+                else:
+                    realizations_key = f"{term}_realizations"
+                    if realizations_key not in grp:
+                        raise ValueError(
+                            f"realization_index={realization_index} requested "
+                            f"but '{realizations_key}' is missing for "
+                            f"term '{term}', IMT '{imt_str}'")
+                    stack = grp[realizations_key]
+                    if not 0 <= realization_index < stack.shape[1]:
+                        raise ValueError(
+                            f"realization_index={realization_index} is out "
+                            f"of range for '{realizations_key}' with "
+                            f"{stack.shape[1]} realizations")
+                    mean_vals = stack[:, realization_index]
 
                 # Collect h3 resolutions for this term/IMT
                 cell_ids = grp["cell_id"][:].astype(str)
@@ -226,21 +251,27 @@ def load_residual_grids(hdf5_path):
 _GRID_CACHE = {}
 
 
-def get_residual_grids(hdf5_path):
+def get_residual_grids(hdf5_path, realization_index=None):
     """
     Same as load_residual_grids, but the file is loaded only once per process
-    (the stat signature of the file is part of the key, so a changed file is
-    loaded again). The result is shared between callers, which must not
-    modify it (except for the lazily filled raytrace_masks).
+    (the stat signature of the file + the realization index are part of the
+    cache key, so a changed file is loaded again and distinct realization
+    columns are cached separately). The result is shared between callers,
+    which must not modify it (except for the lazily filled raytrace_masks).
 
     :param hdf5_path:
         Path to the hdf5 containing the grid-based adjustments.
+    :param realization_index:
+        Optional int selecting the r-th column of each term's
+        ``{term}_realizations`` dataset in place of the 1D central mean.
     """
     path = os.path.abspath(hdf5_path)
     stat = os.stat(path)
-    key = (path, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size)
+    key = (path, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size,
+           None if realization_index is None else int(realization_index))
     if key not in _GRID_CACHE:
-        _GRID_CACHE[key] = load_residual_grids(path)
+        _GRID_CACHE[key] = load_residual_grids(
+            path, realization_index=realization_index)
     return _GRID_CACHE[key]
 
 
@@ -772,6 +803,16 @@ class GridAdjustedGMPE(GMPE):
         rays crossing many weakly-constrained cells, where the per-km
         shifts can stack into physically unrealistic path adjustments.
 
+    :param realization_index:
+        Optional integer selecting one joint posterior realization from a
+        multi-realization HDF5. When the file stores a 2D dataset named
+        ``{term}_realizations`` of shape (n_cells, N) per term/IMT, this
+        kwarg picks column ``realization_index`` as the mean adjustment
+        for that term. Each logic-tree branch wires in a different
+        ``realization_index``; all branches share one HDF5. Use ``""``
+        (default) to use the 1D central posterior mean. Follows the same
+        pattern as :class:`SungEtAl2022NonErgodic`.
+
     :param gmpe_options:
         Additional keyword arguments accepted by the model selected by
         ``gmpe_name``. In a logic tree, put them alongside ``gmpe_name``
@@ -794,16 +835,25 @@ class GridAdjustedGMPE(GMPE):
     experimental = True # It's not extensively tested yet
 
     def __init__(self, gmpe_name, grid_hdf5_file, epsilons='',
-                 path_cap='', **gmpe_options):
+                 path_cap='', realization_index='', **gmpe_options):
 
         # Instantiate the underlying GMM
         self.gmpe = registry[gmpe_name](**gmpe_options)
         self.set_parameters()
 
+        # Normalise the realization index. An empty string in the gmmLT XML
+        # means "use the 1D central posterior mean"; an int picks the r-th
+        # column of each term's {term}_realizations 2D dataset.
+        if realization_index == '' or realization_index is None:
+            self.realization_index = None
+        else:
+            self.realization_index = int(realization_index)
+
         # Load grid-based corrections from the hdf5; they are shared with
         # the other instances reading the same file. Like GMPETable, keep
         # the loaded data when pickling: extracted files may be gone.
-        self.grid_data = get_residual_grids(grid_hdf5_file)
+        self.grid_data = get_residual_grids(
+            grid_hdf5_file, realization_index=self.realization_index)
 
         # Per-ray path cap (in natural-log units).
         # An empty cap leaves the per-branch total unclipped.
