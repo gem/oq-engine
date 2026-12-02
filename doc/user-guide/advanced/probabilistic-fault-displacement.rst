@@ -470,6 +470,10 @@ threshold P(D > d | M, r).
      - Takao et al. (2013), JJAEE 9(2)
      - reverse, strike-slip
      - 
+   * - ``Takao2016SecondaryFD``
+     - Takao et al. (2016), JJAEE 16(2)
+     - reverse, strike-slip
+     - parameter ``case`` (1 or 2, Table 1)
    * - ``Moss2022SecondaryFD``
      - Moss et al. (2022)
      - reverse
