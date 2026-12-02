@@ -35,7 +35,6 @@ dependencies = [
     "pyzmq~=27.3.0",
     "h3~=4.4.1",
 
-    # unplanned deps
     "decorator~=5.1.1",
     "pillow~=13.0.0",
     "toml~=0.10.2",
@@ -45,8 +44,9 @@ dependencies = [
     "django_cookie_consent~=1.0.0",
     "urllib3~=2.8.0",
     "sqlparse~=0.6.1",
+    "onnxruntime~=1.32.0",
 
-    # geopackages
+    # geospatial packages
     "gdal~=3.13.3",
     "pyproj~=3.8.0",
     "geopandas~=1.2.0",
