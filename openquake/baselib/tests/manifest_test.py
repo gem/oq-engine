@@ -79,7 +79,7 @@ def _apply(included, allfiles, cmd, *args):
         hits = {f for f in allfiles
                 if any(fnmatch.fnmatchcase(f, p) for p in args)}
         return included | hits
-    prefix = args[0] + os.sep  # the directory, for the other directives
+    prefix = os.path.normpath(args[0]) + os.sep  # normalize manifest paths
     if cmd == 'graft':
         return included | {f for f in allfiles if f.startswith(prefix)}
     if cmd in ('recursive-include', 'recursive-exclude'):
