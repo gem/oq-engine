@@ -22,7 +22,7 @@ from decorator import getfullargspec
 from openquake.baselib import use_server
 from openquake.calculators.views import text_table
 from openquake.commonlib import dbapi, logs
-from openquake.commonlib.db import actions
+from openquake.server.db import actions
 
 commands = {}
 for func in vars(actions).values():

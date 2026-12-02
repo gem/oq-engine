@@ -25,8 +25,8 @@ import subprocess
 import sys
 
 from openquake.commonlib import auth, dbapi
-from openquake.commonlib.db import actions
-from openquake.commonlib.db.upgrade_manager import VersioningNotInstalled
+from openquake.server.db import actions
+from openquake.server.db.upgrade_manager import VersioningNotInstalled
 
 # Keep this list in sync with the standalone installer install.py.
 # NOTE: install.py is outside openquake and can not be imported here

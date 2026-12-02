@@ -1,6 +1,6 @@
 """Registry of database actions exposed by the internal API."""
 
-from openquake.commonlib.db import actions
+from openquake.server.db import actions
 
 
 _ACTION_NAMES = (

@@ -104,14 +104,14 @@ The container prompt will appear, and you will have the possibility to run `oq` 
 ```bash
 INFO:root:Creating the initial schema from 0000-base_schema.sql
 INFO:root:Creating the versioning table revision_info
-INFO:root:Executing /usr/src/oq-engine/openquake/commonlib/db/schema/upgrades/0001-job.sql
-INFO:root:Executing /usr/src/oq-engine/openquake/commonlib/db/schema/upgrades/0003-output.sql
-INFO:root:Executing /usr/src/oq-engine/openquake/commonlib/db/schema/upgrades/0004-job.sql
-INFO:root:Executing /usr/src/oq-engine/openquake/commonlib/db/schema/upgrades/0005-index.sql
-INFO:root:Executing /usr/src/oq-engine/openquake/commonlib/db/schema/upgrades/0006-checksum.sql
-INFO:root:Executing /usr/src/oq-engine/openquake/commonlib/db/schema/upgrades/0007-job.sql
-INFO:root:Executing /usr/src/oq-engine/openquake/commonlib/db/schema/upgrades/0008-job-tag.sql
-INFO:root:Executing /usr/src/oq-engine/openquake/commonlib/db/schema/upgrades/0009-workflow.sql
+INFO:root:Executing /usr/src/oq-engine/openquake/server/db/schema/upgrades/0001-job.sql
+INFO:root:Executing /usr/src/oq-engine/openquake/server/db/schema/upgrades/0003-output.sql
+INFO:root:Executing /usr/src/oq-engine/openquake/server/db/schema/upgrades/0004-job.sql
+INFO:root:Executing /usr/src/oq-engine/openquake/server/db/schema/upgrades/0005-index.sql
+INFO:root:Executing /usr/src/oq-engine/openquake/server/db/schema/upgrades/0006-checksum.sql
+INFO:root:Executing /usr/src/oq-engine/openquake/server/db/schema/upgrades/0007-job.sql
+INFO:root:Executing /usr/src/oq-engine/openquake/server/db/schema/upgrades/0008-job-tag.sql
+INFO:root:Executing /usr/src/oq-engine/openquake/server/db/schema/upgrades/0009-workflow.sql
 INFO:root:Upgrade completed in 1.2584140300750732 seconds
 openquake@a4e28beda784:~$ oq --version
 3.25.0

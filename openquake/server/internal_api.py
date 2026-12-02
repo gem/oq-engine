@@ -43,7 +43,7 @@ from django.views.decorators.http import require_http_methods
 from openquake.baselib import workerpool as w
 from openquake.commonlib import dbapi, logs
 from openquake.commonlib.auth import API_KEY
-from openquake.commonlib.db.registry import get_action
+from openquake.server.db.registry import get_action
 
 
 class ApiError(Exception):

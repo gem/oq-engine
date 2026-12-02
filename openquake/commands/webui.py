@@ -27,7 +27,7 @@ from openquake.baselib import config, general
 from openquake.commonlib import dbapi
 from openquake.commonlib.auth import API_KEY, api_key_error
 from openquake.server import postinstall
-from openquake.commonlib.db import actions
+from openquake.server.db import actions
 from openquake.server.utils import check_webserver_running
 
 commands = ['start', 'status', 'stop']

@@ -33,7 +33,7 @@ from threading import Event
 from openquake.baselib import config
 from openquake.commonlib.logs import dbcmd
 from openquake.engine.export import core
-from openquake.commonlib.db import actions
+from openquake.server.db import actions
 from openquake.commonlib.dbapi import db
 from openquake.server.views import job_complete_callback_state
 from openquake.server.tests.views_test import (

@@ -22,7 +22,7 @@ from django.urls import re_path, include, path
 from django.views.generic.base import RedirectView
 
 from openquake.server import views
-from openquake.commonlib.db.tag_admin import tag_admin_site
+from openquake.server.db.tag_admin import tag_admin_site
 from openquake.server.internal_api import v0_urlpatterns
 
 urlpatterns = []

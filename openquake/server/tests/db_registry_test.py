@@ -2,8 +2,8 @@ import ast
 from pathlib import Path
 
 from openquake.commonlib.logs import WORKER_ACTIONS
-from openquake.commonlib.db import actions
-from openquake.commonlib.db.registry import ACTION_REGISTRY, get_action
+from openquake.server.db import actions
+from openquake.server.db.registry import ACTION_REGISTRY, get_action
 
 
 def test_registry_contains_all_database_actions():

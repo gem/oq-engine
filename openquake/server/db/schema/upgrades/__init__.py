@@ -17,6 +17,6 @@
 # along with OpenQuake. If not, see <http://www.gnu.org/licenses/>.
 
 import os
-from openquake.commonlib.db.upgrade_manager import UpgradeManager
+from openquake.server.db.upgrade_manager import UpgradeManager
 
 upgrader = UpgradeManager(os.path.abspath(os.path.dirname(__file__)))

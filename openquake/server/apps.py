@@ -23,7 +23,7 @@ from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 from openquake.baselib import config
 from openquake.commonlib import auth, dbapi
-from openquake.commonlib.db import actions
+from openquake.server.db import actions
 
 # optional dependencies needed in IMPACT mode: (module, package, purpose)
 IMPACT_DEPENDENCIES = [

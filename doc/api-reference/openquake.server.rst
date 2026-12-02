@@ -6,6 +6,7 @@ Subpackages
 
 .. toctree::
 
+    openquake.server.db
     openquake.server.webui
 
 Submodules
