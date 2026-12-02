@@ -9,6 +9,7 @@
     term.
 
   [Michele Simionato]
+  * Support mixed supported Vs30 values in SiMidorikawa1999
   * Fix MacedoEtAl2019 handling of unavailable base sigma components
   * Fix SgobbaEtAl2020 cluster selection for mixed rupture batches
   * Datastore context managers now close the file on exit, including
