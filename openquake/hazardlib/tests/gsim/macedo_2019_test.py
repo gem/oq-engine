@@ -30,6 +30,7 @@ BASE_GMM = gsim("AbrahamsonEtAl2015SInter")
 def test_missing_sigma_components():
     prediction = {'sig': np.array([0.6]), 'tau': np.zeros(1),
                   'phi': np.zeros(1)}
+    # Campbell2003 defines only the TOTAL sigma, so tau and phi must be 0
     base = gsim('Campbell2003')
     assert base.DEFINED_FOR_STANDARD_DEVIATION_TYPES == {const.StdDev.TOTAL}
     inputs = {'base': base, 'PGA': prediction, 'SA(1.0)': prediction}
