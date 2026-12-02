@@ -1,8 +1,8 @@
 openquake.commonlib.db package
-===========================
+==============================
 
 openquake.commonlib.db.actions module
-----------------------------------
+-------------------------------------
 
 .. automodule:: openquake.commonlib.db.actions
     :members:
@@ -10,7 +10,7 @@ openquake.commonlib.db.actions module
     :show-inheritance:
 
 openquake.commonlib.db.upgrade_manager module
-------------------------------------------
+---------------------------------------------
 
 .. automodule:: openquake.commonlib.db.upgrade_manager
     :members:
