@@ -34,6 +34,7 @@ import itertools
 
 from openquake.baselib import __version__, hdf5, general, config
 from openquake.baselib.parallel import Starmap
+from openquake.baselib.onnx import check_onnxruntime
 from openquake.baselib.general import (
     DictArray, AccumDict, engine_version, count_lines)
 from openquake.hazardlib.imt import from_string, sort_by_imt, sec_imts
@@ -1890,6 +1891,7 @@ class OqParam(valid.ParamSet):
         super().validate()
         self.check_source_model()
         self.check_impact()
+        self.check_onnx()
         if isinstance(self.hazard_calculation_id, str):
             path = self.hazard_calculation_id
             if not os.path.isabs(path):
@@ -2850,6 +2852,13 @@ class OqParam(valid.ParamSet):
         if self.impact and not self.region_grid_spacing:
             self.raise_invalid('region_grid_spacing must be set in impact '
                                'mode')
+
+    def check_onnx(self):
+        # secondary perils needing onnxruntime must fail here, before the
+        # calculation starts, and not in the middle of read_inputs
+        for sp in self.get_sec_perils():
+            if sp.requires_onnx:
+                check_onnxruntime(type(sp).__name__)
 
     def check_source_model(self):
         if ('hazard_curves' in self.inputs or 'gmfs' in self.inputs
