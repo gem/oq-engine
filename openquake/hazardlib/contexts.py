@@ -718,10 +718,45 @@ def _nonzero_levels(T, D):
     return lo
 
 
+@compile("void(float32[:,::1], float32[:,::1], float64, float32[::1])")
+def _interp_row(T, D, u, o):
+    # cubic Hermite interpolation of the tabulated curve at the grid
+    # coordinate u, with float32 coefficients to vectorize in float32;
+    # the levels of a row are contiguous, so the loop is vectorized
+    k = int(u)
+    f = u - k
+    f2 = f * f
+    f3 = f2 * f
+    h00 = numpy.float32(2*f3 - 3*f2 + 1)
+    h10 = numpy.float32(f3 - 2*f2 + f)
+    h01 = numpy.float32(-2*f3 + 3*f2)
+    h11 = numpy.float32(f3 - f2)
+    nl = _nonzero_levels(T[k + 1], D[k + 1])
+    for lvl in range(nl):
+        v = (h00 * T[k, lvl] + h10 * D[k, lvl] +
+             h01 * T[k + 1, lvl] + h11 * D[k + 1, lvl])
+        o[lvl] = min(max(v, F32_0), F32_1)
+    o[nl:] = 0.
+
+
+@compile("void(float64[::1], float64, float64, float64, float64, float64,"
+         " float32[::1])")
+def _direct_row(ll, mea, std, phi_b, tmax, scale, o):
+    # PoEs of a row computed directly from the truncated normal
+    for lvl in range(len(ll)):
+        x = (ll[lvl] - mea) / std
+        if x > tmax:
+            # the levels are ascending, so the PoEs of the following
+            # ones are zero too: fill them and stop
+            o[lvl:] = 0.
+            break
+        o[lvl] = _truncnorm_sf_cubic(phi_b, tmax, scale, x)
+
+
 # NB: the tables are numba typed lists of C-contiguous float32 arrays;
 # the output must be C-contiguous too, so that the loop on the levels
 # is vectorized
-@compile("(float64[:,:,:,:], float64[:,:], float64, float64,"
+@compile("(float64[:,:,:,:], float64[:,::1], float64, float64,"
          " ListType(float32[:,::1]), ListType(float32[:,::1]),"
          " float64[:,:], float64[:,:], boolean[:,:], boolean[:], int64,"
          " float32[:,:,::1])")
@@ -729,7 +764,7 @@ def _set_poes_(mst, loglevels, phi_b, tmax, Ts, Ds, mu0, h, ok, regular,
                start, out):
     # mst has shape (2+, G, M, N); out has shape (G, n, M * L1) and is
     # filled with the PoEs of the rows start:start+n for the regular
-    # gsims; the levels of a row are contiguous, so the loop is vectorized
+    # gsims; the table is used when available and the mean is inside it
     M, L1 = loglevels.shape
     G, N = out.shape[:2]
     scale = 1. / (2*phi_b - 1) if .75 <= phi_b <= 1. else 0.
@@ -737,7 +772,6 @@ def _set_poes_(mst, loglevels, phi_b, tmax, Ts, Ds, mu0, h, ok, regular,
         if not regular[g]:
             continue
         for m in range(M):
-            mL1 = m * L1
             # the tables are taken outside the loop on the rows, since
             # accessing a typed list is slow
             T = Ts[g * M + m]
@@ -745,36 +779,13 @@ def _set_poes_(mst, loglevels, phi_b, tmax, Ts, Ds, mu0, h, ok, regular,
             kmax = len(T) - 2  # so that k + 1 is a valid index
             for n in range(N):
                 mea = mst[0, g, m, start + n]
-                o = out[g, n, mL1:mL1 + L1]
+                o = out[g, n, m * L1:(m + 1) * L1]
                 u = (mea - mu0[g, m]) / h[g, m]
-                if ok[g, m] and 0. <= u <= kmax:  # false for NaNs
-                    # cubic Hermite interpolation of the tabulated curve,
-                    # with float32 coefficients to vectorize in float32
-                    k = int(u)
-                    f = u - k
-                    f2 = f * f
-                    f3 = f2 * f
-                    h00 = numpy.float32(2*f3 - 3*f2 + 1)
-                    h10 = numpy.float32(f3 - 2*f2 + f)
-                    h01 = numpy.float32(-2*f3 + 3*f2)
-                    h11 = numpy.float32(f3 - f2)
-                    nl = _nonzero_levels(T[k + 1], D[k + 1])
-                    for lvl in range(nl):
-                        v = (h00 * T[k, lvl] + h10 * D[k, lvl] +
-                             h01 * T[k + 1, lvl] + h11 * D[k + 1, lvl])
-                        o[lvl] = min(max(v, F32_0), F32_1)
-                    o[nl:] = 0.
-                    continue
-                # direct computation, also for the means outside the table
-                std = mst[1, g, m, start + n]
-                for lvl in range(L1):
-                    x = (loglevels[m, lvl] - mea) / std
-                    if x > tmax:
-                        # the levels are ascending, so the PoEs of the
-                        # following ones are zero too: fill them and stop
-                        o[lvl:] = 0.
-                        break
-                    o[lvl] = _truncnorm_sf_cubic(phi_b, tmax, scale, x)
+                if ok[g, m] and 0. <= u <= kmax:  # NaN/inf means fail here
+                    _interp_row(T, D, u, o)
+                else:  # direct computation, also for means outside the table
+                    _direct_row(loglevels[m], mea, mst[1, g, m, start + n],
+                                phi_b, tmax, scale, o)
 
 
 # the table of the PoE curve P(mu) = S((ll - mu) / sigma) is computed on
