@@ -41,7 +41,8 @@ receiver_ports = 1921-1930
 server = http://127.0.0.1:8800
 username =
 password =
-authkey = changeme
+# key of the internal API, random (see oq_api_key in oq_zmq.yaml)
+authkey = {{ oq_api_key }}
 
 [zworkers]
 host_cores =

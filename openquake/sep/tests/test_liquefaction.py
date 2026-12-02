@@ -136,7 +136,8 @@ class CaliSmallLiquefactionTestCase(unittest.TestCase):
     def test_todorovic_2022(self):
         model_instance = TodorovicSilva2022NonParametric()
         model_instance.prepare(self.sites)
-        inference_session = PicklableInferenceSession(model_instance.model)
+        inference_session = PicklableInferenceSession(
+            model_instance.model, 'TodorovicSilva2022NonParametric')
         out_class, out_prob = todorovic_silva_2022_nonparametric_general(
             pgv=self.pgv,
             vs30=self.sites["vs30"],

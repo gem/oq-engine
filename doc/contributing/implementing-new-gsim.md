@@ -88,10 +88,13 @@ dependent on machine learning models, i.e. dependent on ``.onnx`` files. In that
 learning model must be instantiated in the ``__init__`` method by using a
 ``PicklableInferenceSession`` class. Interested users should study the module
 ``taherian_2024_inland.py`` which is a simple example of how to implement such GSIMs.
-Basically the ``__init__` method will have the form
+Basically the ``__init__` method will have the form (the second argument
+is the name of the GSIM, used in the error message if onnxruntime is not
+installed)
 ```python
 def __init__(self):
-    self.session = PicklableInferenceSession(path_to_onnx_file)
+    self.session = PicklableInferenceSession(
+        path_to_onnx_file, type(self).__name__)
 ```
 and then ``self.session.run`` will be called in the ``compute`` method or in same helper
 function called by the ``compute`` method. The ``PicklableInferenceSession`` takes case

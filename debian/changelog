@@ -1,8 +1,19 @@
+  [Christopher Brooks]
+  * Fixed volcanic path tracing unit issues (mixing decimal degrees and km
+    and non-rigorous boundary conditions) in bahrampouriEtAl2021. Added some
+    unit tests and updated against the published erratum on this GMM.
+
+  [Christopher Brooks, Michele Simionato]
+  * Fix a boundary condition bug in HongGoda2007 site term by
+    instead importing the already used AtkinsonBoore2006 site
+    term.
+
   [Michele Simionato]
   * Fix MacedoEtAl2019 handling of unavailable base sigma components
   * Fix SgobbaEtAl2020 cluster selection for mixed rupture batches
+  * Datastore context managers now close the file on exit, including
+    failed exports. Use borrow() when borrowing a datastore.
   * Reject unsupported class C at Vs30 = 180 m/s in TusaLanger2016
-  * Fixed HongGoda2007 nonlinear site amplification at Vs30 = 180 m/s
   * Fixed the extraction of `losses_by_site` in rupture-based impact
     calculations, where the sites with assets are a subset of the grid
   * A child calculation can use sites different from the sites of the

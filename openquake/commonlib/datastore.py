@@ -151,9 +151,6 @@ def create_job_dstore(description='custom calculation', parent=(), ini=None):
         dic = dict(description=description, calculation_mode='custom')
     log = logs.init(dic)
     dstore = new(log.calc_id, log.get_oqparam(validate=False), mode='w')
-    dstore.close_on_exit = True
-    # reopening after a `with` block must not truncate the file
-    dstore.mode = 'r+'
     dstore.parent = parent
     if parent:
         dstore._export_dir = get_oq(parent).export_dir
@@ -200,6 +197,10 @@ class DataStore(collections.abc.MutableMapping):
     ...     print(dstore['example'][()])
     42
 
+    A with block closes the datastore on exit. When borrowing a datastore
+    from a caller, use ``with dstore.borrow():`` to keep its original
+    open or closed state.
+
     When reading the items, the DataStore will return a generator. The
     items will be ordered lexicographically according to their name.
 
@@ -218,12 +219,14 @@ class DataStore(collections.abc.MutableMapping):
         self.filename = path
         self.ppath = ppath
         self.parent = ()  # can be set later
-        self.close_on_exit = False  # set by create_job_dstore
         self.mode = mode or ('r+' if os.path.exists(self.filename) else 'w')
         if self.mode == 'r' and not os.path.exists(self.filename):
             raise IOError('File not found: %s' % self.filename)
         self.hdf5 = ()  # so that `key in self.hdf5` is valid
         self.open(self.mode)
+        # Reopening after a with block must preserve the file we created.
+        if self.mode in ('w', 'w-', 'x'):
+            self.mode = 'r+'
         if mode != 'r':  # w, a or r+
             performance.init_performance(self.hdf5)
         if 'calc_' in path:
@@ -611,17 +614,19 @@ class DataStore(collections.abc.MutableMapping):
         del self.hdf5[key]
 
     def __enter__(self):
-        # close on exit if it was closed on enter or if it was created
-        # by create_job_dstore, which hands it over to the caller
-        self.was_close = self.hdf5 == () or self.close_on_exit
-        if self.hdf5 == ():
-            self.open(self.mode)
-        return self
+        return self.open(self.mode)
 
     def __exit__(self, etype, exc, tb):
-        if self.was_close:  # and has been opened in __enter__, close it
-            self.close()
-        self.was_close = True
+        self.close()
+
+    @contextmanager
+    def borrow(self):
+        """Open for this block, keeping a caller's open datastore open."""
+        if self.hdf5 == ():
+            with self:
+                yield self
+        else:
+            yield self
 
     def __getstate__(self):
         # make the datastore pickleable

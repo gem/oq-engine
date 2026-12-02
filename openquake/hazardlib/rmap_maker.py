@@ -726,16 +726,15 @@ def get_cmakers(all_trt_smrs, full_lt, oq):
 
 def read_unc_ts_sets(dstore):
     """
-    :param dstore: a DataStore instance, possibly closed
+    :param dstore: an open DataStore-like object
     :returns: the ordered list of unique trt_smrs tuples, one per
         realization set, or None if unc_ts_sets is not stored
 
     The stored row order determines the gid numbering.
     """
-    with dstore:  # NB: the datastore is closed when passed to a task
-        # Preserve the stored order, which determines gid numbering.
-        if 'unc_ts_sets' in dstore:
-            return [tuple(t) for t in dstore['unc_ts_sets'][:]]
+    # Preserve the stored order, which determines gid numbering.
+    if 'unc_ts_sets' in dstore:
+        return [tuple(t) for t in dstore['unc_ts_sets'][:]]
 
 
 def read_cmakers(dstore, full_lt=None):

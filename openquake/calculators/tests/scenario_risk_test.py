@@ -19,7 +19,6 @@
 import os
 import shutil
 import tempfile
-from contextlib import closing
 from types import SimpleNamespace
 
 import numpy
@@ -64,7 +63,7 @@ def test_shakemap_remap_updates_aggregations(tmp_path):
     oq = SimpleNamespace(aggregate_by=[['id']], loss_types=['structural'])
     assets = asset.AssetCollection(exp, grid, None, oq.aggregate_by)
     path = str(tmp_path / 'shakemap.hdf5')
-    with closing(DataStore(path, mode='w')) as dstore:
+    with DataStore(path, mode='w') as dstore:
         calc = SimpleNamespace(datastore=dstore, oqparam=oq)
         base.save_agg_values(dstore, assets, oq.loss_types, oq.aggregate_by)
         base._store_shakemap_sites(calc, grid.filtered([1]), assets)
@@ -301,7 +300,7 @@ class ScenarioRiskTestCase(CalculatorTestCase):
         oq.inputs['gmfs'] = [fname]
         with tempfile.TemporaryDirectory() as tmpdir:
             path = os.path.join(tmpdir, 'imported.hdf5')
-            with closing(DataStore(path, mode='w')) as imported:
+            with DataStore(path, mode='w') as imported:
                 # importing the exported file must keep the GMFs attached to
                 # the same grid sites: the rows of the complete grid used by
                 # the GMFs are the same as in the original calculation, and

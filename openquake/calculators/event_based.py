@@ -299,7 +299,7 @@ def event_based(allrups, cmakers, sids, secperils, dstore, monitor):
     cmon = monitor('computing gmfs', measuremem=False)
     umon = monitor('updating gmfs', measuremem=False)
     with smon:
-        with dstore:
+        with dstore.borrow():
             sites = dstore['sitecol'].select_sids(sids)
     kdt = KDTree(sites.xyz)  # instantiated once per task
     for rups, cmaker in zip(allrups, cmakers):
