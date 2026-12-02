@@ -17,11 +17,14 @@
 # along with OpenQuake.  If not, see <http://www.gnu.org/licenses/>.
 
 import copy
+import math
 import time
+import logging
 import warnings
 import operator
 import numpy
 import shapely
+from numba.typed import List
 from scipy.interpolate import interp1d
 
 from openquake.baselib import config
@@ -71,6 +74,9 @@ EPS = 1E-3
 #: from the @slowtask in oq-risk-tests
 PAIR_COST = 20.
 MAX_CTX = 10_000  # max number of rows passed to the GMPEs, see _gen_poes
+# rows per slice in _gen_chunk_poes: the PoEs of a slice stay in the CPU
+# cache, while the overhead per slice is small (128 or 256 are optimal)
+SLICE_ROWS = 128
 # max number of (expected) contexts held in memory at the same time when
 # collapsing, see _collapse_by_mag; 5 millions gave workers of over 11 GB
 # in the CHN model
@@ -688,24 +694,256 @@ def estimate_nctxs(cmaker, srcs, sitecol):
 # will become shorter in the N dimension (number of affected sites), or to
 # collapse the ruptures, then the survival function will be called fewer times;
 # the loops are fused, i.e. no temporary arrays are allocated, and
-# _truncnorm_sf_cubic skips evaluations beyond the zero-PoE cutoff
-@compile("(float64[:,:,:], float64[:,:], float64, float64, float32[:,:])")
-def _set_poes_(mean_std, loglevels, phi_b, tmax, out):
+# _truncnorm_sf_cubic skips evaluations beyond the zero-PoE cutoff;
+# when a table of the PoE curve is available (see _build_tabs) the PoEs
+# of a row are interpolated from it instead, which is much faster
+F32_0 = numpy.float32(0.)
+F32_1 = numpy.float32(1.)
+
+
+@compile("int64(float32[:], float32[:])")
+def _nonzero_levels(T, D):
+    # number of levels with T or D nonzero in a row of a table, i.e. with
+    # x <= tmax: the condition holds for the first levels only, since the
+    # levels are ascending, so it is found by bisection; the interpolated
+    # PoEs of the other levels are exactly zero, since the row before has
+    # zeros at the same levels
+    lo, hi = 0, len(T)
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if T[mid] > 0. or D[mid] > 0.:
+            lo = mid + 1
+        else:
+            hi = mid
+    return lo
+
+
+# NB: the tables are numba typed lists of C-contiguous float32 arrays;
+# the output must be C-contiguous too, so that the loop on the levels
+# is vectorized
+@compile("(float64[:,:,:,:], float64[:,:], float64, float64,"
+         " ListType(float32[:,::1]), ListType(float32[:,::1]),"
+         " float64[:,:], float64[:,:], boolean[:,:], boolean[:], int64,"
+         " float32[:,:,::1])")
+def _set_poes_(mst, loglevels, phi_b, tmax, Ts, Ds, mu0, h, ok, regular,
+               start, out):
+    # mst has shape (2+, G, M, N); out has shape (G, n, M * L1) and is
+    # filled with the PoEs of the rows start:start+n for the regular
+    # gsims; the levels of a row are contiguous, so the loop is vectorized
     M, L1 = loglevels.shape
-    N = mean_std.shape[2]
+    G, N = out.shape[:2]
     scale = 1. / (2*phi_b - 1) if .75 <= phi_b <= 1. else 0.
-    for m in range(M):
-        mL1 = m * L1
-        for n in range(N):
-            mea = mean_std[0, m, n]
-            std = mean_std[1, m, n]
-            for lvl in range(L1):
-                out[mL1 + lvl, n] = _truncnorm_sf_cubic(
-                    phi_b, tmax, scale, (loglevels[m, lvl] - mea) / std)
+    for g in range(G):
+        if not regular[g]:
+            continue
+        for m in range(M):
+            mL1 = m * L1
+            # the tables are taken outside the loop on the rows, since
+            # accessing a typed list is slow
+            T = Ts[g * M + m]
+            D = Ds[g * M + m]
+            kmax = len(T) - 2  # so that k + 1 is a valid index
+            for n in range(N):
+                mea = mst[0, g, m, start + n]
+                o = out[g, n, mL1:mL1 + L1]
+                u = (mea - mu0[g, m]) / h[g, m]
+                if ok[g, m] and 0. <= u <= kmax:  # false for NaNs
+                    # cubic Hermite interpolation of the tabulated curve,
+                    # with float32 coefficients to vectorize in float32
+                    k = int(u)
+                    f = u - k
+                    f2 = f * f
+                    f3 = f2 * f
+                    h00 = numpy.float32(2*f3 - 3*f2 + 1)
+                    h10 = numpy.float32(f3 - 2*f2 + f)
+                    h01 = numpy.float32(-2*f3 + 3*f2)
+                    h11 = numpy.float32(f3 - f2)
+                    nl = _nonzero_levels(T[k + 1], D[k + 1])
+                    for lvl in range(nl):
+                        v = (h00 * T[k, lvl] + h10 * D[k, lvl] +
+                             h01 * T[k + 1, lvl] + h11 * D[k + 1, lvl])
+                        o[lvl] = min(max(v, F32_0), F32_1)
+                    o[nl:] = 0.
+                    continue
+                # direct computation, also for the means outside the table
+                std = mst[1, g, m, start + n]
+                for lvl in range(L1):
+                    x = (loglevels[m, lvl] - mea) / std
+                    if x > tmax:
+                        # the levels are ascending, so the PoEs of the
+                        # following ones are zero too: fill them and stop
+                        o[lvl:] = 0.
+                        break
+                    o[lvl] = _truncnorm_sf_cubic(phi_b, tmax, scale, x)
 
 
-def _set_poes(mean_std, loglevels, phi_b, out):
-    _set_poes_(mean_std, loglevels, phi_b, get_tmax(phi_b), out)
+# the table of the PoE curve P(mu) = S((ll - mu) / sigma) is computed on
+# a grid of means with step TAB_STEP * sigma: the cubic Hermite
+# interpolation has an error of ~6e-8 for truncation levels of 5 and
+# ~1e-6 for 4; the curve has a kink at the truncation, which makes the
+# error ~ 0.14 * TAB_STEP * phi(tmax) / z, so the tables are not used
+# for tmax < TAB_MIN_TMAX (error above 1e-5), where the direct kernel runs
+TAB_STEP = .05
+TAB_MIN_TMAX = 3.5
+SQRT2PI = math.sqrt(2 * math.pi)
+
+
+@compile("(float64[:], float64, float64, float64, float64, float64,"
+         " float32[:,:], float32[:,:])")
+def _build_tab_(ll, sigma, mu0, h, phi_b, tmax, T, D):
+    # T[k, l] = S((ll[l] - mu_k) / sigma) for mu_k = mu0 + k * h, while
+    # D[k, l] = h * dT/dmu (zero beyond the truncation) is the derivative
+    # used by the Hermite interpolation
+    scale = 1. / (2*phi_b - 1) if .75 <= phi_b <= 1. else 0.
+    z = 2*phi_b - 1
+    for k in range(len(T)):
+        mu = mu0 + k * h
+        for lvl in range(len(ll)):
+            x = (ll[lvl] - mu) / sigma
+            T[k, lvl] = _truncnorm_sf_cubic(phi_b, tmax, scale, x)
+            if -tmax <= x <= tmax:
+                D[k, lvl] = h * math.exp(-x*x/2) / SQRT2PI / z / sigma
+            else:
+                D[k, lvl] = 0.
+
+
+# cache of the tables of the PoE curves, shared by all the chunks of a
+# process: (loglevels, sigma, phi_b) -> (mu0, h, T, D); it is emptied
+# when it uses more than MAX_TAB_BYTES; since a table depends only on its
+# key, the PoEs do not depend on the chunks computed before
+TAB_CACHE = {}
+MAX_TAB_BYTES = 200 * 2**20  # max memory of the cache per process (core)
+TAB_CACHE_BYTES = [0]  # bytes used by the cache, a list to be mutable
+_NO_TAB = numpy.zeros((1, 1), F32)  # placeholder, never accessed
+_NO_TABS = {}  # (G, M) -> placeholder for _set_poes_, see _no_tabs
+
+
+def _typed(arrays):
+    # a numba typed list of arrays
+    lst = List()
+    for arr in arrays:
+        lst.append(arr)
+    return lst
+
+
+def _no_tabs(G, M):
+    # placeholder for _set_poes_ when no table is available
+    if (G, M) not in _NO_TABS:
+        _NO_TABS[G, M] = (
+            _typed([_NO_TAB] * (G * M)), _typed([_NO_TAB] * (G * M)),
+            numpy.zeros((G, M)), numpy.ones((G, M)),
+            numpy.zeros((G, M), bool))
+    return _NO_TABS[G, M]
+
+
+def _get_tab(ll, sigma, phi_b, tmax):
+    # returns (mu0, h, T, D); the table covers the means where the PoE
+    # curve is not constant, i.e. from ll[0] - tmax * sigma to
+    # ll[-1] + tmax * sigma, with a spare point on each side
+    key = (ll.tobytes(), sigma, phi_b)
+    tab = TAB_CACHE.get(key)
+    if tab is not None:
+        return tab
+    if TAB_CACHE_BYTES[0] > MAX_TAB_BYTES:  # free the memory
+        TAB_CACHE.clear()
+        TAB_CACHE_BYTES[0] = 0
+    h = sigma * TAB_STEP
+    K = math.ceil((ll[-1] - ll[0] + 2 * tmax * sigma) / h) + 3
+    mu0 = ll[0] - tmax * sigma - h
+    T = numpy.empty((K, len(ll)), F32)
+    D = numpy.empty_like(T)
+    _build_tab_(ll, sigma, mu0, h, phi_b, tmax, T, D)
+    tab = TAB_CACHE[key] = (mu0, h, T, D)
+    TAB_CACHE_BYTES[0] += T.nbytes + D.nbytes
+    return tab
+
+
+def log_tab_cache(cmakers, mags_by_trt, num_cores):
+    """
+    Log the upper limit of the memory used by the cache of the PoE tables,
+    per core and in total, and the number of tables that could be built
+    (at most one per magnitude, gsim and IMT of each ContextMaker)
+
+    :param cmakers: an iterable of ContextMakers
+    :param mags_by_trt: dictionary TRT -> magnitudes (or empty)
+    :param num_cores: the number of cores used by the calculation
+    """
+    tables = 0
+    for cm in cmakers:
+        mags = mags_by_trt.get(cm.trt, ()) if mags_by_trt else ()
+        M = cm.loglevels.array.shape[0]
+        tables += len(mags) * len(cm.gsims) * M
+    mb = MAX_TAB_BYTES / 2**20
+    logging.info('PoE tables cache: at most %.0f MB per core, i.e. %.1f GB '
+                 'for %d cores; up to %d tables', mb,
+                 mb * num_cores / 2**10, num_cores, tables)
+
+
+def _build_tabs(mst, loglevels, phi_b, regular=None):
+    """
+    :param mst: means and standard deviations of shape (2+, G, M, N)
+    :param loglevels: intensity levels of shape (M, L1)
+    :param phi_b: ndtr(truncation_level)
+    :param regular: if given, a boolean array of G flags (no table for
+        the gsims with a False flag)
+    :returns:
+        a tuple (Ts, Ds, mu0, h, ok) with Ts and Ds numba typed lists of
+        G * M arrays, and mu0, h, ok of shape (G, M), or None if no table
+        is usable; ok[g, m] is True when the table can be used, i.e.
+        when sigma is positive and the same for all the N rows
+    """
+    G, M = mst.shape[1:3]
+    tmax = get_tmax(phi_b)
+    if not TAB_MIN_TMAX <= tmax < numpy.inf:
+        return None
+    sig = mst[1, :, :, 0]
+    ok = (mst[1] == sig[:, :, None]).all(axis=2) & (sig > 0)
+    if regular is not None:
+        ok &= regular[:, None]
+    if not ok.any():
+        return None
+    Ts, Ds = [], []
+    mu0 = numpy.zeros((G, M))
+    h = numpy.ones((G, M))
+    for g in range(G):
+        for m in range(M):
+            if ok[g, m]:
+                mu0[g, m], h[g, m], T, D = _get_tab(
+                    loglevels[m], sig[g, m], phi_b, tmax)
+            else:
+                T = D = _NO_TAB
+            Ts.append(T)
+            Ds.append(D)
+    return _typed(Ts), _typed(Ds), mu0, h, ok
+
+
+_ONE_REGULAR = numpy.ones(1, bool)
+
+
+def _set_poes(mean_std, loglevels, phi_b, out, tabs=None):
+    # mean_std has shape (2, M, N) and out shape (N, L): a single gsim
+    if tabs is None:
+        tabs = _no_tabs(1, loglevels.shape[0])
+    _set_poes_(mean_std[:, None], loglevels, phi_b, get_tmax(phi_b),
+               *tabs, _ONE_REGULAR, 0, out[None])
+
+
+def _is_regular(gsim):
+    # True for the gsims computed by _set_poes_ in _gen_chunk_poes, False
+    # for the ones requiring the special cases in set_poes
+    return not (hasattr(gsim, 'weights_signs') or
+                hasattr(gsim, 'mixture_model') or hasattr(gsim, 'weights'))
+
+
+def _zero_imts(gsim, imts, L1, out):
+    # set to zero the PoEs of the IMTs with weight 0, set by the engine
+    # when parsing the gsim logictree, see _build_branches; out has
+    # shape (N, L)
+    imtweight = getattr(gsim, 'weight', None)  # ImtWeight or None
+    if imtweight:
+        for m, imt in enumerate(imts):
+            if imtweight.dic.get(imt) == 0:
+                out[:, m * L1:(m + 1) * L1] = 0
 
 
 def _fix(gsimdict, betw):
@@ -1533,25 +1771,36 @@ class ContextMaker(object):
         # split large context arrays to avoid filling the CPU cache
         with self.gmf_mon:
             mean_stdt = self.get_mean_stds([ctx], split_by_mag=False)
-
-        if len(ctx) < 100:
-            # do not split in slices to make debugging easier
-            slices = [slice(0, len(ctx))]
-        else:
-            # making plenty of slices so that the array `poes` is small
-            slices = split_in_slices(len(ctx), 2*L1)
-        for slc in slices:
+        ll = self.loglevels.array
+        n = len(ctx)
+        # the regular gsims are computed with a single call to _set_poes_
+        # per slice, the others with set_poes or get_poes_site
+        regular = numpy.array([not self.oq.af and _is_regular(gsim)
+                               for gsim in self.gsims])
+        with self.poe_mon:
+            # the tables of the PoE curves are built once per chunk
+            tabs = (_build_tabs(mean_stdt, ll, self.phi_b, regular)
+                    or _no_tabs(G, M))
+            tmax = get_tmax(self.phi_b)
+        for slc in split_in_slices(n, math.ceil(n / SLICE_ROWS)):
             with self.poe_mon:
-                # this is allocating at most a few MB of RAM
-                poes = numpy.zeros((slc.stop-slc.start, M*L1, G), F32)
-                # NB: using .empty would break the MixtureModelGMPETestCase
+                ns = slc.stop - slc.start
+                buf = numpy.empty((G, ns, M * L1), F32)
+                _set_poes_(mean_stdt, ll, self.phi_b, tmax, *tabs, regular,
+                           slc.start, buf)
                 for g, gsim in enumerate(self.gsims):
+                    if regular[g]:
+                        _zero_imts(gsim, self.imtls, L1, buf[g])
+                        continue
                     ms = mean_stdt[:2, g, :, slc]
-                    # builds poes of shape (n, L, G)
                     if self.oq.af:  # amplification method
-                        poes[:, :, g] = get_poes_site(ms, self, ctx[slc])
-                    else:  # regular case
-                        set_poes(gsim, ms, self, ctx, poes[:, :, g], slc)
+                        buf[g] = get_poes_site(ms, self, ctx[slc])
+                    else:  # special cases
+                        buf[g] = 0.  # the mixture model sums to buf[g]
+                        set_poes(gsim, ms, self, ctx, buf[g], slc)
+                # poes of shape (n, L, G), as the consumers need; a view,
+                # since a contiguous copy costs more than the strided access
+                poes = buf.transpose(1, 2, 0)
             yield (poes,
                    mean_stdt[0, :, :, slc],
                    mean_stdt[1, :, :, slc],
@@ -1560,10 +1809,10 @@ class ContextMaker(object):
         #cs,ms,ps = ctx.nbytes/TWO20, mean_stdt.nbytes/TWO20, poes.nbytes/TWO20
         #print('C=%.1fM, mean_stds=%.1fM, poes=%.1fM, G=%d' % (cs, ms, ps, G))
 
-    def gen_poes(self, ctx):
+    def gen_poes(self, ctx, dtype=F64):
         """
         :param ctx: a vectorized context (recarray) of size N
-        :param rup_indep: rupture flag (false for mutex ruptures)
+        :param dtype: the dtype of the yielded poes, F64 (default) or F32
         :yields: poes, mea_sig, ctxt with poes of shape (N, L, G)
         """
         ctx.mag = numpy.round(ctx.mag, 3)
@@ -1571,9 +1820,13 @@ class ContextMaker(object):
             ctxt = ctx[ctx.mag == mag]
             self.cfactor[0] += len(ctxt)
             for poes, mea, sig, tau, slc in self._gen_poes(ctxt):
-                # NB: using directly 64 bit poes would be slower without reason
-                # since with astype(F64) the numbers are identical
-                yield poes.astype(F64), mea, sig, tau, ctxt[slc]
+                # NB: the poes are computed in float32, so the float64 copy
+                # has the same numbers; it is needed by the code doing numpy
+                # arithmetic on the poes, which would be float32 otherwise
+                # and lose precision (see the disagg/case_5 test)
+                if dtype is F64:  # a C-contiguous copy
+                    poes = poes.astype(F64, order='C')
+                yield poes, mea, sig, tau, ctxt[slc]
 
     # called by get_rmap, also documented in the manual
     def get_pmap(self, ctx, tom=None, rup_mutex={}):
@@ -1617,7 +1870,10 @@ class ContextMaker(object):
             if len(groups) > 1:
                 self._update_by_group(pmap, ctx, groups)
                 return
-        for poes, mea, sig, tau, ctxt in self.gen_poes(ctx):
+        # the independent ruptures use the float32 poes directly, since
+        # update_pmap_r and update_pmap_i compute in float64 anyway
+        dtype = F64 if rup_mutex or self.cluster else F32
+        for poes, mea, sig, tau, ctxt in self.gen_poes(ctx, dtype):
             # ctxt contains an unique magnitude
             if rup_mutex:
                 pmap.update_mutex(poes, ctxt, self.tom.time_span, rup_mutex)
@@ -1650,7 +1906,7 @@ class ContextMaker(object):
             cctx = collapse_ctx(ctx, rparams, dparams, self.collapse_precision)
             after += len(cctx) * len(gidxs) / G
             cm = self.copy(gsims=[self.gsims[g] for g in gidxs])
-            for poes, _mea, _sig, _tau, ctxt in cm.gen_poes(cctx):
+            for poes, _mea, _sig, _tau, ctxt in cm.gen_poes(cctx, F32):
                 for k, g in enumerate(gidxs):
                     pmap.update_indep(poes[:, :, k:k+1], ctxt,
                                       self.tom.time_span, gslc=slice(g, g+1))
@@ -1868,9 +2124,9 @@ def combine_pmf(o1, o2):
 def _get_poes(mean_std, loglevels, phi_b):
     # returns a matrix of shape (N, L)
     N = mean_std.shape[2]  # shape (2, M, N)
-    out = numpy.empty((loglevels.size, N), F32)  # shape (L, N)
+    out = numpy.empty((N, loglevels.size), F32)  # shape (N, L)
     _set_poes(mean_std, loglevels, phi_b, out)
-    return out.T
+    return out
 
 
 def set_poes(gsim, mean_std, cmaker, ctx, out, slc):
@@ -1926,14 +2182,8 @@ def set_poes(gsim, mean_std, cmaker, ctx, out, slc):
             avgs.append(poes @ gsim.weights)
         out[:] = numpy.concatenate(avgs)
     else:  # regular case
-        _set_poes(mean_std, loglevels, phi_b, out.T)
-    imtweight = getattr(gsim, 'weight', None)  # ImtWeight or None
-    for m, imt in enumerate(cmaker.imtls):
-        mL1 = m * L1
-        if imtweight and imtweight.dic.get(imt) == 0:
-            # set by the engine when parsing the gsim logictree
-            # when 0 ignore the contribution: see _build_branches
-            out[:, mL1:mL1 + L1] = 0
+        _set_poes(mean_std, loglevels, phi_b, out)
+    _zero_imts(gsim, cmaker.imtls, L1, out)
 
 
 # used in boore_atkinson_2008

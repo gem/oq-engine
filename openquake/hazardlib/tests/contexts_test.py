@@ -528,8 +528,10 @@ class SharedGSIMTestCase(unittest.TestCase):
         for maker in (cm, cm.copy(gsims=gsims + [gsims[1]])):
             with self.subTest(branches=len(maker.gsims)):
                 separate = [maker.get_4MN([ctx], gsim)[:2] for gsim in gsims]
+                # small slices, to test the splitting in several chunks
                 with mock.patch.object(maker, '_compute_group',
-                                       wraps=maker._compute_group) as grouped:
+                                       wraps=maker._compute_group) as grouped, \
+                        mock.patch.object(contexts, 'SLICE_ROWS', 50):
                     chunks = list(maker._gen_chunk_poes(ctx))
                 grouped.assert_called_once()
                 self.assertGreater(len(chunks), 1)
@@ -754,13 +756,44 @@ class CubicPoETestCase(unittest.TestCase):
         for cutoff in (1e-9, .68, 5., 9.):
             phi = stats.ndtr(cutoff)
             tmax = stats.get_tmax(phi)
-            x = numpy.r_[numpy.arange(-10., 10., 1/128), tmax,
-                         numpy.nextafter(tmax, numpy.inf), numpy.nan,
-                         -numpy.inf, numpy.inf]
+            # the levels are ascending, as in the engine
+            x = numpy.r_[-numpy.inf, numpy.arange(-10., 10., 1/128), tmax,
+                         numpy.nextafter(tmax, numpy.inf), numpy.inf]
             mean_std = numpy.zeros((2, 1, 1))
             mean_std[1] = 1.
-            actual = numpy.empty((len(x), 1), numpy.float32)
+            actual = numpy.empty((1, len(x)), numpy.float32)
             contexts._set_poes(mean_std, x[None, :], phi, actual)
             exact = [stats._truncnorm_sf(phi, tmax, v) for v in x]
-            aac(actual[:, 0], exact, atol=1e-8, rtol=1e-5)
-            self.assertTrue((actual[x > tmax] == 0.).all())
+            aac(actual[0], exact, atol=1e-8, rtol=1e-5)
+            self.assertTrue((actual[0, x > tmax] == 0.).all())
+            # NaN is not ordered, so it is checked alone
+            actual = numpy.empty((1, 1), numpy.float32)
+            contexts._set_poes(mean_std, numpy.array([[numpy.nan]]), phi,
+                               actual)
+            aac(actual[0, 0], stats._truncnorm_sf(phi, tmax, numpy.nan),
+                atol=1e-8, rtol=1e-5)
+
+    def test_tables(self):
+        # the PoEs interpolated from the tables agree with the direct
+        # computation when sigma is constant and the rows are many
+        rng = numpy.random.default_rng(42)
+        M, L1, N = 3, 27, 5000
+        ll = numpy.sort(rng.uniform(-6, 2, (M, L1)), axis=1)
+        ms = numpy.empty((2, M, N))
+        ms[0] = rng.uniform(-9, 0, (M, N))
+        ms[1] = rng.uniform(.3, 1., M)[:, None]  # constant per IMT
+        phi = stats.ndtr(5.)
+        tabs = contexts._build_tabs(ms[:, None], ll, phi)
+        self.assertTrue(tabs[4].all())
+        tabbed = numpy.empty((N, M * L1), numpy.float32)
+        direct = numpy.empty((N, M * L1), numpy.float32)
+        contexts._set_poes(ms, ll, phi, tabbed, tabs)
+        contexts._set_poes(ms, ll, phi, direct)
+        aac(tabbed, direct, atol=1e-6)
+        # sigma varying over the rows of IMT 0: no table for IMT 0 only
+        ms[1, 0] = rng.uniform(.3, 1., N)
+        ok = contexts._build_tabs(ms[:, None], ll, phi)[4]
+        numpy.testing.assert_array_equal(ok, [[False, True, True]])
+        # truncation too low for the table: no table
+        self.assertIsNone(
+            contexts._build_tabs(ms[:, None], ll, stats.ndtr(2.)))

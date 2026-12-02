@@ -22,7 +22,7 @@ import operator
 import psutil
 import numpy
 from openquake.baselib import general, parallel, hdf5
-from openquake.hazardlib import pmf, geo, valid
+from openquake.hazardlib import pmf, geo, valid, contexts
 from openquake.baselib.general import AccumDict, groupby
 from openquake.hazardlib.rmap_maker import get_cmakers, read_unc_ts_sets
 from openquake.hazardlib.contexts import estimate_nctxs
@@ -438,6 +438,10 @@ class PreClassicalCalculator(base.HazardCalculator):
         if unc_ts_sets is None:
             unc_ts_sets = get_unc_ts_sets(csm.src_groups)
         self.cmakers = get_cmakers(trt_smrs, csm.full_lt, oq)
+        # log the upper limit of the memory of the PoE tables cache
+        contexts.log_tab_cache(
+            self.cmakers, getattr(oq, 'mags_by_trt', {}),
+            parallel.num_cores)
         self.datastore.hdf5.save_vlen('trt_smrs', trt_smrs)
         sites = csm.sitecol if csm.sitecol else None
         if sites is None:
