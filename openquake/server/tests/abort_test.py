@@ -17,49 +17,82 @@
 # along with OpenQuake.  If not, see <http://www.gnu.org/licenses/>.
 """
 Aborting a job from the WebUI signals its stored process ID, which is
-meaningful only on the machine where the job runs.
+meaningful only on the machine where the job runs. The jobs are real
+processes registered in the scratch database of the tests.
 """
 import os
 import signal
 import socket
+import subprocess
+import sys
 from datetime import datetime
-from types import SimpleNamespace
 from unittest import mock
 
 import pytest
 
+from openquake.commonlib import logs
 from openquake.server import services, views
 
-PID = 12345
 OTHER_HOST = 'not-' + socket.gethostname()
 
-
-# run services.calc_abort on a running job with the given host, replacing
-# the database and os.kill; return the response and the mocked os.kill
-def _abort(host):
-    job = SimpleNamespace(id=42, status='executing', pid=PID, host=host)
-    answers = {'get_job': job, 'set_aborted': True}
-
-    def dbcmd(action, *args):
-        return answers[action]
-
-    with mock.patch.object(services.logs, 'dbcmd', dbcmd), \
-            mock.patch.object(services.os, 'kill') as kill:
-        return services.calc_abort(job.id), kill
+# a process standing for the job: it restores the default SIGINT handler,
+# which is missing if the tests run with SIGINT ignored, and says when it
+# is ready, so that the signal cannot arrive before the handler is set
+JOB_PROCESS = '''\
+import signal, time
+signal.signal(signal.SIGINT, signal.default_int_handler)
+print('ready', flush=True)
+time.sleep(60)
+'''
 
 
-def test_job_on_another_host_is_not_signalled():
-    response, kill = _abort(OTHER_HOST)
-    kill.assert_not_called()
-    assert 'error' in response
+@pytest.fixture
+def running_job(tmp_path):
+    # start a process and register in the scratch database a running job
+    # with its PID and the given host; return the job ID and the process
+    procs, job_ids = [], []
+
+    def start(host):
+        proc = subprocess.Popen([sys.executable, '-c', JOB_PROCESS],
+                                stdout=subprocess.PIPE, text=True)
+        procs.append(proc)
+        assert proc.stdout.readline().strip() == 'ready'
+        job_id = logs.dbcmd('create_job', str(tmp_path), 'classical',
+                            'abort test', 'abort-test-user', None, host)
+        job_ids.append(job_id)
+        logs.dbcmd('update_job', job_id,
+                   {'status': 'executing', 'pid': proc.pid})
+        return job_id, proc
+
+    yield start
+    for proc in procs:
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait()
+        proc.stdout.close()
+    for job_id in job_ids:
+        # leave no running job behind for the other tests
+        logs.dbcmd('set_aborted', job_id)
+
+
+def test_job_on_another_host_is_not_signalled(running_job):
+    job_id, proc = running_job(OTHER_HOST)
+    response = services.calc_abort(job_id)
     assert OTHER_HOST in response['error']
+    with pytest.raises(subprocess.TimeoutExpired):
+        proc.wait(timeout=2)  # the process is still alive
+    assert logs.dbcmd('get_job', job_id).status == 'executing'
 
 
 @pytest.mark.parametrize('host', [socket.gethostname(), None, ''])
-def test_job_on_this_host_is_signalled(host):
-    response, kill = _abort(host)
-    kill.assert_called_once_with(PID, signal.SIGINT)
-    assert response == {'success': 'Killing job 42'}
+def test_job_on_this_host_is_signalled(running_job, host):
+    job_id, proc = running_job(host)
+    response = services.calc_abort(job_id)
+    assert response == {'success': 'Killing job %d' % job_id}
+    # killed by SIGINT on POSIX; on Windows os.kill terminates the
+    # process with the signal number as exit code
+    assert proc.wait(timeout=30) in (-signal.SIGINT, signal.SIGINT)
+    assert logs.dbcmd('get_job', job_id).status == 'aborted'
 
 
 @pytest.mark.parametrize('host, expected', [
