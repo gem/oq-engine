@@ -840,6 +840,16 @@ class GridAdjustedGMPEJointPosteriorTest(unittest.TestCase):
                 gmpe_name=BASE_GSIM, grid_hdf5_file=self.hdf5,
                 realization_index=True)
 
+    def test_loader_entry_points_reject_non_int(self):
+        # Direct callers of load_residual_grids / get_residual_grids must
+        # see the same TypeError as the GSIM constructor so a float or
+        # Boolean cannot silently truncate to a valid column index.
+        for bad in (1.5, -0.5, True, "1"):
+            with self.assertRaises(TypeError):
+                load_residual_grids(self.hdf5, realization_index=bad)
+            with self.assertRaises(TypeError):
+                mod.get_residual_grids(self.hdf5, realization_index=bad)
+
     def test_dimensionality_validation(self):
         # Rewrite one realizations dataset as 1D; load must raise and
         # name the offending term, IMT and file path

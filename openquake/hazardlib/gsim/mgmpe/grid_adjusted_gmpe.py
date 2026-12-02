@@ -302,6 +302,7 @@ def load_residual_grids(hdf5_path, realization_index=None):
         Optional int; see :class:`GridAdjustedGMPE` docstring for the full
         column-ordering caller contract and the TOML/XML conventions.
     """
+    realization_index = _normalise_realization_index(realization_index)
     with h5py.File(hdf5_path, "r") as hf:
         shared = _load_shared(hf, hdf5_path)
         rlz_means = _load_realization_means(
@@ -346,11 +347,11 @@ def get_residual_grids(hdf5_path, realization_index=None):
         Optional int selecting the r-th column of each term's
         ``{term}_realizations`` dataset in place of the 1D central mean.
     """
+    realization_index = _normalise_realization_index(realization_index)
     path = os.path.abspath(hdf5_path)
     stat = os.stat(path)
     shared_key = (path, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size)
-    rlz_key = (*shared_key,
-               None if realization_index is None else int(realization_index))
+    rlz_key = (*shared_key, realization_index)
     if rlz_key in _GRID_CACHE:
         return _GRID_CACHE[rlz_key]
     with h5py.File(path, "r") as hf:
@@ -358,8 +359,7 @@ def get_residual_grids(hdf5_path, realization_index=None):
             _SHARED_CACHE[shared_key] = _load_shared(hf, path)
         shared = _SHARED_CACHE[shared_key]
         rlz_means = _load_realization_means(
-            hf, shared["res_terms"], path,
-            None if realization_index is None else int(realization_index))
+            hf, shared["res_terms"], path, realization_index)
     _GRID_CACHE[rlz_key] = _compose_grid_data(shared, rlz_means)
     return _GRID_CACHE[rlz_key]
 
