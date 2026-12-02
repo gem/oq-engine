@@ -553,8 +553,8 @@ def to_rates(ratesNLG, sids, g, i, level0):
     return out[out['rate'] > 0]
 
 
-@compile(["void(float32[:, :, ::1], float32[:, :, :], int64[:], int64[:])",
-          "void(float32[:, :, ::1], float64[:, :, :], int64[:], int64[:])"])
+@compile(["void(float32[:, :, ::1], float32[:, :, :], uint32[:], uint32[:])",
+          "void(float32[:, :, ::1], float64[:, :, :], uint32[:], uint32[:])"])
 def add_rates(acc, arr, sidx, gidx):
     # acc[sidx[n], lvl, gidx[i]] += arr[n, lvl, i], used in RateMap.__iadd__
     N, L, G = arr.shape
@@ -583,8 +583,8 @@ class RateMap:
     def __iadd__(self, other):
         # NB: called in the master for each result of the classical tasks,
         # so it must be fast; numpy fancy indexing was 10x slower
-        sidx = self.sidx[other.sids].astype(numpy.int64)
-        gidx = numpy.array([self.gdic[g] for g in other.gid], numpy.int64)
+        sidx = self.sidx[other.sids]  # uint32 indices
+        gidx = numpy.array([self.gdic[g] for g in other.gid], U32)
         add_rates(self.array, other.array, sidx, gidx)
         return self
 
