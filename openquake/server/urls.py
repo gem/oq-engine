@@ -165,7 +165,6 @@ if settings.APPLICATION_MODE != 'TOOLS_ONLY':
                 ' from one of the available templates.')
         urlpatterns += [
             re_path(r'^admin/', admin.site.urls),
-            re_path(r'^tagadmin/', tag_admin_site.urls),
             re_path(r'accounts/login/$',
                     LoginView.as_view(
                         template_name='account/login.html',
@@ -204,6 +203,10 @@ if settings.APPLICATION_MODE != 'TOOLS_ONLY':
                      extra_context={'application_mode': application_mode}),
                  name='password_reset_complete'),
         ]
+        if application_mode != 'AELO':
+            # job tags are not used in AELO mode
+            urlpatterns.append(
+                re_path(r'^tagadmin/', tag_admin_site.urls))
 
     if settings.WEBUI_PATHPREFIX != "":
         urlpatterns = [path(r'%s/' % settings.WEBUI_PATHPREFIX.strip('/'),

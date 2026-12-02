@@ -166,6 +166,37 @@ class AeloJobAccessTestCase(_AeloJobTestCase):
         self._assert_log_access(self.other_job_id)
 
 
+class AeloJobTagsTestCase(_AeloJobTestCase):
+
+    def setUp(self):
+        super().setUp()
+        # the tag pages are otherwise shown only to level 2 and superusers
+        self.user.is_superuser = True
+        self.user.save()
+        self.client.raise_request_exception = False
+
+    def test_tag_urls_are_not_found(self):
+        urls = ['/v1/calc/list_tags',
+                '/v1/calc/create_tag/test-tag',
+                '/v1/calc/delete_tag/test-tag',
+                '/v1/calc/%s/add_tag/test-tag' % self.job_id,
+                '/v1/calc/%s/remove_tag/test-tag' % self.job_id,
+                '/v1/calc/%s/set_preferred_job_for_tag/test-tag'
+                % self.job_id,
+                '/v1/calc/unset_preferred_job_for_tag/test-tag',
+                '/v1/calc/get_preferred_job_for_tag/test-tag',
+                '/tagadmin/']
+        for url in urls:
+            with self.subTest(url=url):
+                self.assertEqual(self.client.get(url).status_code, 404)
+
+    def test_job_list_page_has_no_tag_controls(self):
+        response = self.client.get('/engine/')
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, 'tag_selector')
+        self.assertNotContains(response, 'Manage tags')
+
+
 class EngineServerAeloModeTestCase(EngineServerTestCase):
 
     @classmethod

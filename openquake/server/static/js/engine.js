@@ -646,6 +646,10 @@ function capitalizeFirstLetter(val) {
     }
 
     function refresh_tag_selector() {
+        // the tag filter is not on the page in modes without tags
+        if (!$('#tag_selector').length) {
+            return;
+        }
         $.getJSON('/v1/calc/list_tags', function(resp) {
             if (resp.tags.length == 0) {
                 $("div#tag-filters").hide();
