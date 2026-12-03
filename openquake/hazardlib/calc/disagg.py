@@ -33,7 +33,7 @@ from openquake.baselib.general import AccumDict, groupby, humansize
 from openquake.baselib.performance import idx_start_stop, Monitor
 from openquake.baselib.general import decode
 from openquake.hazardlib.calc import filters
-from openquake.hazardlib.stats import truncnorm_sf
+from openquake.hazardlib.truncnorm import truncnorm_sf
 from openquake.hazardlib.site_amplification import (
     IMTL_GRID_SHRINK_FACTOR, IMTL_GRID_MIN_RATIO, IMTL_GRID_MAX_RATIO)
 from openquake.hazardlib.valid import corename
