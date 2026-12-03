@@ -45,21 +45,13 @@ jobs:
         run: |
           export PIP_DEFAULT_TIMEOUT=100
           pip install --default-timeout=100 -U pip
-          pip install pydata-sphinx-theme
+          # Disabled to check if it's really needed
+          # pip install pydata-sphinx-theme
       - name: Install OpenQuake engine
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        #      GITHUB_DEF_BR:  ${{ github.event.repository.default_branch }}
-        #      GITHUB_REF:  ${{ github.ref }}
         run: |
-          if [ -z "$GITHUB_INPUT_REF" ]
-          then
-              echo "This is not a workflow_dispatch RUN, use: $GITHUB_DEF_BR"
-              python install.py devel
-          else
-              echo "This is a workflow_dispatch RUN, use: $GITHUB_INPUT_REF"
-              python install.py devel
-          fi
+          python install.py devel
       - name: Run demos and upload to docs.openquake.org
         # uncomment the line below to avoid running this part when triggering the action manually
         # if: github.event.inputs.git-ref == ''
