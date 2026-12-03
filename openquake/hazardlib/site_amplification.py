@@ -21,7 +21,8 @@ from scipy.stats import norm
 import pandas as pd
 
 from openquake.baselib import hdf5
-from openquake.hazardlib.stats import norm_cdf, truncnorm_sf
+from openquake.hazardlib.stats import norm_cdf
+from openquake.hazardlib.truncnorm import truncnorm_sf
 from openquake.hazardlib.site import ampcode_dt
 from openquake.hazardlib.imt import from_string
 

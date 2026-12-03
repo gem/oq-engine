@@ -17,7 +17,7 @@
 # along with OpenQuake.  If not, see <http://www.gnu.org/licenses/>.
 
 import numpy
-from openquake.hazardlib.stats import truncnorm_sf
+from openquake.hazardlib.truncnorm import truncnorm_sf
 
 
 def outdict(M, N, P, start, stop):

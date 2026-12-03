@@ -20,7 +20,8 @@ import unittest
 import numpy
 from openquake.baselib.hdf5 import read_csv
 from openquake.baselib.general import gettemp, DictArray
-from openquake.hazardlib.contexts import simple_cmaker, _get_poes
+from openquake.hazardlib.contexts import simple_cmaker
+from openquake.hazardlib.truncnorm import get_poes
 from openquake.hazardlib.gsim.boore_atkinson_2008 import BooreAtkinson2008
 from openquake.hazardlib.site import ampcode_dt
 from openquake.hazardlib.site_amplification import AmplificationFunction, get_poes_site
@@ -55,7 +56,7 @@ class GetPoesSiteTestCase(unittest.TestCase):
 
         # The output in this case will be (1, x, 2) i.e. 1 site, number
         # intensity measure levels times 2 and 2 GMMs
-        tmp = _get_poes(meastd, ll.array, tl)
+        tmp = get_poes(meastd, ll.array, tl)
         res = get_poes_site(meastd, cmaker, ctx)
 
         if False:

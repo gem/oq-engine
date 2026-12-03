@@ -23,7 +23,7 @@ import numpy
 
 from openquake.baselib.general import DictArray, gettemp
 from openquake.baselib.performance import Monitor
-from openquake.hazardlib import site, contexts, stats
+from openquake.hazardlib import site, contexts, truncnorm
 from openquake.hazardlib.pmf import PMF
 from openquake.hazardlib.const import TRT
 from openquake.hazardlib.tom import PoissonTOM
@@ -537,7 +537,7 @@ class SharedGSIMTestCase(unittest.TestCase):
                 self.assertGreater(len(chunks), 1)
                 for poes, _mean, _sig, _tau, slc in chunks:
                     expected = numpy.stack([
-                        contexts._get_poes(ms[:, :, slc],
+                        truncnorm.get_poes(ms[:, :, slc],
                                            maker.loglevels.array, maker.phi_b)
                         for ms in separate], axis=-1)
                     expected[..., 1] = numpy.average(
@@ -748,52 +748,3 @@ class FromSrcsPsdistsTestCase(unittest.TestCase):
             exp = cmaker.copy(pointsource_distance=psd).from_srcs(srcs, sites)
             for got, ex in zip(_sorted_rows(ctxs[psd]), _sorted_rows(exp)):
                 numpy.testing.assert_array_equal(got, ex)
-
-
-class CubicPoETestCase(unittest.TestCase):
-    def test_grid_and_truncation(self):
-        # Exercise table centres, midpoints, cutoff, tails, and exact path.
-        for cutoff in (1e-9, .68, 5., 9.):
-            phi = stats.ndtr(cutoff)
-            tmax = stats.get_tmax(phi)
-            # the levels are ascending, as in the engine
-            x = numpy.r_[-numpy.inf, numpy.arange(-10., 10., 1/128), tmax,
-                         numpy.nextafter(tmax, numpy.inf), numpy.inf]
-            mean_std = numpy.zeros((2, 1, 1))
-            mean_std[1] = 1.
-            actual = numpy.empty((1, len(x)), numpy.float32)
-            contexts._set_poes(mean_std, x[None, :], phi, actual)
-            exact = [stats._truncnorm_sf(phi, tmax, v) for v in x]
-            aac(actual[0], exact, atol=1e-8, rtol=1e-5)
-            self.assertTrue((actual[0, x > tmax] == 0.).all())
-            # NaN is not ordered, so it is checked alone
-            actual = numpy.empty((1, 1), numpy.float32)
-            contexts._set_poes(mean_std, numpy.array([[numpy.nan]]), phi,
-                               actual)
-            aac(actual[0, 0], stats._truncnorm_sf(phi, tmax, numpy.nan),
-                atol=1e-8, rtol=1e-5)
-
-    def test_tables(self):
-        # the PoEs interpolated from the tables agree with the direct
-        # computation when sigma is constant and the rows are many
-        rng = numpy.random.default_rng(42)
-        M, L1, N = 3, 27, 5000
-        ll = numpy.sort(rng.uniform(-6, 2, (M, L1)), axis=1)
-        ms = numpy.empty((2, M, N))
-        ms[0] = rng.uniform(-9, 0, (M, N))
-        ms[1] = rng.uniform(.3, 1., M)[:, None]  # constant per IMT
-        phi = stats.ndtr(5.)
-        tabs = contexts._build_tabs(ms[:, None], ll, phi)
-        self.assertTrue(tabs[4].all())
-        tabbed = numpy.empty((N, M * L1), numpy.float32)
-        direct = numpy.empty((N, M * L1), numpy.float32)
-        contexts._set_poes(ms, ll, phi, tabbed, tabs)
-        contexts._set_poes(ms, ll, phi, direct)
-        aac(tabbed, direct, atol=1e-6)
-        # sigma varying over the rows of IMT 0: no table for IMT 0 only
-        ms[1, 0] = rng.uniform(.3, 1., N)
-        ok = contexts._build_tabs(ms[:, None], ll, phi)[4]
-        numpy.testing.assert_array_equal(ok, [[False, True, True]])
-        # truncation too low for the table: no table
-        self.assertIsNone(
-            contexts._build_tabs(ms[:, None], ll, stats.ndtr(2.)))
