@@ -514,6 +514,8 @@ def requirements_url(inst, version, from_fork):
             f"{platform_}{mac}.txt")
 
 
+# here just for historical reason, now the only
+# source of thruth is pyproject.toml file
 def install_requirements(inst, pycmd, version, from_fork):
     """
     Install the requirements file.
