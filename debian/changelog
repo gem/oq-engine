@@ -1,3 +1,7 @@
+  [Michele Simionato]
+  * Faster aggregation of the rates in the master in classical calculations
+    with many sites (10x faster RateMap.__iadd__)
+
   [Christopher Brooks]
   * Fixed volcanic path tracing unit issues (mixing decimal degrees and km
     and non-rigorous boundary conditions) in bahrampouriEtAl2021. Added some
