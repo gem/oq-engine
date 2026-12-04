@@ -1631,8 +1631,8 @@ class ContextMaker(object):
             if len(groups) > 1:
                 self._update_by_group(pmap, ctx, groups)
                 return
-        # the independent ruptures use the float32 poes directly, since
-        # update_pmap_r and update_pmap_i compute in float64 anyway
+        # Independent ruptures accept float32 PoEs: parametric arithmetic uses
+        # float64 rates, and nonparametric PoEs are converted before get_pnes.
         dtype = F64 if rup_mutex or self.cluster else F32
         for poes, mea, sig, tau, ctxt in self.gen_poes(ctx, dtype):
             # ctxt contains an unique magnitude

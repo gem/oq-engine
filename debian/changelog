@@ -1,8 +1,6 @@
   [Michele Simionato]
   * Faster computation of the PoEs: the curves are interpolated from
     tables, with an absolute error below 1e-5 for truncation levels >= 3.5
-  * Reject unsorted intensity measure levels before computing PoEs
-  * Fall back to direct PoE computation for zero intensity measure levels
   * Faster aggregation of the rates in the master in classical calculations
     with many sites (10x faster RateMap.__iadd__)
 
