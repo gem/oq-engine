@@ -860,25 +860,10 @@ class GPKG2NRMLTestCase(unittest.TestCase):
         gpkg_path = self._convert_nrml_to_gpkg(MIXED_SRC_MODEL)
         out_path = os.path.join(
             self.temp_dir, Path(MIXED_SRC_MODEL).stem + '_converted.xml')
-        expected_log_outputs = [
-            'Skipping source of code "X" and attributes'
-            ' "{\'id\': \'5\', \'name\': \'characteristic source,'
-            ' simple fault\', \'tectonicRegion\': \'Volcanic\'}"'
-            ' (the converter is not implemented yet)',
-            'Skipping source of code "X" and attributes'
-            ' "{\'id\': \'6\', \'name\': \'characteristic source,'
-            ' complex fault\', \'tectonicRegion\': \'Volcanic\'}"'
-            ' (the converter is not implemented yet)',
-            'Skipping source of code "X" and attributes'
-            ' "{\'id\': \'7\', \'name\': \'characteristic source,'
-            ' multi surface\', \'tectonicRegion\': \'Volcanic\'}"'
-            ' (the converter is not implemented yet)']
+        # the characteristic sources are converted back, none is skipped
         with mock.patch('logging.error') as error:
             sap.runline(f'openquake.commands nrml_from {gpkg_path} {out_path}')
-            errors = [error.call_args_list[i].args[0]
-                      for i in range(len(error.call_args_list))]
-            for line in expected_log_outputs:
-                self.assertIn(line, errors)
+            error.assert_not_called()
         expected_path = os.path.join(
             self.datadir, 'expected_mixed_converted_nrml.xml')
         self._check_output(out_path, expected_path)
