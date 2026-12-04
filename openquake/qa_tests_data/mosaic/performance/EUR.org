@@ -10,7 +10,6 @@ Cores used: 160
 | 3.26.2               | 9_924 s     | 312.6 GB   | 1_281_945          |
 | 3.27.0-git38dcb83546 | 7_147 s     | 256.9 GB   | 940_264            |
 | 3.28-gitf4823da825   | 4_027 s     | 252.8 GB   | 459_856            |
-| 3.28-git9ef0d2491c   | 2_490 s     | 262.4 GB   | 280_031            |
 
 * sampled sites, all versions on the same machine (160 cores, 472 GB)
 
@@ -287,83 +286,6 @@ cps-048-6288  78621.0   720.0  305.823631  2.591975
 cps-048-6377  75399.0   728.0  307.923172  2.591975
 
 [884 rows x 4 columns]
-
-** 3.28 with faster PoEs and better load balancing, calc_32750
-
-Run with OQ_SAMPLE_SITES=.5 on EUR/in/job_vs30.ini (127_890 sites), ps_grid_spacing=auto; the calibration chose ps_grid_spacing=45.0, pointsource_distance=50.0.
-Efficiency of the classical phase: 0.96.
-
-# oq show performance
-| calc_32750, maxmem=262.4 GB | time_sec | memory_mb | counts      |
-|-----------------------------+----------+-----------+-------------|
-| total classical             | 210_885  | 422.9     | 937         |
-| computing mean_std          | 101_935  | 0.0       | 5_159_225   |
-| get_poes                    | 94_610   | 0.0       | 133_296_270 |
-| total baseclassical         | 69_146   | 136.0391  | 360         |
-| total fast_mean             | 47_651   | 746.9     | 160         |
-| building contexts           | 17_945   | 0.0       | 35_435_036  |
-| total save_rates            | 17_169   | 0.0       | 147         |
-| iter_ruptures               | 6_972    | 0.0       | 914_552     |
-| ClassicalCalculator.run     | 2_490    | 24_226    | 1           |
-| total filter_weight         | 2_390    | 3.0938    | 434         |
-| total calibration           | 1_983    | 50.3008   | 300         |
-| total calibrate_group       | 174.5171 | 54.5723   | 300         |
-| total preclassical          | 132.2797 | 52.5172   | 434         |
-| PreClassicalCalculator.run  | 126.8415 | 2_677     | 1           |
-| total make_hmap_png         | 58.6573  | 0.4609    | 14          |
-| importing inputs            | 16.4173  | 211.1     | 1           |
-| composite source model      | 11.3950  | 160.2188  | 1           |
-| total read_source_model     | 6.9810   | 17.8242   | 108         |
-
-# oq show task_info
-| operation-duration | counts | mean     | stddev | min     | max      | slowfac |
-|--------------------+--------+----------+--------+---------+----------+---------|
-| baseclassical      | 360    | 192.1    | 54%    | 43.3523 | 343.1    | 1.7865  |
-| calibrate_group    | 50     | 3.4695   | 136%   | 0.2328  | 12.1147  | 3.4918  |
-| calibration        | 249    | 7.9108   | 57%    | 0.6909  | 17.7786  | 2.2474  |
-| classical          | 508    | 413.7    | 93%    | 38.6074 | 1_201    | 2.9041  |
-| fast_mean          | 160    | 297.8    | 03%    | 286.4   | 308.7    | 1.0364  |
-| filter_weight      | 274    | 8.6492   | 120%   | 0.5515  | 31.9938  | 3.6990  |
-| make_hmap_png      | 14     | 4.1898   | 00%    | 4.1652  | 4.2273   | 1.0089  |
-| preclassical       | 58     | 2.2621   | 132%   | 0.1661  | 8.5038   | 3.7593  |
-| read_source_model  | 66     | 0.1036   | 134%   | 0.0065  | 0.4150   | 4.0071  |
-| save_rates         | 147    | 116.7940 | 24%    | 27.0865 | 154.3818 | 1.3218  |
-
-# oq show job_info
-| task              | sent                                                    | received  |
-|-------------------+---------------------------------------------------------+-----------|
-| read_source_model | converter=74.25 KB fname=11.52 KB branch=2.31 KB        | 23 MB     |
-| calibrate_group   | sg=16.06 MB cmaker=1.59 MB sites=1.47 MB                | 1.17 KB   |
-| calibration       | srcs=288.31 MB cmaker=6.14 MB sites=5.71 MB             | 57.79 MB  |
-| preclassical      | sf=31.5 MB sources=23.81 MB cmaker=10.52 MB             | 1.7 KB    |
-| filter_weight     | srcs=293.5 MB sf=157.14 MB cmaker=52.53 MB              | 375.88 MB |
-| classical         | cmaker=109.48 MB ts2gids=186.05 KB tilegetter=100.26 KB | 44.75 GB  |
-| baseclassical     | grp=626.43 MB cmaker=69.71 MB gids=86.84 KB             | 18.11 GB  |
-| save_rates        | rmap=28.43 GB num_chunks=735 B h5=588 B                 | 588 B     |
-| fast_mean         | pgetter=107.7 MB                                        | 177.61 MB |
-| make_hmap_png     | lons=13.66 MB hmap=6.83 MB                              | 16.41 MB  |
-
-# oq show task_cl:-1
-taskno=142, grp_keys=51-2, weight=251945, time=1200s
-                 nctxs  nrupts      weight    ctimes
-src_id
-cps-051-5352   60049.0   460.0  226.775309  1.309067
-cps-051-4919   61742.0   500.0  226.786959  1.309067
-cps-051-1588   64815.0   560.0  226.843761  1.309067
-cps-051-6766   65972.0   525.0  226.923733  1.309067
-cps-051-2026   60332.0   462.0  227.016825  1.309067
-...                ...     ...         ...       ...
-cps-051-1671   96623.0   714.0  384.828273  1.309067
-cps-051-6446  106114.0   695.0  385.982805  1.309067
-cps-051-6483  112320.0   749.0  386.637620  1.309067
-cps-051-3883  102542.0   655.0  386.755899  1.309067
-cps-051-3970  108147.0   757.0  387.398027  1.309067
-
-[917 rows x 4 columns]
-
-The classical time_sec in the summary table (280_031) is the sum of the
-classical and baseclassical tasks, since the tasks after the first 160
-are split by sites into baseclassical subtasks.
 
 * errors on the UHS, ps_grid_spacing=0 as reference
 
