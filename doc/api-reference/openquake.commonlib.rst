@@ -1,6 +1,13 @@
 openquake.commonlib package
 ===========================
 
+Subpackages
+-----------
+
+.. toctree::
+
+    openquake.commonlib.db
+
 openquake.commonlib.datastore module
 ------------------------------------
 

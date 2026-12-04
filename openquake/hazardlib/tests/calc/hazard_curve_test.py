@@ -227,7 +227,7 @@ class MixtureModelGMPETestCase(unittest.TestCase):
                                 -15.22535996, -16.23988897, -17.94685518,
                                 -19.36079032, -20.57460101, -21.64201335])
         expected = numpy.around(expected, 5)
-        # Very small tail POEs underflow the F32 output of _get_poes to 0
+        # Very small tail POEs underflow the F32 output of get_poes to 0
         # giving log(0) = -inf so use np.errstate to ignore related runtime
         # div by zero warning given it's harmless
         with numpy.errstate(divide='ignore'):
@@ -275,6 +275,12 @@ class NewApiTestCase(unittest.TestCase):
     """
     Test the 2021 new API for hazarlib.gsim
     """
+    def test_unsorted_levels(self):
+        sitecol = SiteCollection([Site(Point(0, 0), vs30=760.)])
+        with self.assertRaisesRegex(ValueError, 'imls for PGA are not sorted'):
+            calc_hazard_curves([asource], sitecol, {'PGA': [0.2, 0.1]},
+                               {asource.tectonic_region_type: ExampleA2021()})
+
     def test_single_site(self):
         # NB: the performance of get_mean_std is totally dominated by two
         # concomitant factors:

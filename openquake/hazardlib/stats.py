@@ -19,117 +19,17 @@
 Utilities to compute mean and quantile curves
 """
 import math
-import functools
 import numba
 import numpy
 import pandas
 from scipy.stats import norm
-from scipy.special import ndtri
 from openquake.baselib.general import AccumDict, agg_probs
-from openquake.baselib.performance import compile
 SQRT05 = math.sqrt(0.5)
 
 
 @numba.vectorize("float64(float64)")
 def ndtr(z):
     return 0.5 * (1.0 + math.erf(z * SQRT05))
-
-
-# survival function of the truncated normal distribution for a single
-# value x; the values beyond tmax (see get_tmax) give exactly 0, so erf is
-# not called for them; used by truncnorm_sf and as the cubic fallback
-@compile("float64(float64, float64, float64)")
-def _truncnorm_sf(phi_b, tmax, x):
-    if x > tmax:
-        return 0.
-    # notation from http://en.wikipedia.org/wiki/Truncated_normal_distribution.
-    # given that mu = 0 and sigma = 1, we have alpha = a and beta = b.
-    # "CDF" in comments refers to cumulative distribution function
-    # of non-truncated distribution with that mu and sigma values.
-    # assume symmetric truncation, that is ``a = - truncation_level``
-    # and ``b = + truncation_level``.
-    # calculate Z as ``Z = CDF(b) - CDF(a)``, here we assume that
-    # ``CDF(a) == CDF(- truncation_level) == 1 - CDF(b)``
-    z = phi_b * 2. - 1.
-
-    # calculate the result of survival function of ``values``,
-    # and restrict it to the interval where probability is defined --
-    # 0..1. here we use some transformations of the original formula
-    # that is ``SF(x) = 1 - (CDF(x) - CDF(a)) / Z`` in order to minimize
-    # number of arithmetic operations and function calls:
-    # ``SF(x) = (Z - CDF(x) + CDF(a)) / Z``,
-    # ``SF(x) = (CDF(b) - CDF(a) - CDF(x) + CDF(a)) / Z``,
-    # ``SF(x) = (CDF(b) - CDF(x)) / Z``.
-    p = (phi_b - .5 * (1. + math.erf(x * SQRT05))) / z
-    return min(max(p, 0.), 1.)
-
-
-# Cubic Taylor coefficients of the normal CDF on [-9, 9]. With 64
-# intervals per unit, the nearest grid point is at most 1/128 away.
-_CDF_GRID = 64
-_CDF_LIMIT = 9
-_CDF_OFFSET = _CDF_LIMIT * _CDF_GRID
-_x = numpy.arange(-_CDF_OFFSET, _CDF_OFFSET + 1) / _CDF_GRID
-_d = numpy.exp(-_x*_x/2) / numpy.sqrt(2*numpy.pi)
-_CDF = numpy.column_stack((ndtr(_x), _d, -_x*_d/2, (_x*_x - 1)*_d/6))
-
-
-@compile("float64(float64, float64, float64, float64)")
-def _truncnorm_sf_cubic(phi_b, tmax, scale, x):
-    # Scale zero selects the exact formula for narrow truncation.
-    if x > tmax:
-        return 0.
-    if scale == 0. or not abs(x) <= _CDF_LIMIT:
-        return _truncnorm_sf(phi_b, tmax, x)
-    i = round(x * _CDF_GRID)
-    dx = x - i / _CDF_GRID
-    row = i + _CDF_OFFSET
-    p = phi_b - _CDF[row, 0]
-    d = _CDF[row, 1] + dx * (_CDF[row, 2] + dx * _CDF[row, 3])
-    return min(max((p - dx*d) * scale, 0.), 1.)
-
-
-@compile(["float64[:,:](float64, float64, float64[:,:])",
-          "float64[:](float64, float64, float64[:])"])
-def _truncnorm_sf_array(phi_b, tmax, values):
-    out = numpy.empty(values.shape)
-    flat = out.reshape(-1)
-    for i, x in enumerate(values.flat):
-        flat[i] = _truncnorm_sf(phi_b, tmax, x)
-    return out
-
-
-@functools.lru_cache()
-def get_tmax(phi_b):
-    """
-    :param phi_b: ndtr(truncation_level)
-    :returns: the value of x beyond which truncnorm_sf(phi_b, x) is 0
-    """
-    if phi_b < 1.:
-        # the margin makes sure that ndtr(tmax) >= phi_b
-        return ndtri(phi_b) + 1E-6
-    elif phi_b == 1.:  # no truncation
-        return 9.  # erf(9 * SQRT05) is exactly 1.
-    return numpy.inf  # invalid phi_b, do not skip anything
-
-
-def truncnorm_sf(phi_b, values):
-    """
-    Fast survival function for truncated normal distribution.
-    Assumes zero mean, standard deviation equal to one and symmetric
-    truncation. It is faster than using scipy.stats.truncnorm.sf.
-
-    :param phi_b:
-         ndtr(truncation_level); assume phi_b > .5
-    :param values:
-         Numpy array of values as input to a survival function for the given
-         distribution.
-    :returns:
-         Numpy array of survival function results in a range between 0 and 1.
-         For phi_b close to .5 returns a step function 1 1 1 1 .5 0 0 0 0 0.
-    """
-    return _truncnorm_sf_array(
-        phi_b, get_tmax(phi_b), numpy.asarray(values, float))
 
 
 def norm_cdf(x, a, s):

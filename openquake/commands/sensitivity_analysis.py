@@ -25,6 +25,7 @@ script = '''#!/bin/bash
 job_id=(`oq create_jobs %(n)d`)
 %(lines)s
 oq collect_jobs ${job_id[@]}
+echo ${job_id[@]}
 '''
 
 def main(job_ini, toml_args):
