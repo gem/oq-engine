@@ -219,12 +219,6 @@ TimeoutStopSec=10
 [Install]
 WantedBy=multi-user.target
 """
-PLATFORM = {
-    "linux": ("linux64",),  # from sys.platform to requirements.txt
-    "darwin": ("macos",),
-    "win32": ("win64",),
-}
-
 # Keep this list in sync with openquake/server/postinstall.py. The installer
 # must also work when downloaded on its own, before openquake is installed,
 # so it can not import the object from openquake/server/postinstall.py
@@ -301,11 +295,6 @@ def ensure(pip=None, pyvenv=None):
                 f"you are using the system Python {sys.executable})")
 
 
-# from this version on the dependencies are read from pyproject.toml,
-# before this version they are read from the requirements file
-PYPROJECT_SINCE = (3, 27)
-
-
 def latest_pypi_version():
     """
     Version of the latest stable release on pypi, i.e. '3.24.1'
@@ -315,36 +304,19 @@ def latest_pypi_version():
     return json.loads(content)["info"]["version"]
 
 
-def uses_pyproject(inst, version):
-    """
-    True if the dependencies are read from pyproject.toml, i.e. for devel
-    installs, for versions >= 3.27 and for branches (which have no number)
-    """
-    if inst in (devel, devel_server):
-        return True
-    if version is None:
-        version = latest_pypi_version()
-    mo = re.match(r"(?:engine-|v)?(\d+)\.(\d+)", version)
-    if mo is None:  # a branch name
-        return True
-    return (int(mo.group(1)), int(mo.group(2))) >= PYPROJECT_SINCE
+# the first version installed from the sources with pyproject.toml
+MIN_VERSION = (3, 27)
 
 
-def get_requirements_branch(version, inst, from_fork):
+def source_ref(version, from_fork):
     """
-    Convert "version" into a branch name
+    Convert "version" into the git reference (branch or tag) of the sources
     """
-    # in actions triggered by forks we want requirements to be taken from
-    # master
+    # in actions triggered by forks we want the sources of master
     if from_fork:
         return "master"
-    # in cases such as 'install.py user', for instance while running tests from
-    # another gem repository, we need requirements to be read from the latest
-    # stable version unless differently specified.
+    # with no version we install the latest stable release
     if version is None:
-        if inst in (devel, devel_server):
-            return "master"
-        # retrieve the tag name of the current stable version
         return f"v{latest_pypi_version()}"
     mo = re.match(r"(\d+\.\d+)+", version)
     if mo:
@@ -419,11 +391,33 @@ def check_packages(inst):
                  f"{os.readlink(inst.OQ)}; please remove it")
 
 
+def check_version(inst, version):
+    """
+    Refuse the versions older than 3.27: this installer takes the sources
+    and reads the dependencies from pyproject.toml, which is available only
+    from 3.27 on
+    """
+    if inst in (devel, devel_server):
+        return
+    if version is None:  # the latest stable release on pypi
+        version = latest_pypi_version()
+    mo = re.match(r"(?:engine-|v)?(\d+)\.(\d+)", version)
+    if mo is None:  # a branch name: nothing to check
+        return
+    if (int(mo.group(1)), int(mo.group(2))) < MIN_VERSION:
+        sys.exit(f"Error: version {version} cannot be installed with this "
+                 "installer, which supports only the versions 3.27 and "
+                 "later (or a branch). Please install it with the "
+                 "install.py of that version, or use version=engine-3.27 "
+                 "or a later one.")
+
+
 def before_checks(inst, args, usage):
     """
     Checks to perform before the installation
     """
     check_venv(inst, args, usage)
+    check_version(inst, args.version)
     check_packages(inst)
 
 
@@ -460,19 +454,6 @@ def fix_version(commit, venv):
             lines.append(line)
     with open(fname, "w") as f:
         f.write("".join(lines))
-
-
-def normalize_version(version):
-    """
-    Convert a user-supplied --version argument into a pip-compatible
-    version specifier.
-    """
-    if version.count('.') == 1:
-        # e.g. "3.23" -> latest patch in that series, expands to >=3.23.0,<3.24
-        return f"~={version}.0"
-    else:
-        # e.g. "3.23.4" -> exact match
-        return f"=={version}"
 
 
 def create_openquake_user(inst):
@@ -520,40 +501,6 @@ def upgrade_pip(pycmd, noupgrade):
             + ["pip", "wheel", "urllib3"])
 
 
-def requirements_url(inst, version, from_fork):
-    """
-    Build the URL of the requirements file for the current platform.
-    """
-    branch = get_requirements_branch(version, inst, from_fork)
-    if sys.platform == "darwin":
-        mac = "_" + platform.machine()  # x86_64 or arm64
-    else:
-        mac = ""
-    if inst in (devel, devel_server):
-        # use local requirements file for devel installs
-        req_pre = CDIR
-    else:
-        # use github for user and server installs
-        req_pre = f'https://raw.githubusercontent.com/gem/oq-engine/{branch}/'
-    platform_ = PLATFORM[sys.platform][0]
-    return (f"{req_pre}/requirements-py{PYVER[0]}{PYVER[1]}-"
-            f"{platform_}{mac}.txt")
-
-
-# here just for historical reason, now the only
-# source of thruth is pyproject.toml file
-def install_requirements(inst, pycmd, version, from_fork):
-    """
-    Install the requirements file.
-    """
-    req = requirements_url(inst, version, from_fork)
-    subprocess.check_call(
-        [pycmd, "-m", "pip", "install", "--force-reinstall",
-         "--trusted-host", "wheelhouse.openquake.org",
-         "--trusted-host", "raw.githubusercontent.com", "-r", req])
-    subprocess.check_call([pycmd, "-m", "pip", "check"])
-
-
 def git_zip_url(commit):
     """
     URL of the zip archive of the engine at the given commit.
@@ -561,16 +508,16 @@ def git_zip_url(commit):
     return f"https://github.com/gem/oq-engine/archive/{commit}.zip"
 
 
-def install_sources(inst, pycmd, version, from_fork, upgrade, wheels):
+def install_sources(inst, pycmd, version, from_fork, upgrade):
     """
-    Install the engine from the sources of a github branch or tag. If
-    'wheels' is True the dependencies are resolved from pyproject.toml,
-    taking only the binary wheels of the GEM wheelhouse.
+    Install the engine from the sources of a github branch or tag. The
+    dependencies are resolved from pyproject.toml, taking only the binary
+    wheels of the GEM wheelhouse.
     """
-    commit = latest_commit(get_requirements_branch(version, inst, from_fork))
+    commit = latest_commit(source_ref(version, from_fork))
     print("Installing commit", commit)
     index = ["--no-index", "--no-cache-dir",
-             "--find-links", GEM_WHEELS_URL] if wheels else []
+             "--find-links", GEM_WHEELS_URL]
     with tempfile.TemporaryDirectory() as tmp:
         custom_env = os.environ.copy()
         custom_env["TMPDIR"] = tmp  # Linux/macOS
@@ -583,26 +530,16 @@ def install_sources(inst, pycmd, version, from_fork, upgrade, wheels):
 
 def install_engine(inst, pycmd, version, from_fork, noupgrade):
     """
-    Install the engine itself, from the local repo, from pypi or from the
-    sources of a github branch or tag.
+    Install the engine itself, from the local repo or from the sources of a
+    github branch or tag.
     """
     upgrade = [] if noupgrade else ["--upgrade"]
     if inst in (devel, devel_server):  # install from the local repo
         subprocess.check_call(
             [pycmd, "-m", "pip", "install", "--no-index", "--no-cache-dir",
              "--find-links", GEM_WHEELS_URL, "-e", CDIR + "[test]"])
-    elif uses_pyproject(inst, version):  # dependencies from pyproject.toml
-        install_sources(inst, pycmd, version, from_fork, upgrade, True)
-    elif version is None:  # install the stable version
-        subprocess.check_call(
-            [pycmd, "-m", "pip", "install"] + upgrade
-            + ["openquake.engine"])
-    elif re.match(r"\d+(\.\d+)+", version):  # install an official version
-        subprocess.check_call(
-            [pycmd, "-m", "pip", "install"] + upgrade
-            + [f"openquake.engine{normalize_version(version)}"])
-    else:  # install a branch from github (only for user or server)
-        install_sources(inst, pycmd, version, from_fork, upgrade, False)
+    else:
+        install_sources(inst, pycmd, version, from_fork, upgrade)
     subprocess.check_call([pycmd, "-m", "pip", "check"])
 
 
@@ -758,9 +695,6 @@ def install(inst, version, from_fork, noupgrade):
     pycmd = python_exe(inst)
 
     upgrade_pip(pycmd, noupgrade)
-    if not uses_pyproject(inst, version):
-        # before 3.27 the dependencies are listed in a requirements file
-        install_requirements(inst, pycmd, version, from_fork)
     install_engine(inst, pycmd, version, from_fork, noupgrade)
 
     errors = install_standalone(pycmd)
