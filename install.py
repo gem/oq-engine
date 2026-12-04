@@ -542,11 +542,13 @@ def install_engine(inst, opt_deps, pycmd, version, noupgrade):
     """
     upgrade = [] if noupgrade else ["--upgrade"]
     if inst in (devel, devel_server):  # install from the local repo
+        print("DEV install from the local repo")
         subprocess.check_call(
             [pycmd, "-m", "pip", "install", "--no-index", "--no-cache-dir",
              "--find-links", GEM_WHEELS_URL, "-e", CDIR + (
                  "[" + opt_deps + "]" if opt_deps else "")])
     elif version is None:  # install the stable version
+        print("DEV install the stable version")
         subprocess.check_call(
             [pycmd, "-m", "pip", "install",
              "--no-deps"] + upgrade + ["openquake.engine"])
@@ -555,6 +557,7 @@ def install_engine(inst, opt_deps, pycmd, version, noupgrade):
              "--find-links", GEM_WHEELS_URL, "openquake.engine" + (
                  "[" + opt_deps + "]" if opt_deps else "")])
     elif re.match(r"\d+(\.\d+)+", version):  # install an official version
+        print("DEV install an official version")
         subprocess.check_call(
             [pycmd, "-m", "pip", "install",
              "--no-deps"] + upgrade
@@ -566,6 +569,7 @@ def install_engine(inst, opt_deps, pycmd, version, noupgrade):
                  "[" + opt_deps + "]" if opt_deps else "")
              + normalize_version(version)])
     else:  # install a branch from github (only for user or server)
+        print("DEV install a branch from github (only for user or server)")
         commit = latest_commit(version)
         print("Installing commit", commit)
         with tempfile.TemporaryDirectory() as tmp:
