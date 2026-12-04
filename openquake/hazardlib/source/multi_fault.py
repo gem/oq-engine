@@ -105,10 +105,14 @@ class MultiFaultSource(BaseSeismicSource):
     @property
     def occur_rates(self):
         """
-        :returns: poissonian occurrence rates, if infer_occur_rates is set
+        :returns: annual poissonian occurrence rates, if infer_occur_rates
+        is set. The probabilities of zero occurrences refer to the
+        investigation time, so -log(P0) is divided by it.
         """
         assert self.infer_occur_rates
-        rates =  -np.log([p[0] for p in self.probs_occur])
+        assert self.investigation_time > 0, self.investigation_time
+        T = self.investigation_time
+        rates = -np.log([p[0] for p in self.probs_occur]) / T
         rates[rates <= 0] = 1E-30
         return rates
 
