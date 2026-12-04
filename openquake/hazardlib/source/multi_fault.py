@@ -101,6 +101,11 @@ class MultiFaultSource(BaseSeismicSource):
         self.source_id = source_id
         self.name = name
         self.tectonic_region_type = tectonic_region_type
+        if infer_occur_rates:
+            # P0 = 0 means the rupture certainly occurs: no Poissonian rate
+            bad = np.where(self.probs_occur[:, 0] <= 0)[0]
+            assert len(bad) == 0, (
+                f'{source_id}: P0=0 for rupture {bad[0]}, not Poissonian')
 
     @property
     def occur_rates(self):
@@ -111,10 +116,6 @@ class MultiFaultSource(BaseSeismicSource):
         """
         assert self.infer_occur_rates
         assert self.investigation_time > 0, self.investigation_time
-        # P0 = 0 means the rupture certainly occurs: no Poissonian rate
-        bad = np.where(self.probs_occur[:, 0] <= 0)[0]
-        assert len(bad) == 0, (
-            f'{self.source_id}: P0=0 for rupture {bad[0]}, not Poissonian')
         T = self.investigation_time
         rates = -np.log([p[0] for p in self.probs_occur]) / T
         rates[rates <= 0] = 1E-30
