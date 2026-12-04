@@ -275,6 +275,12 @@ class NewApiTestCase(unittest.TestCase):
     """
     Test the 2021 new API for hazarlib.gsim
     """
+    def test_unsorted_levels(self):
+        sitecol = SiteCollection([Site(Point(0, 0), vs30=760.)])
+        with self.assertRaisesRegex(ValueError, 'imls for PGA are not sorted'):
+            calc_hazard_curves([asource], sitecol, {'PGA': [0.2, 0.1]},
+                               {asource.tectonic_region_type: ExampleA2021()})
+
     def test_single_site(self):
         # NB: the performance of get_mean_std is totally dominated by two
         # concomitant factors:

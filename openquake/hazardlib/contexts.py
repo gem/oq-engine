@@ -17,7 +17,6 @@
 # along with OpenQuake.  If not, see <http://www.gnu.org/licenses/>.
 
 import copy
-import math
 import time
 import warnings
 import operator
@@ -27,7 +26,7 @@ from scipy.interpolate import interp1d
 
 from openquake.baselib import config
 from openquake.baselib.general import (
-    DictArray, RecordBuilder, split_in_slices, block_splitter,
+    DictArray, RecordBuilder, gen_slices, block_splitter,
     getsizeof)
 from openquake.baselib.performance import Monitor, split_array
 from openquake.hazardlib import valid, imt as imt_module
@@ -944,7 +943,10 @@ class ContextMaker(object):
         with warnings.catch_warnings():
             # avoid RuntimeWarning: divide by zero encountered in log
             warnings.simplefilter("ignore")
-            for imt, imls in self.imtls.items():
+            for imt in self.loglevels:
+                imls = self.loglevels[imt]
+                if (imls[1:] < imls[:-1]).any():
+                    raise ValueError(f'The imls for {imt} are not sorted')
                 if imt != 'MMI':
                     self.loglevels[imt] = numpy.log(imls)
         self.imts = tuple(imt_module.from_string(im) for im in self.imtls)
@@ -1540,10 +1542,9 @@ class ContextMaker(object):
                                for gsim in self.gsims])
         with self.poe_mon:
             # the tables of the PoE curves are built once per chunk
-            tabs = (truncnorm.build_tabs(mean_stdt, ll, self.phi_b, regular)
-                    or truncnorm.no_tabs(G, M))
+            tabs = truncnorm.build_tabs(mean_stdt, ll, self.phi_b, regular)
             tmax = truncnorm.get_tmax(self.phi_b)
-        for slc in split_in_slices(n, math.ceil(n / SLICE_ROWS)):
+        for slc in gen_slices(0, n, SLICE_ROWS):
             with self.poe_mon:
                 ns = slc.stop - slc.start
                 buf = numpy.empty((G, ns, M * L1), F32)
@@ -1557,7 +1558,6 @@ class ContextMaker(object):
                     if self.oq.af:  # amplification method
                         buf[g] = get_poes_site(ms, self, ctx[slc])
                     else:  # special cases
-                        buf[g] = 0.  # the mixture model sums to buf[g]
                         set_poes(gsim, ms, self, ctx, buf[g], slc)
                 # poes of shape (n, L, G), as the consumers need; a view,
                 # since a contiguous copy costs more than the strided access
@@ -1920,6 +1920,7 @@ def set_poes(gsim, mean_std, cmaker, ctx, out, slc):
             outs.append(truncnorm.get_poes(ms, loglevels, phi_b))
         out[:] = numpy.average(outs, weights=weights, axis=0)
     elif hasattr(gsim, 'mixture_model'):
+        out.fill(0.)  # sum the PoEs of the mixture components into out
         for f, w in zip(gsim.mixture_model["factors"],
                         gsim.mixture_model["weights"]):
             mean_stdi = mean_std.copy()
@@ -1935,7 +1936,7 @@ def set_poes(gsim, mean_std, cmaker, ctx, out, slc):
             avgs.append(poes @ gsim.weights)
         out[:] = numpy.concatenate(avgs)
     else:  # regular case
-        truncnorm.set_poes(mean_std, loglevels, phi_b, out)
+        truncnorm.get_poes(mean_std, loglevels, phi_b, out=out)
     _zero_imts(gsim, cmaker.imtls, L1, out)
 
 

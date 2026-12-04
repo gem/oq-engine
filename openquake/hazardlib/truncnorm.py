@@ -19,32 +19,43 @@
 Survival function of the truncated normal distribution and computation of
 the probabilities of exceedance (PoEs) of the intensity measure levels.
 
-For each context row (a rupture-site pair), each GMPE and each IMT, the
-GMPE gives the mean and the standard deviation of the logarithm of the
-ground motion; get_poes computes, for each intensity measure level, the
-probability that the ground motion exceeds it, i.e.
-``truncnorm_sf((log(level) - mean) / std)``, where truncnorm_sf is the
-survival function of the standard normal distribution truncated at
-+-truncation_level. In a large classical calculation this is done billions
-of times, so get_poes is, together with the GMPEs, the main hotspot of the
-calculator, and we take extreme care in optimizing truncnorm_sf:
+For each rupture-site pair, GMPE and IMT, the GMPE supplies a mean and a
+standard deviation. The PoE at intensity level ``level`` is
+``truncnorm_sf((log(level) - mean) / std)`` for IMTs in log units. This is
+evaluated billions of times in a large classical calculation.
 
-- the values beyond the truncation give exactly 0: since the levels are
-  ascending, the loop on the levels stops at the first of them;
-- the normal CDF is computed with a cubic Taylor expansion on a grid of
-  step 1/64 instead of calling erf (see _truncnorm_sf_cubic);
-- when sigma is the same for all the rows of a chunk, as for many GMPEs,
-  the PoE curve as a function of the mean is tabulated once and the PoEs
-  are interpolated from the table with cubic Hermite polynomials, which
-  is several times faster (see build_tabs);
-- the PoEs are float32 and they are computed by a single compiled
-  function with fused loops (compute_poes), writing to C-contiguous
-  arrays, so that the loop on the levels is vectorized.
+Direct computation scans the ascending levels and fills the remaining
+PoEs with zeros once the standardized residual exceeds the cutoff. It
+evaluates the normal CDF with a cubic Taylor expansion on a fixed grid
+of residuals with step 1/64, falling back to ``erf`` when needed.
+
+When a GMPE has the same positive sigma across the chunk for an IMT and
+the cutoff is at least 3.5, ``build_tabs`` can tabulate the PoE as a
+function of the mean. The grid step ``h`` is 0.05 times sigma. Each grid
+row stores the PoE and ``h * dPoE/dmean`` for every level. It also stores
+the number of levels before the zero tail. Cubic Hermite interpolation
+uses the two neighboring rows and the active level count of the upper
+row, since both rows are zero beyond that count. Interpolation smooths
+the kink at the cutoff and can give small PoEs just beyond it.
+
+The process caches tables by the levels, sigma and truncation so that
+later chunks can reuse them. The kernel gets an index for each GMPE and
+IMT that has a table. It computes PoEs directly when the mean falls
+outside the interpolation range or no table is available, for example
+when a zero intensity level becomes ``-inf`` in log units.
+``compute_poes`` writes float32 PoEs to contiguous rows so the compiler
+can vectorize the loop over levels.
+
+GSIMs with NSHMP2014 mean adjustments, sigma mixtures or weighted PoE
+mixtures require additional processing in ``contexts.set_poes``. Site
+amplification also uses a separate path. These GSIMs are excluded from
+the batch processed by ``compute_poes``.
 """
 import math
-import logging
 import functools
+from typing import NamedTuple
 import numpy
+from numba import types
 from numba.typed import List
 from scipy.special import ndtri
 from openquake.baselib.performance import compile
@@ -173,40 +184,45 @@ F32_0 = F32(0.)
 F32_1 = F32(1.)
 
 
-@compile("int64(float32[::1], float32[::1])")
-def _nonzero_levels(T, D):
-    # number of levels with T or D nonzero in a row of a table, i.e. with
-    # x <= tmax: the condition holds for the first levels only, since the
-    # levels are ascending, so it is found by bisection; the interpolated
-    # PoEs of the other levels are exactly zero, since the row before has
-    # zeros at the same levels
-    lo, hi = 0, len(T)
-    while lo < hi:
-        mid = (lo + hi) // 2
-        if T[mid] > 0. or D[mid] > 0.:
-            lo = mid + 1
-        else:
-            hi = mid
-    return lo
+# In values and derivatives, row k is mean_start + k * mean_step and
+# column l is the l-th ascending intensity level for one IMT. Each cell
+# holds the PoE or mean_step times its derivative with respect to the mean.
+# active_levels[k] counts the levels before both arrays become zero.
+# The two arrays are C-contiguous float32.
+# The output must be C-contiguous too, so the loop on levels is vectorized.
+class _PoETable(NamedTuple):
+    mean_start: types.float64
+    mean_step: types.float64
+    values: types.float32[:, ::1]
+    derivatives: types.float32[:, ::1]
+    active_levels: types.int32[::1]
 
 
-# NB: the tables are numba typed lists of C-contiguous float32 arrays;
-# the output must be C-contiguous too, so that the loop on the levels
-# is vectorized
-@compile("(float64[:,:,:,:], float64[:,:], float64, float64,"
-         " ListType(float32[:,::1]), ListType(float32[:,::1]),"
-         " float64[:,:], float64[:,:], boolean[:,:], boolean[:], int64,"
-         " float32[:,:,::1])")
-def compute_poes(mst, loglevels, phi_b, tmax, Ts, Ds, mu0, h, ok, regular,
+_TABLE_TYPE = types.NamedTuple(
+    tuple(_PoETable.__annotations__.values()), _PoETable)
+_NO_TABLES = (List.empty_list(_TABLE_TYPE), numpy.empty((0, 0), numpy.int64))
+
+
+# The typed list contains one entry per eligible GMPE-IMT pair, at most
+# G * M entries. Multiple entries may reference the same cached table.
+@compile(types.void(
+    types.float64[:, :, :, :], types.float64[:, :], types.float64,
+    types.float64, types.ListType(_TABLE_TYPE), types.int64[:, :],
+    types.boolean[:], types.int64, types.float32[:, :, ::1]))
+def compute_poes(mean_stds, loglevels, phi_b, tmax, tables, indices, regular,
                  start, out):
     """
     Fill the PoEs of the regular gsims for the rows start:start+n.
 
-    :param mst: means and standard deviations of shape (2+, G, M, N)
+    GSIMs with ``weights_signs``, ``mixture_model`` or ``weights`` require
+    additional processing and are not regular. Site amplification also
+    excludes GSIMs from this kernel.
+
+    :param mean_stds: means and standard deviations of shape (2+, G, M, N)
     :param loglevels: intensity levels of shape (M, L1)
     :param phi_b: ndtr(truncation_level)
     :param tmax: get_tmax(phi_b)
-    :param Ts, Ds, mu0, h, ok: tables, as returned by build_tabs or no_tabs
+    :param tables, indices: the tables and index array returned by build_tabs
     :param regular: a boolean array of G flags (False gsims are skipped)
     :param start: index of the first row
     :param out: output array of shape (G, n, M * L1)
@@ -223,6 +239,7 @@ def compute_poes(mst, loglevels, phi_b, tmax, Ts, Ds, mu0, h, ok, regular,
     M, L1 = loglevels.shape
     G, N = out.shape[:2]
     scale = 1. / (2*phi_b - 1) if .75 <= phi_b <= 1. else 0.
+    has_tables = indices.size > 0
     for g in range(G):
         if not regular[g]:
             continue
@@ -230,14 +247,19 @@ def compute_poes(mst, loglevels, phi_b, tmax, Ts, Ds, mu0, h, ok, regular,
             mL1 = m * L1
             # the tables are taken outside the loop on the rows, since
             # accessing a typed list is slow
-            T = Ts[g * M + m]
-            D = Ds[g * M + m]
-            kmax = len(T) - 2  # so that k + 1 is a valid index
+            idx = indices[g, m] if has_tables else -1
+            kmax = -1
+            if idx >= 0:
+                tab = tables[idx]
+                mu0, h = tab.mean_start, tab.mean_step
+                T, D = tab.values, tab.derivatives
+                active = tab.active_levels
+                kmax = len(T) - 2  # so that k + 1 is a valid index
             for n in range(N):
-                mea = mst[0, g, m, start + n]
+                mea = mean_stds[0, g, m, start + n]
                 o = out[g, n, mL1:mL1 + L1]
-                u = (mea - mu0[g, m]) / h[g, m]
-                if ok[g, m] and 0. <= u <= kmax:  # NaN/inf means fail here
+                u = (mea - mu0) / h if kmax >= 0 else -1.
+                if 0. <= u <= kmax:  # NaN/inf means fail here
                     # cubic Hermite interpolation of the tabulated curve,
                     # with float32 coefficients to vectorize in float32
                     k = int(u)
@@ -248,15 +270,17 @@ def compute_poes(mst, loglevels, phi_b, tmax, Ts, Ds, mu0, h, ok, regular,
                     h10 = F32(f3 - 2*f2 + f)
                     h01 = F32(-2*f3 + 3*f2)
                     h11 = F32(f3 - f2)
-                    nl = _nonzero_levels(T[k + 1], D[k + 1])
+                    # Both table rows are zero past this many levels.
+                    nl = active[k + 1]
                     for lvl in range(nl):
                         v = (h00 * T[k, lvl] + h10 * D[k, lvl] +
                              h01 * T[k + 1, lvl] + h11 * D[k + 1, lvl])
+                        # Float32 bounds keep this loop in single precision.
                         o[lvl] = min(max(v, F32_0), F32_1)
                     o[nl:] = 0.
                     continue
                 # direct computation, also for the means outside the table
-                std = mst[1, g, m, start + n]
+                std = mean_stds[1, g, m, start + n]
                 for lvl in range(L1):
                     x = (loglevels[m, lvl] - mea) / std
                     if x > tmax:
@@ -279,8 +303,8 @@ SQRT2PI = math.sqrt(2 * math.pi)
 
 
 @compile("(float64[:], float64, float64, float64, float64, float64,"
-         " float32[:,::1], float32[:,::1])")
-def _build_tab_(ll, sigma, mu0, h, phi_b, tmax, T, D):
+         " float32[:,::1], float32[:,::1], int32[::1])")
+def _build_tab_(ll, sigma, mu0, h, phi_b, tmax, T, D, active):
     # T[k, l] = S((ll[l] - mu_k) / sigma) for mu_k = mu0 + k * h, while
     # D[k, l] = h * dT/dmu (zero beyond the truncation) is the derivative
     # used by the Hermite interpolation
@@ -288,49 +312,34 @@ def _build_tab_(ll, sigma, mu0, h, phi_b, tmax, T, D):
     z = 2*phi_b - 1
     for k in range(len(T)):
         mu = mu0 + k * h
+        active[k] = len(ll)
         for lvl in range(len(ll)):
             x = (ll[lvl] - mu) / sigma
+            if x > tmax:
+                # The levels are ascending, so both arrays have a zero tail.
+                T[k, lvl:] = 0.
+                D[k, lvl:] = 0.
+                active[k] = lvl
+                break
             T[k, lvl] = _truncnorm_sf_cubic(phi_b, tmax, scale, x)
-            if -tmax <= x <= tmax:
+            if -tmax <= x:
                 D[k, lvl] = h * math.exp(-x*x/2) / SQRT2PI / z / sigma
             else:
                 D[k, lvl] = 0.
 
 
 # cache of the tables of the PoE curves, shared by all the chunks of a
-# process: (loglevels, sigma, phi_b) -> (mu0, h, T, D); it is emptied
+# process: (loglevels, sigma, phi_b) -> _PoETable; it is emptied
 # when it uses more than MAX_TAB_BYTES; since a table depends only on its
 # key, the PoEs do not depend on the chunks computed before
 TAB_CACHE = {}
 MAX_TAB_BYTES = 200 * 2**20  # max memory of the cache per process (core)
 TAB_CACHE_BYTES = [0]  # bytes used by the cache, a list to be mutable
-_NO_TAB = numpy.zeros((1, 1), F32)  # placeholder, never accessed
-_NO_TABS = {}  # (G, M) -> placeholder for compute_poes, see no_tabs
-
-
-def _typed(arrays):
-    # a numba typed list of arrays
-    lst = List()
-    for arr in arrays:
-        lst.append(arr)
-    return lst
-
-
-def no_tabs(G, M):
-    """
-    :returns: placeholder tables for compute_poes, all with ok=False
-    """
-    if (G, M) not in _NO_TABS:
-        _NO_TABS[G, M] = (
-            _typed([_NO_TAB] * (G * M)), _typed([_NO_TAB] * (G * M)),
-            numpy.zeros((G, M), F64), numpy.ones((G, M), F64),
-            numpy.zeros((G, M), bool))
-    return _NO_TABS[G, M]
 
 
 def _get_tab(ll, sigma, phi_b, tmax):
-    # returns (mu0, h, T, D); the table covers the means where the PoE
-    # curve is not constant, i.e. from ll[0] - tmax * sigma to
+    # The table covers the means where the PoE curve is not constant,
+    # i.e. from ll[0] - tmax * sigma to
     # ll[-1] + tmax * sigma, with a spare point on each side
     key = (ll.tobytes(), sigma, phi_b)
     tab = TAB_CACHE.get(key)
@@ -344,97 +353,66 @@ def _get_tab(ll, sigma, phi_b, tmax):
     mu0 = ll[0] - tmax * sigma - h
     T = numpy.empty((K, len(ll)), F32)
     D = numpy.empty_like(T)
-    _build_tab_(ll, sigma, mu0, h, phi_b, tmax, T, D)
-    tab = TAB_CACHE[key] = (mu0, h, T, D)
-    TAB_CACHE_BYTES[0] += T.nbytes + D.nbytes
+    active = numpy.empty(K, numpy.int32)
+    _build_tab_(ll, sigma, mu0, h, phi_b, tmax, T, D, active)
+    tab = TAB_CACHE[key] = _PoETable(mu0, h, T, D, active)
+    TAB_CACHE_BYTES[0] += T.nbytes + D.nbytes + active.nbytes
     return tab
 
 
-def log_tab_cache(cmakers, mags_by_trt, num_cores):
+def build_tabs(mean_stds, loglevels, phi_b, regular=None):
     """
-    Log the upper limit of the memory used by the cache of the PoE tables,
-    per core and in total, and the number of tables that could be built
-    (at most one per magnitude, gsim and IMT of each ContextMaker)
-
-    :param cmakers: an iterable of ContextMakers
-    :param mags_by_trt: dictionary TRT -> magnitudes (or empty)
-    :param num_cores: the number of cores used by the calculation
-    """
-    tables = 0
-    for cm in cmakers:
-        mags = mags_by_trt.get(cm.trt, ()) if mags_by_trt else ()
-        M = cm.loglevels.array.shape[0]
-        tables += len(mags) * len(cm.gsims) * M
-    mb = MAX_TAB_BYTES / 2**20
-    logging.info('PoE tables cache: at most %.0f MB per core, up to %d tables',
-                 mb, tables)
-
-
-def build_tabs(mst, loglevels, phi_b, regular=None):
-    """
-    :param mst: means and standard deviations of shape (2+, G, M, N)
+    :param mean_stds: means and standard deviations of shape (2+, G, M, N)
     :param loglevels: intensity levels of shape (M, L1)
     :param phi_b: ndtr(truncation_level)
     :param regular: if given, a boolean array of G flags (no table for
         the gsims with a False flag)
-    :returns:
-        a tuple (Ts, Ds, mu0, h, ok) with Ts and Ds numba typed lists of
-        G * M arrays, and mu0, h, ok of shape (G, M), or None if no table
-        is usable; ok[g, m] is True when the table can be used, i.e.
-        when sigma is positive and the same for all the N rows
+    :returns: a typed list of tables and a (G, M) array of table indices,
+        both empty when there are no tables. An index of -1 indicates
+        direct computation; tables require finite level bounds and constant
+        positive sigma.
     """
-    G, M = mst.shape[1:3]
     tmax = get_tmax(phi_b)
     if not TAB_MIN_TMAX <= tmax < numpy.inf:
-        return None
-    sig = mst[1, :, :, 0]
-    ok = (mst[1] == sig[:, :, None]).all(axis=2) & (sig > 0)
+        return _NO_TABLES
+    sig = mean_stds[1, :, :, 0]
+    # A zero intensity level becomes -inf and cannot bound a mean grid.
+    finite = numpy.isfinite(loglevels[:, [0, -1]]).all(axis=1)
+    ok = (mean_stds[1] == sig[:, :, None]).all(axis=2) & (sig > 0) & finite
     if regular is not None:
         ok &= regular[:, None]
     if not ok.any():
-        return None
-    Ts, Ds = [], []
-    mu0 = numpy.zeros((G, M), F64)
-    h = numpy.ones((G, M), F64)
-    for g in range(G):
-        for m in range(M):
-            if ok[g, m]:
-                mu0[g, m], h[g, m], T, D = _get_tab(
-                    loglevels[m], sig[g, m], phi_b, tmax)
-            else:
-                T = D = _NO_TAB
-            Ts.append(T)
-            Ds.append(D)
-    return _typed(Ts), _typed(Ds), mu0, h, ok
+        return _NO_TABLES
+    tables = List.empty_list(_TABLE_TYPE)
+    indices = numpy.full(ok.shape, -1, numpy.int64)
+    for idx, (g, m) in enumerate(numpy.argwhere(ok)):
+        tables.append(_get_tab(loglevels[m], sig[g, m], phi_b, tmax))
+        indices[g, m] = idx
+    return tables, indices
 
 
-_ONE_REGULAR = numpy.ones(1, bool)
+# Enable the only GSIM when get_poes calls the batched kernel.
+_SINGLE_GSIM_MASK = numpy.array([True])
 
 
-def set_poes(mean_std, loglevels, phi_b, out, tabs=None):
+# The only production caller is contexts.set_poes, for NSHMP2014 mean
+# adjustments, sigma mixtures and its regular-GSIM fallback. Regular GSIMs
+# normally use compute_poes directly in batches.
+def get_poes(mean_std, loglevels, phi_b, out=None, tabs=None):
     """
-    Fill the PoEs of a single gsim.
+    Compute the PoEs of a single gsim.
 
     :param mean_std: means and standard deviations of shape (2, M, N)
     :param loglevels: intensity levels of shape (M, L1)
     :param phi_b: ndtr(truncation_level)
-    :param out: float32 array of shape (N, L) to fill
+    :param out: optional float32 array of shape (N, L) to fill
     :param tabs: tables as returned by build_tabs (None means direct)
-    """
-    if tabs is None:
-        tabs = no_tabs(1, loglevels.shape[0])
-    compute_poes(mean_std[:, None], loglevels, phi_b, get_tmax(phi_b),
-               *tabs, _ONE_REGULAR, 0, out[None])
-
-
-def get_poes(mean_std, loglevels, phi_b):
-    """
-    :param mean_std: means and standard deviations of shape (2, M, N)
-    :param loglevels: intensity levels of shape (M, L1)
-    :param phi_b: ndtr(truncation_level)
     :returns: a float32 matrix of PoEs of shape (N, L)
     """
-    N = mean_std.shape[2]  # shape (2, M, N)
-    out = numpy.empty((N, loglevels.size), F32)  # shape (N, L)
-    set_poes(mean_std, loglevels, phi_b, out)
+    if out is None:
+        out = numpy.empty((mean_std.shape[2], loglevels.size), F32)
+    if tabs is None:
+        tabs = _NO_TABLES
+    compute_poes(mean_std[:, None], loglevels, phi_b, get_tmax(phi_b),
+                 *tabs, _SINGLE_GSIM_MASK, 0, out[None])
     return out
