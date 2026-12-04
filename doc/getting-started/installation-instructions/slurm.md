@@ -62,23 +62,24 @@ been exported.
 This section is for the administrators of the HPC cluster.
 
 Here are the installations instructions to create modules for
-engine 3.21 assuming you have python3.11 installed as modules.
+engine 3.27 assuming you have python3.13 installed as modules.
 
 We recommend choosing a base path for openquake and then installing 
-the different versions using the release number, in our example /apps/openquake/3.21.
+the different versions using the release number, in our example /apps/openquake/3.27.
 This will create different modules for different releases
 
+Make a user installation with the `install.py` script, which creates the
+virtualenv and installs the engine with all its dependencies: do not install
+the requirements or the engine with `pip` by hand.
+
 ```
-# module load python/3.11
+# module load python/3.13
 # mkdir /apps/openquake
-# python3.11 -m venv /apps/openquake/3.21
-# source /apps/openquake/3.21/bin/activate
-# pip install -U pip
-# pip install -r https://github.com/gem/oq-engine/raw/engine-3.21/requirements-py310-linux64.txt
-# pip install openquake.engine==3.21
+# curl -L -O https://github.com/gem/oq-engine/raw/engine-3.27/install.py
+# python3.13 install.py user --venv /apps/openquake/3.27 --version=engine-3.27
 ```
 Then you have to define the module file. In our cluster it is located in
-`/apps/Modules/modulefiles/openquake/3.21`, please use the appropriate
+`/apps/Modules/modulefiles/openquake/3.27`, please use the appropriate
 location for your cluster. The content of the file should be the following:
 ```
 #%Module1.0
@@ -89,10 +90,10 @@ proc ModulesHelp { } {
   puts stderr "\n\tThis will add OpenQuake to your PATH environment variable."
 }
 
-module-whatis   "loads the OpenQuake 3.21 environment"
+module-whatis   "loads the OpenQuake 3.27 environment"
 
-set     version         3.21
-set     root    /apps/openquake/3.21 
+set     version         3.27
+set     root    /apps/openquake/3.27 
 
 prepend-path    LD_LIBRARY_PATH $root/lib64
 prepend-path    MANPATH         $root/share/man
