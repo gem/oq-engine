@@ -535,7 +535,7 @@ def git_zip_url(commit):
     return f"https://github.com/gem/oq-engine/archive/{commit}.zip"
 
 
-def install_engine(inst, pycmd, version, noupgrade):
+def install_engine(inst, opt_deps, pycmd, version, noupgrade):
     """
     Install the engine itself, from the local repo, from pypi or from a
     github branch.
@@ -544,32 +544,42 @@ def install_engine(inst, pycmd, version, noupgrade):
     if inst in (devel, devel_server):  # install from the local repo
         subprocess.check_call(
             [pycmd, "-m", "pip", "install", "--no-index", "--no-cache-dir",
-             "--find-links", GEM_WHEELS_URL, "-e", CDIR + "[test]"])
+             "--find-links", GEM_WHEELS_URL, "-e", CDIR + (
+                 "[" + opt_deps + "]" if opt_deps else "")])
     elif version is None:  # install the stable version
         subprocess.check_call(
             [pycmd, "-m", "pip", "install",
              "--no-deps"] + upgrade + ["openquake.engine"])
         subprocess.check_call(
             [pycmd, "-m", "pip", "install", "--no-index", "--no-cache-dir",
-             "--find-links", GEM_WHEELS_URL, "openquake.engine"])
+             "--find-links", GEM_WHEELS_URL, "openquake.engine" + (
+                 "[" + opt_deps + "]" if opt_deps else "")])
     elif re.match(r"\d+(\.\d+)+", version):  # install an official version
-        # FIXME, missing dependencies management for this case!
-        os.exit(1)
         subprocess.check_call(
-            [pycmd, "-m", "pip", "install"] + upgrade
+            [pycmd, "-m", "pip", "install",
+             "--no-deps"] + upgrade
             + [f"openquake.engine{normalize_version(version)}"])
+        subprocess.check_call(
+            [pycmd, "-m", "pip", "install", "--no-index", "--no-cache-dir",
+             "--find-links", GEM_WHEELS_URL,
+             "openquake.engine" + (
+                 "[" + opt_deps + "]" if opt_deps else "")
+             + normalize_version(version)])
     else:  # install a branch from github (only for user or server)
-        # FIXME, missing dependencies management for this case!
-        os.exit(1)
         commit = latest_commit(version)
         print("Installing commit", commit)
         with tempfile.TemporaryDirectory() as tmp:
             custom_env = os.environ.copy()
             custom_env["TMPDIR"] = tmp  # Linux/macOS
             custom_env["TEMP"] = tmp    # Windows
+
             subprocess.check_call(
                 [pycmd, "-m", "pip", "install"] + upgrade
-                + [git_zip_url(commit), "--no-clean"], env=custom_env)
+                + ["--no-index", "--no-cache-dir",
+                   "--find-links", GEM_WHEELS_URL, "-e", "openquake.engine"
+                   + ( "[" + opt_deps + "]" ) if opt_deps else ""
+                   + " @ " + git_zip_url(commit), "--no-clean"], env=custom_env)
+
         fix_version(commit, inst.VENV)
     subprocess.check_call([pycmd, "-m", "pip", "check"])
 
@@ -704,7 +714,7 @@ def success_message(inst, oqreal):
     print("The engine was installed successfully.\n" + msg)
 
 
-def install(inst, version, from_fork, noupgrade):
+def install(inst, opt_deps, version, from_fork, noupgrade):
     """
     Install the engine in one of the four possible modes
     """
@@ -728,7 +738,7 @@ def install(inst, version, from_fork, noupgrade):
     upgrade_pip(pycmd, noupgrade)
     # fully resolved by pyproject.toml file
     # install_requirements(inst, pycmd, version, from_fork)
-    install_engine(inst, pycmd, version, noupgrade)
+    install_engine(inst, opt_deps, pycmd, version, noupgrade)
 
     errors = install_standalone(pycmd)
 
@@ -790,6 +800,7 @@ if __name__ == "__main__":
                         help="install in the current Python environment")
     parser.add_argument("--noupgrade", action="store_true",
                         help="not use '--upgrade' in pip install calls")
+    parser.add_argument("--opt-deps", help="optional dependencies <dep1[,dep2[...]]>")
     parser.add_argument("--remove", action="store_true",
                         help="disinstall the engine")
     parser.add_argument("--version",
@@ -808,7 +819,7 @@ if __name__ == "__main__":
         if args.remove:
             remove(inst)
         else:
-            errors = install(inst, args.version, args.from_fork,
+            errors = install(inst, args.opt_deps, args.version, args.from_fork,
                              args.noupgrade)
             if errors:
                 # NB: even if one of the tools is missing, the engine will work
