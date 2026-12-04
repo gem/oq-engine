@@ -280,8 +280,7 @@ def groups_gkeys(srcs, grp, cmaker, ts2gids, bset_values):
                         splits, cmaker.oq.minimum_magnitude, cmaker.oq.strict)
                     if splits:
                         splits = preclassical.grid_point_sources(
-                            splits, cmaker.ps_grid_spacing,
-                            uniform_weights=src.code == b'A')
+                            splits, cmaker.ps_grid_spacing)
                         for cell in splits:
                             if cell.code == b'p':
                                 cell.grid_variant = src.code

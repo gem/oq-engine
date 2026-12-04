@@ -51,7 +51,7 @@ def msr_name(src):
         return 'Undefined'
 
 
-def calc_average(pointsources, uniform_weights=False):
+def calc_average(pointsources):
     """
     :returns:
         a dict with average strike, dip, rake, lon, lat, dep,
@@ -65,8 +65,7 @@ def calc_average(pointsources, uniform_weights=False):
     multiple = len(pointsources) > 1
     for src in pointsources:
         assert src.tectonic_region_type == trt
-        rate = (1. if uniform_weights else
-                sum(r for m, r in src.get_annual_occurrence_rates()))
+        rate = sum(r for m, r in src.get_annual_occurrence_rates())
         factor = rate if multiple else 1.
         ws, ds = zip(*src.nodal_plane_distribution.data)
         acc['strike'].extend([np.strike for np in ds])
@@ -518,7 +517,7 @@ class CollapsedPointSource(PointSource):
     code = COLLAPSED_POINT
     MODIFICATIONS = PointSource.MODIFICATIONS | {'set_recurrow'}
 
-    def __init__(self, source_id, pointsources, uniform_weights=False):
+    def __init__(self, source_id, pointsources):
         self.source_id = source_id
         self.pdata = psources_to_pdata(pointsources, source_id)
         if hasattr(pointsources[0], 'mmax_offset'):
@@ -530,7 +529,7 @@ class CollapsedPointSource(PointSource):
             pointsources[0].magnitude_scaling_relationship)
         self.temporal_occurrence_model = (
             pointsources[0].temporal_occurrence_model)
-        vars(self).update(calc_average(pointsources, uniform_weights))
+        vars(self).update(calc_average(pointsources))
         self.location = Point(self.lon, self.lat, self.dep)
         self.nodal_plane_distribution = PMF(
             [(1., NodalPlane(self.strike, self.dip, self.rake))])
@@ -681,12 +680,9 @@ class CollapsedPointSource(PointSource):
                 bounds[mag] = max(bounds[mag], extent + reach)
         return {mag: reach + .001 for mag, reach in bounds.items()}
 
-    def in_cutoff_band(self, cdist, maxdist, mags):
+    def in_cutoff_band(self, cdist, maxdist, mag):
         """Find sites where a cell can straddle the integration cutoff."""
-        bounds = self.cutoff_radii
-        reach = (bounds[mags] if numpy.ndim(mags) == 0 else
-                 numpy.array([bounds[mag] for mag in mags])[:, None])
-        return numpy.abs(cdist - maxdist) <= reach
+        return numpy.abs(cdist - maxdist) <= self.cutoff_radii[mag]
 
     def count_ruptures(self):
         """
@@ -774,7 +770,7 @@ def _cell_indices(lons, lats, spacing):
                     numpy.floor(ykm / spacing).astype(int)))
 
 
-def _grid_points(points, ps_grid_spacing, grp_id, cnt, uniform_weights):
+def _grid_points(points, ps_grid_spacing, grp_id, cnt):
     if len(points) < 2:  # nothing to collapse
         return list(points), cnt
     coords = numpy.array([(p.location.x, p.location.y, p.location.z)
@@ -799,8 +795,7 @@ def _grid_points(points, ps_grid_spacing, grp_id, cnt, uniform_weights):
         if len(idxs) > 1 or bysrc:
             cnt += 1
             cps = CollapsedPointSource(  # slow part
-                src_id or 'cps-%03d-%04d' % (grp_id, cnt), points[idxs],
-                uniform_weights)
+                src_id or 'cps-%03d-%04d' % (grp_id, cnt), points[idxs])
             cps.grp_id = points[0].grp_id
             cps.ts_samples = points[0].ts_samples
             cps.ps_grid_spacing = ps_grid_spacing
@@ -812,7 +807,7 @@ def _grid_points(points, ps_grid_spacing, grp_id, cnt, uniform_weights):
     return out, cnt
 
 
-def grid_point_sources(sources, ps_grid_spacing, uniform_weights=False):
+def grid_point_sources(sources, ps_grid_spacing):
     """
     :param sources:
         a list of sources with the same grp_id (point sources and not)
@@ -835,8 +830,7 @@ def grid_point_sources(sources, ps_grid_spacing, uniform_weights=False):
         groups.setdefault(_cps_key(src), []).append(index)
     cnt = 0
     for indices in groups.values():
-        block, cnt = _grid_points(ps[indices], ps_grid_spacing, grp_id,
-                                  cnt, uniform_weights)
+        block, cnt = _grid_points(ps[indices], ps_grid_spacing, grp_id, cnt)
         out.extend(block)
     return out
 
