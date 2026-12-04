@@ -168,6 +168,14 @@ tom
     :undoc-members:
     :show-inheritance:
 
+truncnorm
+------------------------------
+
+.. automodule:: openquake.hazardlib.truncnorm
+    :members:
+    :undoc-members:
+    :show-inheritance:
+
 valid
 --------------------------------
 

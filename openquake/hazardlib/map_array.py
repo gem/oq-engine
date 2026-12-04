@@ -227,6 +227,10 @@ sig_i = t.void(t.float32[:, :, :],                     # pmap
                t.uint32[:],                            # sids
                t.float64)                              # itime
 
+# the same with float32 poes, which are promoted to float64 in the loops
+sig_i32 = t.void(t.float32[:, :, :], t.float32[:, :, :], t.float64[:],
+                 t.float64[:, :], t.uint32[:], t.float64)
+
 sig_m = t.void(t.float32[:, :, :],                     # pmap
                t.float64[:, :, :],                     # poes
                t.float64[:],                           # rates
@@ -239,7 +243,7 @@ sig_m = t.void(t.float32[:, :, :],                     # pmap
 # NB: the parametric ruptures are managed with scalar loops over the
 # levels and the gsims, contiguous in memory, to avoid allocating
 # temporary arrays for each rupture; this is 4x faster
-@compile(sig_i)
+@compile([sig_i, sig_i32])
 def update_pmap_i(arr, poes, rates, probs_occur, sidxs, itime):
     _N, L, G = arr.shape
     for poe, rate, probs, sidx in zip(poes, rates, probs_occur, sidxs):
@@ -249,10 +253,12 @@ def update_pmap_i(arr, poes, rates, probs_occur, sidxs, itime):
                     arr[sidx, lvl, g] *= math.exp(-rate * poe[lvl, g] * itime)
         else:  # nonparametric rupture
             for g in range(G):
-                arr[sidx, :, g] *= get_pnes(rate, probs, poe[:, g], itime)
+                # get_pnes requires float64 poes
+                arr[sidx, :, g] *= get_pnes(
+                    rate, probs, poe[:, g].astype(numpy.float64), itime)
 
 
-@compile(sig_i)
+@compile([sig_i, sig_i32])
 def update_pmap_r(arr, poes, rates, probs_occur, sidxs, itime):
     _N, L, G = arr.shape
     for poe, rate, probs, sidx in zip(poes, rates, probs_occur, sidxs):
@@ -262,8 +268,8 @@ def update_pmap_r(arr, poes, rates, probs_occur, sidxs, itime):
                     arr[sidx, lvl, g] += rate * poe[lvl, g] * itime
         else:  # nonparametric rupture
             for g in range(G):
-                arr[sidx, :, g] += - numpy.log(
-                    get_pnes(rate, probs, poe[:, g], itime))
+                arr[sidx, :, g] += - numpy.log(get_pnes(
+                    rate, probs, poe[:, g].astype(numpy.float64), itime))
 
 
 @compile(sig_m)
