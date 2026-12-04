@@ -301,6 +301,35 @@ def ensure(pip=None, pyvenv=None):
                 f"you are using the system Python {sys.executable})")
 
 
+# from this version on the dependencies are read from pyproject.toml,
+# before this version they are read from the requirements file
+PYPROJECT_SINCE = (3, 27)
+
+
+def latest_pypi_version():
+    """
+    Version of the latest stable release on pypi, i.e. '3.24.1'
+    """
+    with urlopen("https://pypi.org/pypi/openquake.engine/json") as resp:
+        content = resp.read()
+    return json.loads(content)["info"]["version"]
+
+
+def uses_pyproject(inst, version):
+    """
+    True if the dependencies are read from pyproject.toml, i.e. for devel
+    installs, for versions >= 3.27 and for branches (which have no number)
+    """
+    if inst in (devel, devel_server):
+        return True
+    if version is None:
+        version = latest_pypi_version()
+    mo = re.match(r"(?:engine-|v)?(\d+)\.(\d+)", version)
+    if mo is None:  # a branch name
+        return True
+    return (int(mo.group(1)), int(mo.group(2))) >= PYPROJECT_SINCE
+
+
 def get_requirements_branch(version, inst, from_fork):
     """
     Convert "version" into a branch name
@@ -316,10 +345,7 @@ def get_requirements_branch(version, inst, from_fork):
         if inst in (devel, devel_server):
             return "master"
         # retrieve the tag name of the current stable version
-        with urlopen("https://pypi.org/pypi/openquake.engine/json") as resp:
-            content = resp.read()
-        version = json.loads(content)["info"]["version"]  # i.e. '3.24.1'
-        return f"v{version}"
+        return f"v{latest_pypi_version()}"
     mo = re.match(r"(\d+\.\d+)+", version)
     if mo:
         return "engine-" + mo.group(0)
@@ -535,42 +561,48 @@ def git_zip_url(commit):
     return f"https://github.com/gem/oq-engine/archive/{commit}.zip"
 
 
-def install_engine(inst, pycmd, version, noupgrade):
+def install_sources(inst, pycmd, version, from_fork, upgrade, wheels):
     """
-    Install the engine itself, from the local repo, from pypi or from a
-    github branch.
+    Install the engine from the sources of a github branch or tag. If
+    'wheels' is True the dependencies are resolved from pyproject.toml,
+    taking only the binary wheels of the GEM wheelhouse.
+    """
+    commit = latest_commit(get_requirements_branch(version, inst, from_fork))
+    print("Installing commit", commit)
+    index = ["--no-index", "--no-cache-dir",
+             "--find-links", GEM_WHEELS_URL] if wheels else []
+    with tempfile.TemporaryDirectory() as tmp:
+        custom_env = os.environ.copy()
+        custom_env["TMPDIR"] = tmp  # Linux/macOS
+        custom_env["TEMP"] = tmp    # Windows
+        subprocess.check_call(
+            [pycmd, "-m", "pip", "install"] + upgrade + index
+            + [git_zip_url(commit), "--no-clean"], env=custom_env)
+    fix_version(commit, inst.VENV)
+
+
+def install_engine(inst, pycmd, version, from_fork, noupgrade):
+    """
+    Install the engine itself, from the local repo, from pypi or from the
+    sources of a github branch or tag.
     """
     upgrade = [] if noupgrade else ["--upgrade"]
     if inst in (devel, devel_server):  # install from the local repo
         subprocess.check_call(
             [pycmd, "-m", "pip", "install", "--no-index", "--no-cache-dir",
              "--find-links", GEM_WHEELS_URL, "-e", CDIR + "[test]"])
+    elif uses_pyproject(inst, version):  # dependencies from pyproject.toml
+        install_sources(inst, pycmd, version, from_fork, upgrade, True)
     elif version is None:  # install the stable version
         subprocess.check_call(
-            [pycmd, "-m", "pip", "install",
-             "--no-deps"] + upgrade + ["openquake.engine"])
-        subprocess.check_call(
-            [pycmd, "-m", "pip", "install", "--no-index", "--no-cache-dir",
-             "--find-links", GEM_WHEELS_URL, "openquake.engine"])
+            [pycmd, "-m", "pip", "install"] + upgrade
+            + ["openquake.engine"])
     elif re.match(r"\d+(\.\d+)+", version):  # install an official version
-        # FIXME, missing dependencies management for this case!
-        os.exit(1)
         subprocess.check_call(
             [pycmd, "-m", "pip", "install"] + upgrade
             + [f"openquake.engine{normalize_version(version)}"])
     else:  # install a branch from github (only for user or server)
-        # FIXME, missing dependencies management for this case!
-        os.exit(1)
-        commit = latest_commit(version)
-        print("Installing commit", commit)
-        with tempfile.TemporaryDirectory() as tmp:
-            custom_env = os.environ.copy()
-            custom_env["TMPDIR"] = tmp  # Linux/macOS
-            custom_env["TEMP"] = tmp    # Windows
-            subprocess.check_call(
-                [pycmd, "-m", "pip", "install"] + upgrade
-                + [git_zip_url(commit), "--no-clean"], env=custom_env)
-        fix_version(commit, inst.VENV)
+        install_sources(inst, pycmd, version, from_fork, upgrade, False)
     subprocess.check_call([pycmd, "-m", "pip", "check"])
 
 
@@ -726,9 +758,10 @@ def install(inst, version, from_fork, noupgrade):
     pycmd = python_exe(inst)
 
     upgrade_pip(pycmd, noupgrade)
-    # fully resolved by pyproject.toml file
-    # install_requirements(inst, pycmd, version, from_fork)
-    install_engine(inst, pycmd, version, noupgrade)
+    if not uses_pyproject(inst, version):
+        # before 3.27 the dependencies are listed in a requirements file
+        install_requirements(inst, pycmd, version, from_fork)
+    install_engine(inst, pycmd, version, from_fork, noupgrade)
 
     errors = install_standalone(pycmd)
 
