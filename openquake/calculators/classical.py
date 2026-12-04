@@ -633,7 +633,8 @@ def _split_by_sites(srcs, sites, tilegetter, cmaker, gids, dstore, aggregate):
     if time.time() - t0 < cmaker.oq.split_time:
         rest = sites.filtered(numpy.flatnonzero(
             sites.sids % tile0.ntiles != tile0.tileno))
-        yield baseclassical(srcs, rest, cmaker, True, gids, aggregate=aggregate)
+        yield baseclassical(srcs, rest, cmaker, True, gids,
+                            aggregate=aggregate)
         return
     # NB: the tasks generated below are called baseclassical, i.e. they
     # have a different name than the Starmap (classical), but their busy
