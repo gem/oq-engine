@@ -41,6 +41,7 @@ import shutil
 import secrets
 import getpass
 import tempfile
+import tomllib
 import argparse
 import platform
 import subprocess
@@ -391,6 +392,31 @@ def check_packages(inst):
                  f"{os.readlink(inst.OQ)}; please remove it")
 
 
+def parse_extras(extras):
+    """
+    Convert "impact,aelo" into the list ['impact', 'aelo']
+    """
+    return [name.strip() for name in extras.split(",") if name.strip()]
+
+
+def check_extras(inst, extras):
+    """
+    The optional dependencies can be installed only for devel installs, and
+    they must be listed in the optional-dependencies of pyproject.toml
+    """
+    names = parse_extras(extras)
+    if not names:
+        return
+    if inst not in (devel, devel_server):
+        sys.exit("Error: --extras is supported only for devel installs")
+    with open(os.path.join(CDIR, "pyproject.toml"), "rb") as f:
+        known = tomllib.load(f)["project"]["optional-dependencies"]
+    unknown = [name for name in names if name not in known]
+    if unknown:
+        sys.exit(f"Error: unknown extras {unknown}; the available ones are "
+                 f"{sorted(known)}")
+
+
 def check_version(inst, version):
     """
     Refuse the versions older than 3.27: this installer takes the sources
@@ -418,6 +444,7 @@ def before_checks(inst, args, usage):
     """
     check_venv(inst, args, usage)
     check_version(inst, args.version)
+    check_extras(inst, args.extras)
     check_packages(inst)
 
 
@@ -528,16 +555,17 @@ def install_sources(inst, pycmd, version, from_fork, upgrade):
     fix_version(commit, inst.VENV)
 
 
-def install_engine(inst, pycmd, version, from_fork, noupgrade):
+def install_engine(inst, pycmd, version, from_fork, noupgrade, extras):
     """
     Install the engine itself, from the local repo or from the sources of a
     github branch or tag.
     """
     upgrade = [] if noupgrade else ["--upgrade"]
     if inst in (devel, devel_server):  # install from the local repo
+        names = ",".join(["test"] + parse_extras(extras))
         subprocess.check_call(
             [pycmd, "-m", "pip", "install", "--no-index", "--no-cache-dir",
-             "--find-links", GEM_WHEELS_URL, "-e", CDIR + "[test]"])
+             "--find-links", GEM_WHEELS_URL, "-e", f"{CDIR}[{names}]"])
     else:
         install_sources(inst, pycmd, version, from_fork, upgrade)
     subprocess.check_call([pycmd, "-m", "pip", "check"])
@@ -673,7 +701,7 @@ def success_message(inst, oqreal):
     print("The engine was installed successfully.\n" + msg)
 
 
-def install(inst, version, from_fork, noupgrade):
+def install(inst, version, from_fork, noupgrade, extras):
     """
     Install the engine in one of the four possible modes
     """
@@ -695,7 +723,8 @@ def install(inst, version, from_fork, noupgrade):
     pycmd = python_exe(inst)
 
     upgrade_pip(pycmd, noupgrade)
-    install_engine(inst, pycmd, version, from_fork, noupgrade)
+    install_engine(inst, pycmd, version, from_fork, noupgrade,
+                   extras)
 
     errors = install_standalone(pycmd)
 
@@ -761,6 +790,10 @@ if __name__ == "__main__":
                         help="disinstall the engine")
     parser.add_argument("--version",
                         help="version to install (default stable)")
+    parser.add_argument(
+        "--extras", default="",
+        help="comma-separated optional dependencies to install, "
+        "e.g. impact,aelo (devel installs only)")
     # NOTE: This flag should be set when installing the engine from an action
     #       triggered by a fork
     parser.add_argument(
@@ -776,7 +809,7 @@ if __name__ == "__main__":
             remove(inst)
         else:
             errors = install(inst, args.version, args.from_fork,
-                             args.noupgrade)
+                             args.noupgrade, args.extras)
             if errors:
                 # NB: even if one of the tools is missing, the engine will work
                 sys.exit('\n'.join(errors))
