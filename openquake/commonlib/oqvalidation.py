@@ -973,10 +973,10 @@ split_sources:
   INTERNAL
 
 split_time:
-  Approximate duration of the subtasks in which the classical tasks with
-  many sites are split; the tasks with few sites are never split
+  Minimum duration of the subtasks in which the last classical tasks
+  with many sites are split; the tasks with few sites are never split
   Example: *split_time = 600*
-  Default: None, meaning the split_time is automatically determined
+  Default: 60
 
 std:
   Compute the standard deviation  across realizations. Akin to mean and max.
@@ -1386,7 +1386,7 @@ class OqParam(valid.ParamSet):
     source_nodes = valid.Param(valid.namelist, [])
     specific_assets = valid.Param(valid.namelist, [])
     split_sources = valid.Param(valid.boolean, True)
-    split_time = valid.Param(valid.positiveint, None)
+    split_time = valid.Param(valid.positiveint, 60)
     split_by_gsim = valid.Param(valid.positiveint, 0)
     strict = valid.Param(valid.boolean, True)
     tectonic_region_type = valid.Param(valid.utf8, '*')

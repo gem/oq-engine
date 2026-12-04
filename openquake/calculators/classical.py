@@ -508,12 +508,23 @@ def bysrc_results(grps, sites, cmaker, ts2gids, bset_values, remove_zeros,
                 sg, sites, cmaker, remove_zeros, gids, as_rmap=as_rmap)
 
 
-# a classical task with many sites is split in subtasks taking around
-# 1/SPLIT_FACTOR of the time of a busy core, but not less than
-# MIN_SPLIT_TIME seconds, see _split_by_sites
-SPLIT_FACTOR = 8
-MIN_SPLIT_TIME = 10
-NSUBTILES = 4  # the first subtile is computed by the task, see above
+# a classical task with many sites is split in NSUBTILES subtiles; the
+# other subtiles are sent as subtasks only if the first one takes more
+# than split_time seconds, see _split_by_sites
+NSUBTILES = 4
+
+
+# sort the task arguments by decreasing weight and set the last argument
+# (tail) to True for the tasks after the first num_cores, i.e. the ones
+# submitted when a core becomes free: they can be split in subtasks to
+# shorten the tail of the calculation; the first ones start all together
+# and are not split, since the subtasks have an overhead (the ruptures
+# and the contexts are built again)
+def _heaviest_first_with_tail(allargs, weights):
+    allargs = parallel.heaviest_first(allargs, weights)
+    for i in range(parallel.num_cores, len(allargs)):
+        allargs[i] = allargs[i][:-1] + (True,)
+    return allargs
 
 
 def read_task_input(grp_keys, tilegetter, cmaker, dstore, monitor):
@@ -596,42 +607,30 @@ def classical(grp_keys, tilegetter, cmaker, ts2gids, bset_values,
     [ts] = grps[0][0].get_ts_sets()
     gids = ts2gids[ts]
     yield from _split_by_sites(list(grps[0]), sites, tilegetter, cmaker,
-                               gids, dstore, monitor.weight, as_rmap)
+                               gids, dstore, as_rmap)
 
 
-def _subtile(tilegetter, j, k):
-    # the j-th of k subtiles of the given tile; the subtile of a subtile
-    # is a subtile too, since the sites of a tile are sid % ntiles == tileno
+def _subtile(tilegetter, j):
+    # the j-th of NSUBTILES subtiles of the given tile, i.e. the sites with
+    # sid % (ntiles * NSUBTILES) == tileno + j * ntiles
     return TileGetter(tilegetter.tileno + j * tilegetter.ntiles,
-                      tilegetter.ntiles * k)
+                      tilegetter.ntiles * NSUBTILES)
 
 
-def _split_by_sites(srcs, sites, tilegetter, cmaker, gids, dstore, weight,
-                    as_rmap):
+def _split_by_sites(srcs, sites, tilegetter, cmaker, gids, dstore, as_rmap):
     # the first of NSUBTILES subtiles of the sites is computed here,
-    # measuring the time dt; then the time of the busy cores is estimated
-    # from the weights and each of the other subtiles is split in subtasks
-    # taking around split_time, i.e. 1/SPLIT_FACTOR of the time of a busy
-    # core; the sources are not split, so that the bytes sent to the
-    # master do not increase; the ruptures and the contexts are built
-    # again in each subtask, which is why only the last tasks are split
-    oq = cmaker.oq
-    n = NSUBTILES
-    tile0 = _subtile(tilegetter, 0, n)
+    # measuring the time dt; if dt is less than split_time the rest of the
+    # sites is computed here too, otherwise each of the other subtiles is
+    # sent as a subtask taking around dt, so that there are no subtasks
+    # shorter than split_time; the sources are not split, so that the
+    # bytes sent to the master do not increase; the ruptures and the
+    # contexts are built again in each subtask, which is why only the
+    # last tasks are split
+    tile0 = _subtile(tilegetter, 0)
     t0 = time.time()
     yield baseclassical(srcs, tile0(sites), cmaker, True, gids,
                         as_rmap=as_rmap)
-    dt = time.time() - t0
-    split_time = oq.split_time
-    if split_time is None:
-        # weight of the first subtile of the task, which has 1/ntiles of
-        # the weight of the block, and time of a core with core_weight
-        core_time = dt * n * tilegetter.ntiles / weight * oq._core_weight
-        split_time = max(core_time / SPLIT_FACTOR, MIN_SPLIT_TIME)
-    m = round(dt / split_time)  # subtasks for each of the other subtiles
-    if m == 0 and (n - 1) * dt > split_time:
-        m = 1  # the rest of the task would be too long
-    if m == 0:
+    if time.time() - t0 < cmaker.oq.split_time:
         rest = sites.filtered(numpy.flatnonzero(
             sites.sids % tile0.ntiles != tile0.tileno))
         yield baseclassical(srcs, rest, cmaker, True, gids, as_rmap=as_rmap)
@@ -646,11 +645,9 @@ def _split_by_sites(srcs, sites, tilegetter, cmaker, gids, dstore, weight,
     # is passed explicitly, so that the monitor appended by the Starmap
     # ends up in the monitor argument; otherwise the performance info of
     # the subtasks (computing mean_std, get_poes, ...) would be lost
-    for j in range(1, n):
-        for i in range(m):
-            tile = _subtile(_subtile(tilegetter, j, n), i, m)
-            yield (baseclassical, srcs, tile, cmaker, True, gids, dstore,
-                   as_rmap)
+    for j in range(1, NSUBTILES):
+        yield (baseclassical, srcs, _subtile(tilegetter, j), cmaker, True,
+               gids, dstore, as_rmap)
 
 
 # for instance for New Zealand G~1000 while R[full_enum]~1_000_000
@@ -1207,22 +1204,9 @@ class ClassicalCalculator(base.HazardCalculator):
                                         False))
                         weights.append(w / len(tilegetters))
             maxtiles = max(maxtiles, len(tilegetters))
-        allargs = parallel.heaviest_first(allargs, weights)
-        # weight of the tasks of a core, used to determine the split_time
-        # of the tasks, see _split_by_sites
-        oq._core_weight = sum(weights) / parallel.num_cores
+        allargs = _heaviest_first_with_tail(allargs, weights)
         # the arrays of rates are stored by the tasks, see baseclassical
         oq._num_chunks = self.num_chunks
-        # the tasks after the first num_cores, i.e. the ones submitted
-        # when a core becomes free, can be split in subtasks to shorten
-        # the tail of the calculation; the first ones start all together
-        # and are not split, since the subtasks have an overhead (the
-        # ruptures are built again)
-        for i in range(parallel.num_cores, len(allargs)):
-            allargs[i] = allargs[i][:-1] + (True,)
-        if num_blocks and not self.few_sites:
-            logging.info('split_time=%s, core_weight=%d', oq.split_time,
-                         oq._core_weight)
         logging.warning('This is a calculation with %d tasks, maxtiles=%d, '
                         'num_blocks=%d', len(allargs), maxtiles, num_blocks)
 
