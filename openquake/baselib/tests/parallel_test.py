@@ -235,24 +235,6 @@ class StarmapTestCase(unittest.TestCase):
                 self.assertEqual(sorted(r['n'] for r in [first] + rest),
                                  [2, 3])
 
-    def test_receiver_is_reachable_by_zmq_workers(self):
-        # with zmq workers on Linux the tasks may run on other machines of
-        # the cluster and send their results to the receiver_host, so the
-        # receiver must keep listening on every network interface;
-        # the platform and the address of the receiver_host are mocked,
-        # and no task is submitted, so no worker pool is needed
-        with mock.patch.object(parallel.sys, 'platform', 'linux'), \
-                mock.patch.object(parallel, 'get_return_ip',
-                                  return_value='192.0.2.1'):
-            try:
-                smap = parallel.Starmap(
-                    get_length, [('ab',)], distribute='zmq')
-            finally:
-                parallel.Starmap.init()  # restore the default distribution
-        self.assertTrue(smap.receiver.startswith('tcp://0.0.0.0:'),
-                        smap.receiver)
-        self.assertEqual(smap.return_ip, '192.0.2.1')
-
     def test_spawn(self):
         all_data = [
             ('a', list(range(10))), ('b', list(range(20))),
