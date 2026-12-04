@@ -46,7 +46,7 @@ jobs:
           pip3 install -U pip wheel setuptools
           #
           echo "branch to test: ${BRANCH}"
-          python install.py devel
+          python install.py --opt-deps test devel
       - name: Actualize 'default' templates for email notifications
         run: |
           for file in /home/runner/work/oq-engine/oq-engine/openquake/server/templates/registration/*.default.tmpl; do
