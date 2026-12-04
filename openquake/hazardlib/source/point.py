@@ -18,7 +18,6 @@ Module :mod:`openquake.hazardlib.source.point` defines :class:`PointSource`.
 """
 import math
 import copy
-import pickle
 from functools import cached_property
 import numpy
 from openquake.baselib.general import AccumDict, Deduplicate
@@ -671,7 +670,7 @@ class CollapsedPointSource(PointSource):
     @cached_property
     def cutoff_radii(self):
         """Return the rupture reach from the cell location by magnitude."""
-        # Round the reference depth so that variants share the cache.
+        # Round the reference depth to the cutoff tolerance of one metre.
         depth = round(self.dep, 3)
         extent = self.extent * (1. + max(0., -depth) / geodetic.EARTH_RADIUS)
         bounds = _rupture_reach(self, depth).copy()
@@ -692,28 +691,9 @@ class CollapsedPointSource(PointSource):
                    for src in pdata_to_psources(self.pdata))
 
 
-# Workers reuse the same point geometries across many MFD variants.
-_REACH_CACHE = {}
-
-
 def _rupture_reach(src, depth):
-    # Rates do not enter the geometry. Include the magnitude support.
+    # Rates do not enter the geometry.
     mags = tuple(mag for mag, _ in src.get_annual_occurrence_rates())
-    ratio = src.rupture_aspect_ratio
-    if isinstance(ratio, MagDepAspectRatio):
-        ratio = tuple(src.get_aspect_ratio(mag) for mag in mags)
-    geometry = (
-        src.location.x, src.location.y, depth, src.upper_seismogenic_depth,
-        src.lower_seismogenic_depth,
-        pickle.dumps(src.magnitude_scaling_relationship), ratio, mags,
-        tuple((w, plane.strike, plane.dip, plane.rake)
-              for w, plane in src.nodal_plane_distribution.data),
-        tuple(src.hypocenter_distribution.data),
-        tuple(src.hypo_dip_fracs or ()), src.code)
-    try:
-        return _REACH_CACHE[geometry]
-    except KeyError:
-        pass
     xyz = spherical_to_cartesian(src.location.x, src.location.y, depth)
     variants = [src]
     if src.code == POINT and src.count_nphc() > 1:
@@ -730,11 +710,7 @@ def _rupture_reach(src, depth):
                        origin + length + width):
             reach = numpy.linalg.norm(corner, axis=-1).max(axis=-1)
             numpy.maximum(radii, reach, out=radii)
-    reaches = dict(zip(mags, radii))
-    if len(_REACH_CACHE) >= 8192:
-        _REACH_CACHE.clear()
-    _REACH_CACHE[geometry] = reaches
-    return reaches
+    return dict(zip(mags, radii))
 
 
 def _cps_key(src):

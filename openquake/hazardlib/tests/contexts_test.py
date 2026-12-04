@@ -433,6 +433,34 @@ class PlanarDistancesTestCase(unittest.TestCase):
 
 
 class GriddedCutoffTestCase(unittest.TestCase):
+    def test_mixed_planes_and_magnitudes_at_cutoff(self):
+        points = [PointSource(
+            str(i), 'point', TRT.ACTIVE_SHALLOW_CRUST,
+            ArbitraryMFD([5.5, 7.], rates), 2., WC1994(), ratio,
+            PoissonTOM(1.), 0., lsd, Point(lon, lat),
+            PMF([(.5, NodalPlane(30., 45., 0.)),
+                 (.5, NodalPlane(110., 80., 90.))]),
+            PMF([(.5, 4.), (.5, 10.)]))
+            for i, (lon, lat, rates, ratio, lsd) in enumerate([
+                (0., 0., [.1, .01], 1., 25.),
+                (.1, .02, [.2, .03], 3., 15.)])]
+        locations = [Point(0., 0.).point_at(dist, 0., 270.)
+                     for dist in (195., 200., 205.)]
+        sites = SiteCollection([Site(loc) for loc in locations])
+        cmaker = contexts.simple_cmaker(
+            [valid.gsim('ToroEtAl2002')], ['PGA'],
+            maximum_distance={'default': [(4., 200.), (8., 200.)]},
+            pointsource_distance={'default': 0.})
+        cell = CollapsedPointSource('cell', points)
+        actual = cmaker.from_srcs([cell], sites)
+        expected = cmaker.from_srcs(points, sites)
+        self.assertEqual(set(actual.mag), {5.5, 7.})
+        self.assertEqual(set(actual.sids), {0, 1, 2})
+        order_a = numpy.lexsort((actual.rrup, actual.mag, actual.sids))
+        order_e = numpy.lexsort((expected.rrup, expected.mag, expected.sids))
+        for field in ('sids', 'mag', 'occurrence_rate', 'rrup'):
+            aac(actual[field][order_a], expected[field][order_e])
+
     def test_long_rupture_inside_cutoff(self):
         points = [PointSource(
             str(i), 'point', TRT.ACTIVE_SHALLOW_CRUST,
