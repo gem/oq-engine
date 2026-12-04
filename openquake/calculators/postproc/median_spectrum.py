@@ -134,6 +134,28 @@ def compute_median_spectrum(
 
 
 # NB: we are ignoring IMT-dependent weights
+def _compute_spectra(dstore, concurrent_tasks):
+    # read the precomputed mean hazard spectrum
+    ref_uhs = dstore.sel("hmaps-stats", stat="mean")[:, 0]  # shape NSMP -> NMP
+    if (ref_uhs[..., 1:] < ref_uhs[..., :-1]).any():
+        raise ValueError('Median spectrum requires ascending intensity '
+                         'measure levels. Specify poes in descending order.')
+    cmakers = rmap_maker.read_cmakers(dstore).to_array()
+    G = {grp_id: len(cm.gsims) for grp_id, cm in enumerate(cmakers)}
+    ctx_by_grp = rmap_maker.read_ctx_by_grp(dstore)
+    # check_rup_unique(ctx_by_grp)
+    totsize = sum(len(ctx) * G[grp_id] for grp_id, ctx in ctx_by_grp.items())
+    blocksize = totsize / (concurrent_tasks or 1)
+    smap = parallel.Starmap(compute_median_spectrum, h5=dstore)
+    for grp_id, ctx in ctx_by_grp.items():
+        # reduce the levels to 1 level per IMT
+        cmaker = cmakers[grp_id]
+        splits = np.ceil(len(ctx) * G[grp_id] / blocksize)
+        for ctxt in np.array_split(ctx, splits):
+            smap.submit((cmaker, ctxt, ref_uhs))
+    return smap.reduce(), cmakers
+
+
 def main(dstore, csm):
     """
     Compute the median hazard spectrum for the reference poe,
@@ -151,23 +173,7 @@ def main(dstore, csm):
     assert len(periods) == M, 'IMTs different from PGA, SA'
     assert N <= oq.max_sites_disagg, N
     logging.warning("Median spectrum calculations are still " "experimental")
-
-    # read the precomputed mean hazard spectrum
-    ref_uhs = dstore.sel("hmaps-stats", stat="mean")[:, 0]  # shape NSMP -> NMP
-    cmakers = rmap_maker.read_cmakers(dstore).to_array()
-    G = {grp_id: len(cm.gsims) for grp_id, cm in enumerate(cmakers)}
-    ctx_by_grp = rmap_maker.read_ctx_by_grp(dstore)
-    # check_rup_unique(ctx_by_grp)
-    totsize = sum(len(ctx) * G[grp_id] for grp_id, ctx in ctx_by_grp.items())
-    blocksize = totsize / (oq.concurrent_tasks or 1)
-    smap = parallel.Starmap(compute_median_spectrum, h5=dstore)
-    for grp_id, ctx in ctx_by_grp.items():
-        # reduce the levels to 1 level per IMT
-        cmaker = cmakers[grp_id]
-        splits = np.ceil(len(ctx) * G[grp_id] / blocksize)
-        for ctxt in np.array_split(ctx, splits):
-            smap.submit((cmaker, ctxt, ref_uhs))
-    res = smap.reduce()
+    res, cmakers = _compute_spectra(dstore, oq.concurrent_tasks)
 
     # save the median_spectrum
     Gr = len(csm.src_groups)  # number of groups

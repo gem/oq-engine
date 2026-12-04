@@ -30,19 +30,18 @@ class CubicPoETestCase(unittest.TestCase):
             phi = stats.ndtr(cutoff)
             tmax = truncnorm.get_tmax(phi)
             # the levels are ascending, as in the engine
-            x = numpy.r_[-numpy.inf, numpy.arange(-10., 10., 1/128), tmax,
-                         numpy.nextafter(tmax, numpy.inf), numpy.inf]
+            x = numpy.sort(numpy.r_[
+                -numpy.inf, numpy.arange(-10., 10., 1/128), tmax,
+                numpy.nextafter(tmax, numpy.inf), numpy.inf])
             mean_std = numpy.zeros((2, 1, 1))
             mean_std[1] = 1.
-            actual = numpy.empty((1, len(x)), numpy.float32)
-            truncnorm.set_poes(mean_std, x[None, :], phi, actual)
+            actual = truncnorm.get_poes(mean_std, x[None, :], phi)
             exact = [truncnorm._truncnorm_sf(phi, tmax, v) for v in x]
             aac(actual[0], exact, atol=1e-8, rtol=1e-5)
             self.assertTrue((actual[0, x > tmax] == 0.).all())
             # NaN is not ordered, so it is checked alone
-            actual = numpy.empty((1, 1), numpy.float32)
-            truncnorm.set_poes(mean_std, numpy.array([[numpy.nan]]), phi,
-                               actual)
+            actual = truncnorm.get_poes(mean_std, numpy.array([[numpy.nan]]),
+                                        phi)
             aac(actual[0, 0], truncnorm._truncnorm_sf(phi, tmax, numpy.nan),
                 atol=1e-8, rtol=1e-5)
 
@@ -57,16 +56,31 @@ class CubicPoETestCase(unittest.TestCase):
         ms[1] = rng.uniform(.3, 1., M)[:, None]  # constant per IMT
         phi = stats.ndtr(5.)
         tabs = truncnorm.build_tabs(ms[:, None], ll, phi)
-        self.assertTrue(tabs[4].all())
+        numpy.testing.assert_array_equal(tabs[1], [[0, 1, 2]])
         tabbed = numpy.empty((N, M * L1), numpy.float32)
-        direct = numpy.empty((N, M * L1), numpy.float32)
-        truncnorm.set_poes(ms, ll, phi, tabbed, tabs)
-        truncnorm.set_poes(ms, ll, phi, direct)
+        self.assertIs(
+            truncnorm.get_poes(ms, ll, phi, out=tabbed, tabs=tabs), tabbed)
+        direct = truncnorm.get_poes(ms, ll, phi)
         aac(tabbed, direct, atol=1e-6)
         # sigma varying over the rows of IMT 0: no table for IMT 0 only
         ms[1, 0] = rng.uniform(.3, 1., N)
-        ok = truncnorm.build_tabs(ms[:, None], ll, phi)[4]
-        numpy.testing.assert_array_equal(ok, [[False, True, True]])
+        tabs = truncnorm.build_tabs(ms[:, None], ll, phi)
+        numpy.testing.assert_array_equal(tabs[1], [[-1, 0, 1]])
+        truncnorm.get_poes(ms, ll, phi, out=tabbed, tabs=tabs)
+        truncnorm.get_poes(ms, ll, phi, out=direct)
+        numpy.testing.assert_array_equal(tabbed[:, :L1], direct[:, :L1])
+        aac(tabbed[:, L1:], direct[:, L1:], atol=1e-6)
         # truncation too low for the table: no table
-        self.assertIsNone(
-            truncnorm.build_tabs(ms[:, None], ll, stats.ndtr(2.)))
+        tables, indices = truncnorm.build_tabs(ms[:, None], ll, stats.ndtr(2.))
+        self.assertEqual(len(tables), 0)
+        self.assertEqual(indices.size, 0)
+
+    def test_zero_level_uses_direct_computation(self):
+        # A zero IML becomes -inf after taking the logarithm.
+        ll = numpy.array([[-numpy.inf, 0.], [-1., 0.]])
+        ms = numpy.array([[[0.], [0.]], [[1.], [1.]]])
+        phi = stats.ndtr(5.)
+        tabs = truncnorm.build_tabs(ms[:, None], ll, phi)
+        numpy.testing.assert_array_equal(tabs[1], [[-1, 0]])
+        actual = truncnorm.get_poes(ms, ll, phi, tabs=tabs)
+        numpy.testing.assert_array_equal(actual[0, :2], [1., .5])
