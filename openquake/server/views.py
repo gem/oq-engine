@@ -555,10 +555,13 @@ def calc_list(request, id=None):
     # request.GET is <QueryDict: {'is_running': ['true']}>
     base_url = _get_base_url(request)
     # always filter calculation list unless user is a superuser
-    calc_data = logs.dbcmd(
-        'get_calcs', dict(request.GET.items()),
-        utils.get_valid_users(request),
-        not utils.is_superuser(request), id)
+    try:
+        calc_data = logs.dbcmd(
+            'get_calcs', dict(request.GET.items()),
+            utils.get_valid_users(request),
+            not utils.is_superuser(request), id)
+    except ValueError as exc:  # a malformed filter, like limit=abc
+        return HttpResponseBadRequest(str(exc))
     response_data = []
     username = utils.get_username(request)
     superuser = utils.is_superuser(request)
@@ -1580,9 +1583,14 @@ def exposure_by_lse(request, calc_id):
     """
     job = logs.dbcmd('get_job', int(calc_id))
     secondary_peril = request.GET.get('secondary_peril')
-    assert secondary_peril in ['liquefaction', 'landslide'], (
-        'Please specify secondary_peril: "landslide" or "liquefaction"')
-    discard_empty = request.GET.get('discard_empty', ['1'])[0] == '1'
+    if secondary_peril not in ('liquefaction', 'landslide'):
+        return HttpResponseBadRequest(
+            'Please specify secondary_peril: "landslide" or "liquefaction"')
+    try:
+        # accepts 0/1 and false/true, as documented in rest-api.rst
+        discard_empty = valid.boolean(request.GET.get('discard_empty', '1'))
+    except ValueError as exc:
+        return HttpResponseBadRequest(str(exc))
     if job is None:
         return HttpResponseNotFound()
     if not utils.user_has_permission(request, job.user_name, job.status):
