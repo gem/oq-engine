@@ -77,10 +77,11 @@ class WrappedConnection(object):
         :returns: the DB API 2 cursor used to run the query
         """
         curs = self._conn.cursor()
-        query = curs.mogrify(templ, args)
+        # sqlite3 cursors have no mogrify (it was a psycopg2 method): the
+        # arguments are passed as parameters, using the ? placeholders
         if self.debug:
-            print(query)
-        curs.execute(query)
+            print(templ, args)
+        curs.execute(templ, args)
         return curs
 
 

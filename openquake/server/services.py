@@ -741,8 +741,11 @@ def impact_get_rupture_data(form):
 def calc_list_count(params, valid_users, acl_on):
     """Count the calculations matching the filters of the list view."""
     params = dict(params, count_only='1')
-    return logs.dbcmd(
-        'get_calcs', params, valid_users, valid.boolean(acl_on or '1'))
+    try:
+        return logs.dbcmd(
+            'get_calcs', params, valid_users, valid.boolean(acl_on or '1'))
+    except ValueError as exc:  # a malformed filter, like limit=abc
+        raise ApiError(400, str(exc)) from exc
 
 
 def calc_filter_values(valid_users, acl_on):
