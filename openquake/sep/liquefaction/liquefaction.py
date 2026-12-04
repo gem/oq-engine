@@ -19,8 +19,6 @@
 from typing import Union
 import numpy as np
 
-import onnxruntime
-
 # Table mapping the qualitative susceptibility of soils to liquefaction
 # to the minimum PGA level necessary to induce liquefaction
 HAZUS_LIQUEFACTION_PGA_THRESHOLD_TABLE = {
