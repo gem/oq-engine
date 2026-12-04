@@ -392,7 +392,8 @@ def _make_results(pairs, sites, cmaker, remove_zeros, aggregate):
         # rup_mutex, cluster); a variant has a magnitude missing in the base
         # (see _mag_ratios, the base is the one with most magnitudes);
         # the variants have a different number of sources, i.e. some
-        # sources were filtered away
+        # sources were filtered away; or the variants contain gridded
+        # uncertainty sources whose contexts are computed independently
         return None
     for (_, gids), dic in zip(pairs, dics):
         if 'rup_ratios' in dic:

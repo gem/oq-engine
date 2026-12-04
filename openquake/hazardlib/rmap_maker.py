@@ -17,8 +17,6 @@
 # along with OpenQuake.  If not, see <http://www.gnu.org/licenses/>.
 
 import copy
-import pickle
-import math
 import time
 import collections
 import numpy
@@ -35,7 +33,7 @@ from openquake.hazardlib.map_array import MapArray
 from openquake.hazardlib.site_amplification import (
     AmplificationFunction)
 from openquake.hazardlib.contexts import (
-    ContextMaker, concat, pointsource_masks, F32, F64, U32, TWO20, TWO24)
+    ContextMaker, concat, F32, F64, U32, TWO20, TWO24)
 
 # the MFD variants of a block of contexts stored once by store_ctxs: the
 # rows start:stop of the rup datasets belong to the base variant (the
@@ -303,154 +301,6 @@ def mag_support(sources):
     return tuple(tuple(sorted(dic)) for dic in _rates_by_mag(sources))
 
 
-GRID_WEIGHT_TOL = 2e-7
-GRID_LENGTH_TOL_KM = 0.001
-GRID_LENGTHS = ('extent', 'upper_seismogenic_depth',
-                'lower_seismogenic_depth')
-GRID_SHAPE = ('strike', 'dip', 'rake', 'hypo_dip_frac')
-GRID_SHAPE_TOL = (1e-8, 1e-8, 1e-8, 1e-10)
-POINT_GEOMETRY = ('tom', 'trt', 'rms', 'rar', 'npd', 'hcd', 'hdf', 'msr')
-
-
-def _grid_rates(src, mags, mfd_rates):
-    # Evaluate each distinct MFD once and recover per-point rate fractions.
-    pdata = src.pdata
-    mfds = pdata['mfd']
-    rows = []
-    for mfd in mfds.uni:
-        key = pickle.dumps(mfd)
-        if key not in mfd_rates:
-            mfd_rates[key] = {round(mag, 3): rate for mag, rate in
-                              mfd.get_annual_occurrence_rates() if rate > 0}
-        rates = mfd_rates[key]
-        rows.append([rates.get(mag, 0.) for mag in mags])
-    weights = (numpy.asarray(rows)[mfds.inv] *
-               pdata['scaling_rate'][:, None])
-    totals = weights.sum(axis=0)
-    return weights / numpy.where(totals, totals, 1)
-
-
-def _grid_site_selection(src, cmaker, srcfilter):
-    # Mirror the point-source prefilters and near/far split without ruptures.
-    nearby = srcfilter.get_close_sites(src)
-    if nearby is None:
-        return ()
-    magd = [(rate, mag) for mag, rate in src.get_annual_occurrence_rates()]
-    mags = numpy.array([mag for _, mag in magd])
-    mdists = cmaker.maximum_distance(mags)
-    valid = mdists > 0
-    if not valid.any():
-        return ()
-    mdist = mdists[valid].max()
-    radii = src._get_rupture_projection_radii(magd)
-    cdist = nearby.get_cdist(src.location)
-    keep = cdist <= mdist + src.max_radius(mdist, radii)
-    if not keep.any():
-        return ()
-    fewsites = len(nearby.complete) <= cmaker.max_sites_disagg
-    close, boundary = pointsource_masks(
-        src, cdist[keep], cmaker.pointsource_distance, mdists[valid],
-        radii[valid], fewsites, mags[valid])
-    mode = numpy.where(close, 1, 2 * boundary)
-    return nearby.sids[keep], numpy.round(mags[valid], 3), mode
-
-
-def _excluded_grid_sites(base, variant, cmaker, srcfilter, cache):
-    # The base may include more sites. Rates for a variant must be zero
-    # at those sites, and the common sites must use the same rupture mode.
-    for src in (base, variant):
-        if src not in cache:
-            cache[src] = _grid_site_selection(src, cmaker, srcfilter)
-    first, second = cache[base], cache[variant]
-    if not second:
-        return first[0] if first else ()
-    if not first:
-        raise ValueError('missing base sites')
-    sids_a, mags_a, mode_a = first
-    sids_b, mags_b, mode_b = second
-    keep = numpy.isin(sids_a, sids_b)
-    if not numpy.array_equal(sids_a[keep], sids_b):
-        raise ValueError('missing base sites')
-    indices = mags_a.searchsorted(mags_b)
-    if (numpy.any(indices == len(mags_a)) or
-            not numpy.array_equal(mags_a[indices], mags_b)):
-        raise ValueError('missing base magnitude')
-    if not numpy.array_equal(mode_a[indices][:, keep], mode_b):
-        raise ValueError('different rupture modes')
-    return sids_a[~keep]
-
-
-def _collapsed_compatible(base, variant, ratios, mfd_rates):
-    # Keep the original sharing rules for sources outside worker gridding.
-    kind = getattr(base, 'grid_variant', None)
-    if kind != getattr(variant, 'grid_variant', None):
-        return False
-    if kind is None:
-        return True
-    if base.source_id != variant.source_id:
-        return False
-    p, q = base.pdata, variant.pdata
-    if not numpy.array_equal(p['array'], q['array']):
-        return False
-    # Compare immutable geometry data. MFDs and rates are checked below.
-    if (pickle.dumps(tuple(p[key] for key in POINT_GEOMETRY)) !=
-            pickle.dumps(tuple(q[key] for key in POINT_GEOMETRY))):
-        return False
-    ratio_a = base.rupture_aspect_ratio
-    ratio_b = variant.rupture_aspect_ratio
-    if isinstance(ratio_a, (int, float, numpy.floating)):
-        if (not isinstance(ratio_b, (int, float, numpy.floating)) or
-                not math.isclose(ratio_a, ratio_b, rel_tol=0, abs_tol=1e-10)):
-            return False
-    elif pickle.dumps(ratio_a) != pickle.dumps(ratio_b):
-        return False
-    lengths = [getattr(base, key) - getattr(variant, key)
-               for key in GRID_LENGTHS]
-    a = [getattr(base, key) for key in GRID_SHAPE]
-    b = [getattr(variant, key) for key in GRID_SHAPE]
-    if kind == b'A':
-        return (a == b and not any(lengths)
-                and base.location.distance(variant.location) == 0
-                and len(p['mfd'].uni) == len(q['mfd'].uni) == 1
-                and numpy.array_equal(p['scaling_rate'], q['scaling_rate']))
-    displacement = base.location.distance(variant.location)
-    if (displacement > GRID_LENGTH_TOL_KM or
-            any(abs(delta) > GRID_LENGTH_TOL_KM for delta in lengths) or
-            not numpy.allclose(a, b, atol=GRID_SHAPE_TOL, rtol=0)):
-        return False
-    mags = sorted(mag for mag, ratio in ratios.items() if ratio > 0)
-    if len(mags) != len(variant.get_annual_occurrence_rates()):
-        return False
-    weights = _grid_rates(base, mags, mfd_rates)
-    other = _grid_rates(variant, mags, mfd_rates)
-    return (numpy.array_equal(weights > 0, other > 0) and
-            numpy.all(abs(weights - other).sum(axis=0) <= GRID_WEIGHT_TOL))
-
-
-def _check_collapsed(groups, base_index, mag_ratios, cmaker, srcfilter):
-    # Share contexts only when the variants use the same point geometries,
-    # rupture modes and per-magnitude fractions of the cell rate.
-    if not any(getattr(src, 'grid_variant', None)
-               for grp in groups for src in grp):
-        return ()
-    cache = {}
-    mfd_rates = {}
-    excluded = [{} for grp in groups]
-    for v, grp in enumerate(groups):
-        if v == base_index:
-            continue
-        for i, (src, variant) in enumerate(zip(groups[base_index], grp)):
-            if not _collapsed_compatible(src, variant, mag_ratios[v][i],
-                                         mfd_rates):
-                raise ValueError('incompatible collapsed variants')
-            if getattr(src, 'grid_variant', None) == b'M':
-                sids = _excluded_grid_sites(src, variant, cmaker, srcfilter,
-                                            cache)
-                if len(sids):
-                    excluded[v][i] = sids
-    return excluded if any(excluded) else ()
-
-
 def make_results(groups, cmakers, sites):
     """
     Compute the rates of several variants of the same groups, i.e. groups
@@ -471,6 +321,11 @@ def make_results(groups, cmakers, sites):
     (see _mag_ratios). Only independent Poisson sources are supported,
     since the probabilities are then linear in the rates.
     """
+    # Gridded variants may have different point weights or cutoff behavior.
+    # Compute them independently rather than sharing their contexts.
+    if any(getattr(src, 'grid_variant', None)
+           for grp in groups for src in grp):
+        raise ValueError('gridded uncertainty variants')
     # Non-Poisson occurrence PMFs must be recomputed for each MFD variant;
     # rescaling occurrence_rate while reusing probs_occur is incorrect.
     if any(not isinstance(getattr(src, 'temporal_occurrence_model', None),
@@ -502,8 +357,6 @@ def make_results(groups, cmakers, sites):
     mag_ratios = [[_mag_ratios(rates[b][s], rates[v][s])
                    for s in range(len(sources))]
                   for v in range(len(groups))]
-    excluded = _check_collapsed(groups, b, mag_ratios,
-                               rmaker.cmaker, rmaker.srcfilter)
     _discard_filtered(mag_ratios, groups, rmaker.srcfilter)
     sids = rmaker.srcfilter.sitecol.sids
     cm = rmaker.cmaker
@@ -520,8 +373,7 @@ def make_results(groups, cmakers, sites):
     ratios = [[] for _ in groups]
     t0 = time.time()
     cfactor0 = cm.cfactor.copy()  # see RmapMaker.make
-    nctxs = _process_sources(rmaker, mag_ratios, pnemaps, rups, ratios,
-                             excluded)
+    nctxs = _process_sources(rmaker, mag_ratios, pnemaps, rups, ratios)
     cfactor = cm.cfactor - cfactor0
     dt = (time.time() - t0) / len(sources)
     # the source data are recorded only for the first variant, the
@@ -551,8 +403,7 @@ def make_results(groups, cmakers, sites):
     return out
 
 
-def _process_sources(rmaker, mag_ratios, pnemaps, rups, ratios,
-                     excluded=()):
+def _process_sources(rmaker, mag_ratios, pnemaps, rups, ratios):
     # Feed the probability maps of the variants with the contexts of all the
     # sources, see make_results. The contexts are concatenated in chunks, as
     # in _make_src_indep, otherwise gen_poes is called on tiny arrays and the
@@ -576,19 +427,16 @@ def _process_sources(rmaker, mag_ratios, pnemaps, rups, ratios,
         nctxs.append(sum(len(ctx) for ctx in ctxs))
         # the ruptures of the variants, kept only with few sites as in gen_ctxs
         if cm.oq.keep_rupdata and rmaker.fewsites:
-            omit = [mask.get(s, ()) for mask in excluded]
-            _keep_rups(ctxs, [mr[s] for mr in mag_ratios], rups, ratios, omit)
+            _keep_rups(ctxs, [mr[s] for mr in mag_ratios], rups, ratios)
         for ctx in ctxs:
             chunk.append(ctx)
             sidxs.append(numpy.full(len(ctx), s))
             nrows += len(ctx)
         if nrows > rmaker.maxsize:
-            update_variants(cm, pnemaps, mag_ratios, tspan, chunk, sidxs,
-                            excluded)
+            update_variants(cm, pnemaps, mag_ratios, tspan, chunk, sidxs)
             chunk, sidxs, nrows = [], [], 0
     if chunk:
-        update_variants(cm, pnemaps, mag_ratios, tspan, chunk, sidxs,
-                            excluded)
+        update_variants(cm, pnemaps, mag_ratios, tspan, chunk, sidxs)
     return nctxs
 
 
@@ -597,8 +445,7 @@ MAX_LINEAR = 2 ** 24
 
 
 # NB: this is crucial for the performance of the BCHydro calculation
-def _update_poisson(cm, pnemaps, mag_factors, ctxt, si, itime,
-                    excluded=()):
+def _update_poisson(cm, pnemaps, mag_factors, ctxt, si, itime):
     # Update the probability maps of the variants with the contexts of a
     # single magnitude, for Poisson ruptures only. The rate of a row is
     # occ_rate * mag_factors[v, s], and update_pmap_r adds rate * poe *
@@ -615,17 +462,10 @@ def _update_poisson(cm, pnemaps, mag_factors, ctxt, si, itime,
         contrib = poes * (c.occurrence_rate * itime)[:, None, None]
         numpy.add.at(contribs, (sidxs, slice(None), si[slc]), contrib)
     for v, pnemap in enumerate(pnemaps):
-        delta = mag_factors[v] @ contribs
-        if excluded:
-            for srcidx, sids in excluded[v].items():
-                ii = pmap.sidx[sids]
-                delta[ii] -= mag_factors[v, srcidx] * contribs[ii, :, srcidx]
-            numpy.maximum(delta, 0, out=delta)
-        pnemap.array += delta
+        pnemap.array += mag_factors[v] @ contribs
 
 
-def update_variants(cm, pnemaps, mag_ratios, tspan, ctxs, sidxs,
-                    excluded=()):
+def update_variants(cm, pnemaps, mag_ratios, tspan, ctxs, sidxs):
     """
     Update the probability maps of the variants with the contexts of
     several sources, computing the PoEs once per magnitude (see
@@ -673,8 +513,7 @@ def update_variants(cm, pnemaps, mag_ratios, tspan, ctxs, sidxs,
             nctxs = numpy.bincount(si, minlength=S)  # contexts per source
             cm.cfactor[3] += nvariants @ nctxs - count
             if linear and S * pnemaps[0].array.size <= MAX_LINEAR:
-                _update_poisson(cm, pnemaps, mag_factors, ctxt, si, itime,
-                                excluded)
+                _update_poisson(cm, pnemaps, mag_factors, ctxt, si, itime)
                 continue
             for poes, _, _, _, slc in cm._gen_poes(ctxt):
                 c = ctxt[slc]
@@ -683,17 +522,12 @@ def update_variants(cm, pnemaps, mag_ratios, tspan, ctxs, sidxs,
                 probs_occur = c.probs_occur
                 occ_rate = c.occurrence_rate
                 for v, pnemap in enumerate(pnemaps):
-                    indices = si[slc]
-                    rates_v = occ_rate * mag_factors[v, indices]
-                    if excluded:
-                        for srcidx, omit in excluded[v].items():
-                            rates_v[(indices == srcidx) &
-                                    numpy.isin(sids, omit)] = 0
+                    rates_v = occ_rate * mag_factors[v, si[slc]]
                     pnemap._update_indep_arrays(poes, rates_v, probs_occur,
                                                 sids, itime)
 
 
-def _keep_rups(rupdata, src_ratios, rups, ratios, excluded=()):
+def _keep_rups(rupdata, src_ratios, rups, ratios):
     # Keep the contexts of a source once, instead of a rescaled copy per
     # variant, which would use V times more memory (GBs for BCHydro)
     #
@@ -708,9 +542,6 @@ def _keep_rups(rupdata, src_ratios, rups, ratios, excluded=()):
         mags = numpy.round(ctxs.mag.astype(float), 3)
         factor = numpy.array([[ratio.get(m, 0.) for m in mags]
                               for ratio in src_ratios], F32)  # shape (V, U)
-        for v, sids in enumerate(excluded):
-            if len(sids):
-                factor[v, numpy.isin(ctxs.sids, sids)] = 0
         mask = factor.max(axis=0) > 0
         # NB: copying, since update_variants can change the original
         rups.append(ctxs[mask].copy())

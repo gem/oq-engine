@@ -54,6 +54,13 @@ def make_source(max_mag):
 
 
 class MakeResultsTestCase(unittest.TestCase):
+    def test_gridded_uncertainty_variants_are_not_shared(self):
+        src = make_source(7.1)
+        for kind in (b'A', b'M'):
+            src.grid_variant = kind
+            with self.assertRaisesRegex(ValueError, 'gridded uncertainty'):
+                make_results([[src], [src]], [], None)
+
     # the MFD variants of a source computed together by make_results must
     # give the same results as the variants computed one at a time, also
     # when the source filter discards the source in some variants only
