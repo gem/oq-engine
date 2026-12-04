@@ -28,7 +28,8 @@ datadir = logs.get_datadir()
 
 def purge_one(calc_id, user, force):
     """
-    Remove one calculation ID from the database and remove its datastore
+    Remove one calculation ID from the database, its datastore and its
+    directory, which holds the rates stored by the tasks (task_no.hdf5)
     """
     logs.dbcmd('del_calc', calc_id, user, False, force)
     f1 = os.path.join(datadir, 'calc_%s.hdf5' % calc_id)
@@ -37,6 +38,10 @@ def purge_one(calc_id, user, force):
         if os.path.exists(f):  # not removed yet
             os.remove(f)
             print('Removed %s' % f)
+    calc_dir = os.path.join(datadir, 'calc_%s' % calc_id)
+    if os.path.isdir(calc_dir):  # not removed yet
+        shutil.rmtree(calc_dir)
+        print('Removed %s' % calc_dir)
 
 
 # used in the reset command
