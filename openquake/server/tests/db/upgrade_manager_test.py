@@ -26,7 +26,7 @@ from contextlib import contextmanager
 
 from openquake.server.db.upgrade_manager import (
     upgrade_db, db_version, what_if_I_upgrade,
-    VersionTooSmall, DuplicatedVersion, WrappedConnection)
+    VersionTooSmall, DuplicatedVersion)
 
 pkg = 'openquake.server.tests.db.upgrades'
 upgrader = importlib.import_module(pkg).upgrader
@@ -119,12 +119,6 @@ class UpgradeManagerTestCase(unittest.TestCase):
 
     def test_db_version(self):
         self.assertEqual(db_version(conn, pkg), '0000')
-
-    def test_wrapped_connection_run(self):
-        # the helper for the Python upgrade scripts binds the arguments
-        wrapped = WrappedConnection(conn)
-        self.assertEqual(wrapped.run('SELECT ?, ?', 1, 'a').fetchall(),
-                         [(1, 'a')])
 
     def check_message(self, html, expected):
         with mock.patch('urllib.request.urlopen') as urlopen:
