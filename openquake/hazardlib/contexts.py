@@ -694,7 +694,7 @@ def _is_regular(gsim):
                 hasattr(gsim, 'mixture_model') or hasattr(gsim, 'weights'))
 
 
-def _zero_imts(gsim, imts, L1, out):
+def zero_weight(gsim, imts, L1, out):
     # set to zero the PoEs of the IMTs with weight 0, set by the engine
     # when parsing the gsim logictree, see _build_branches; out has
     # shape (N, L)
@@ -1552,7 +1552,7 @@ class ContextMaker(object):
                                        *tabs, regular, slc.start, buf)
                 for g, gsim in enumerate(self.gsims):
                     if regular[g]:
-                        _zero_imts(gsim, self.imtls, L1, buf[g])
+                        zero_weight(gsim, self.imtls, L1, buf[g])
                         continue
                     ms = mean_stdt[:2, g, :, slc]
                     if self.oq.af:  # amplification method
@@ -1631,8 +1631,8 @@ class ContextMaker(object):
             if len(groups) > 1:
                 self._update_by_group(pmap, ctx, groups)
                 return
-        # the independent ruptures use the float32 poes directly, since
-        # update_pmap_r and update_pmap_i compute in float64 anyway
+        # Independent ruptures accept float32 PoEs: parametric arithmetic uses
+        # float64 rates, and nonparametric PoEs are converted before get_pnes.
         dtype = F64 if rup_mutex or self.cluster else F32
         for poes, mea, sig, tau, ctxt in self.gen_poes(ctx, dtype):
             # ctxt contains an unique magnitude
@@ -1937,7 +1937,7 @@ def set_poes(gsim, mean_std, cmaker, ctx, out, slc):
         out[:] = numpy.concatenate(avgs)
     else:  # regular case
         truncnorm.get_poes(mean_std, loglevels, phi_b, out=out)
-    _zero_imts(gsim, cmaker.imtls, L1, out)
+    zero_weight(gsim, cmaker.imtls, L1, out)
 
 
 # used in boore_atkinson_2008
