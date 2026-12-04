@@ -19,10 +19,7 @@
 """
 Support for onnxruntime sessions
 """
-try:
-    import onnxruntime
-except ImportError:
-    onnxruntime = None
+import onnxruntime
 
 
 def check_onnxruntime(who):

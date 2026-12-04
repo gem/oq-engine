@@ -612,7 +612,7 @@ def _update_poisson(cm, pnemaps, mag_factors, ctxt, si, itime,
         c = ctxt[slc]
         sidxs = pmap.sidx[c.sids]
         # NB: the rows of the same source and site are summed by add.at
-        contrib = poes.astype(F64) * (c.occurrence_rate * itime)[:, None, None]
+        contrib = poes * (c.occurrence_rate * itime)[:, None, None]
         numpy.add.at(contribs, (sidxs, slice(None), si[slc]), contrib)
     for v, pnemap in enumerate(pnemaps):
         delta = mag_factors[v] @ contribs
@@ -682,7 +682,6 @@ def update_variants(cm, pnemaps, mag_ratios, tspan, ctxs, sidxs,
                 sids = c.sids
                 probs_occur = c.probs_occur
                 occ_rate = c.occurrence_rate
-                poes = poes.astype(F64)
                 for v, pnemap in enumerate(pnemaps):
                     indices = si[slc]
                     rates_v = occ_rate * mag_factors[v, indices]

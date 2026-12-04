@@ -290,6 +290,11 @@ class PostProcTestCase(CalculatorTestCase):
         with mock.patch.object(source_reader, 'BIG_FILE', 0):
             self.test_median_spectrum2()
 
+    def test_median_spectrum_unsorted_levels(self):
+        with self.assertRaisesRegex(ValueError, 'Specify poes in descending'):
+            self.run_calc(case_median_spectrum.__file__, 'job2.ini',
+                          poes='0.000404, 0.002105')
+
 
 class SeismicityClassTestCase(unittest.TestCase):
 

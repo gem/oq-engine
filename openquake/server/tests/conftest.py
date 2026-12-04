@@ -138,7 +138,7 @@ def _isolate_database():
     # config.server.dbfile, then this function redirects it to the scratch DB.
     from django.db import connections
     from openquake.commonlib import dbapi
-    from openquake.server.db import actions
+    from openquake.commonlib.db import actions
     fd, dbfile = tempfile.mkstemp(prefix='oq-server-tests-', suffix='.sqlite3')
     os.close(fd)
     _test_dbfile = dbfile

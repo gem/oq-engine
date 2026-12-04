@@ -237,10 +237,12 @@ STANDALONE_APP_INFO = [
     {"pkg": "oq-platform-taxonomy", "name": "openquakeplatform_taxonomy",
      "ver": "~=1.2.1"},
     {"pkg": "django-gem-taxonomy", "name": "django_gem_taxonomy",
-     "ver": "~=1.5.1"}]
-WHEELHOUSE_URL = "https://wheelhouse.openquake.org/unified/"
-URL_STANDALONE = "https://wheelhouse.openquake.org/py/standalone/post-inst/"
+     "ver": "~=1.5.1"},
+]
+# WARNING: don't touch the "]" alone just above: it is used by oq-builder:..build.sh
+#          script to identify the end of STANDALONE_APP_INFO
 
+GEM_WHEELS_URL = "https://wheelhouse.openquake.org/gem261118/"
 
 def install_standalone(pycmd, apps=STANDALONE_APP_INFO):
     """Install the optional Django applications using the target Python."""
@@ -251,8 +253,7 @@ def install_standalone(pycmd, apps=STANDALONE_APP_INFO):
             subprocess.check_call(
                 [pycmd, "-m", "pip", "install",
                  "--no-index", "--no-cache-dir",
-                 "--find-links", WHEELHOUSE_URL,
-                 "--find-links", URL_STANDALONE,
+                 "--find-links", GEM_WHEELS_URL,
                  app["pkg"] + app["ver"]])
             subprocess.check_call([pycmd, "-m", "pip", "check"])
         except subprocess.CalledProcessError:
@@ -513,6 +514,8 @@ def requirements_url(inst, version, from_fork):
             f"{platform_}{mac}.txt")
 
 
+# here just for historical reason, now the only
+# source of thruth is pyproject.toml file
 def install_requirements(inst, pycmd, version, from_fork):
     """
     Install the requirements file.
@@ -539,16 +542,25 @@ def install_engine(inst, pycmd, version, noupgrade):
     """
     upgrade = [] if noupgrade else ["--upgrade"]
     if inst in (devel, devel_server):  # install from the local repo
-        subprocess.check_call([pycmd, "-m", "pip", "install", "-e", CDIR])
+        subprocess.check_call(
+            [pycmd, "-m", "pip", "install", "--no-index", "--no-cache-dir",
+             "--find-links", GEM_WHEELS_URL, "-e", CDIR + "[test]"])
     elif version is None:  # install the stable version
         subprocess.check_call(
-            [pycmd, "-m", "pip", "install"] + upgrade
-            + ["openquake.engine"])
+            [pycmd, "-m", "pip", "install",
+             "--no-deps"] + upgrade + ["openquake.engine"])
+        subprocess.check_call(
+            [pycmd, "-m", "pip", "install", "--no-index", "--no-cache-dir",
+             "--find-links", GEM_WHEELS_URL, "openquake.engine"])
     elif re.match(r"\d+(\.\d+)+", version):  # install an official version
+        # FIXME, missing dependencies management for this case!
+        os.exit(1)
         subprocess.check_call(
             [pycmd, "-m", "pip", "install"] + upgrade
             + [f"openquake.engine{normalize_version(version)}"])
     else:  # install a branch from github (only for user or server)
+        # FIXME, missing dependencies management for this case!
+        os.exit(1)
         commit = latest_commit(version)
         print("Installing commit", commit)
         with tempfile.TemporaryDirectory() as tmp:
@@ -714,7 +726,8 @@ def install(inst, version, from_fork, noupgrade):
     pycmd = python_exe(inst)
 
     upgrade_pip(pycmd, noupgrade)
-    install_requirements(inst, pycmd, version, from_fork)
+    # fully resolved by pyproject.toml file
+    # install_requirements(inst, pycmd, version, from_fork)
     install_engine(inst, pycmd, version, noupgrade)
 
     errors = install_standalone(pycmd)

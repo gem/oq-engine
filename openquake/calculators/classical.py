@@ -30,6 +30,7 @@ from openquake.baselib import parallel, hdf5, config, general
 from openquake.baselib.general import (
     AccumDict, DictArray, groupby, humansize, delta)
 from openquake.hazardlib import valid, InvalidFile
+from openquake.hazardlib.site import TileGetter
 from openquake.hazardlib.source_group import (
     read_csm, read_src_group, get_allargs)
 from openquake.hazardlib.source_reader import (
@@ -188,12 +189,12 @@ def read_groups_sitecol(dstore, grp_keys):
 
 
 def baseclassical(grp, tgetter, cmaker, remove_zeros, gids, dstore=None,
-                  as_rmap=True, monitor=None):
+                  aggregate=True, monitor=None):
     """
     Wrapper over hazard_curve.classical
 
     :param remove_zeros: if True the sites with zero rates are removed
-    :param as_rmap: if False the rates are returned as an array of rates,
+    :param aggregate: if False the rates are returned as an array of rates,
         to be stored right away by the master, instead of as a RateMap
         accumulated in the master (see get_rmap)
     """
@@ -208,8 +209,17 @@ def baseclassical(grp, tgetter, cmaker, remove_zeros, gids, dstore=None,
     if remove_zeros:
         result['rmap'] = result['rmap'].remove_zeros()
     result['rmap'].gid = gids
-    if not as_rmap:
-        result['rmap'] = result['rmap'].to_array(gids)
+    if not aggregate:
+        rates = result['rmap'].to_array(gids)
+        num_chunks = getattr(cmaker.oq, '_num_chunks', None)
+        if num_chunks:
+            # the rates are stored by the task in calc_dir/task_no.hdf5,
+            # so that the master is not blocked storing them; that would
+            # starve the workers waiting for the subtasks
+            _store(rates, num_chunks, None, cmaker.gmf_mon)
+            result['rmap'] = None
+        else:
+            result['rmap'] = rates
     return result
 
 
@@ -366,7 +376,7 @@ def _split_by_mags(pairs):
             for _, idxs in sorted(parts, key=lambda p: min(p[1]))]
 
 
-def _make_results(pairs, sites, cmaker, remove_zeros, as_rmap):
+def _make_results(pairs, sites, cmaker, remove_zeros, aggregate):
     """
     :param pairs: a list of (group, gids) pairs with the same geometry
     :returns: a list of dictionaries, one per pair, as returned by
@@ -392,12 +402,12 @@ def _make_results(pairs, sites, cmaker, remove_zeros, as_rmap):
         dic['rmap'] = dic['rmap'].remove_zeros() \
             if remove_zeros else dic['rmap']
         dic['rmap'].gid = gids
-        if not as_rmap:
+        if not aggregate:
             dic['rmap'] = dic['rmap'].to_array(gids)
     return dics
 
 
-def _atomic_results(grps, sites, cmaker, gids, remove_zeros, as_rmap,
+def _atomic_results(grps, sites, cmaker, gids, remove_zeros, aggregate,
                     merge_atomic):
     # yield the results of the atomic groups collapsed in a single
     # task (see get_allargs and bysrc_results); they contribute to the
@@ -409,7 +419,7 @@ def _atomic_results(grps, sites, cmaker, gids, remove_zeros, as_rmap,
     if merge_atomic:
         # with many sites there are no rup_data nor mean_rates_by_src
         yield baseclassical(grps, sites, cmaker, remove_zeros, gids,
-                            as_rmap=as_rmap)
+                            aggregate=aggregate)
     else:
         # one result per group, since the rates are attributed to the
         # source of each result (see 'basename' in RmapMaker.make) and
@@ -419,11 +429,11 @@ def _atomic_results(grps, sites, cmaker, gids, remove_zeros, as_rmap,
         # tested in classical/case_27_other and disagg/case_18
         for grp in grps:
             yield baseclassical([grp], sites, cmaker, remove_zeros, gids,
-                                as_rmap=as_rmap)
+                                aggregate=aggregate)
 
 
 def bysrc_results(grps, sites, cmaker, ts2gids, bset_values, remove_zeros,
-                  as_rmap=True, merge_atomic=True):
+                  aggregate=True, merge_atomic=True):
     """
     Yield the results of a classical task as RateMaps: the CSM is built without
     applying the uncertainties, so groups_gkeys applies them one
@@ -437,7 +447,7 @@ def bysrc_results(grps, sites, cmaker, ts2gids, bset_values, remove_zeros,
     :param bset_values: uncertainty values for the sources, grouped by
         realization ordinal
     :param remove_zeros: if True the sites with zero rates are removed
-    :param as_rmap: if False the rates are returned as arrays of rates,
+    :param aggregate: if False the rates are returned as arrays of rates,
         stored right away by the master, see baseclassical
     :param merge_atomic: if True the atomic groups of the task are
         returned in a single result, otherwise in a result per group
@@ -448,7 +458,7 @@ def bysrc_results(grps, sites, cmaker, ts2gids, bset_values, remove_zeros,
         [ts] = grps[0][0].get_ts_sets()
         gids = ts2gids[ts]
         yield from _atomic_results(grps, sites, cmaker, gids, remove_zeros,
-                                   as_rmap, merge_atomic)
+                                   aggregate, merge_atomic)
         return
     grp = grps[0]
     if grp.atomic:
@@ -499,7 +509,7 @@ def bysrc_results(grps, sites, cmaker, ts2gids, bset_values, remove_zeros,
             # subset of the magnitudes of the base (see _split_by_mags)
             for part in _split_by_mags(pairs):
                 dics = _make_results(
-                    part, sites, cmaker, remove_zeros, as_rmap) \
+                    part, sites, cmaker, remove_zeros, aggregate) \
                     if len(part) > 1 else None
                 if dics is None:
                     slow.extend(part)
@@ -507,17 +517,26 @@ def bysrc_results(grps, sites, cmaker, ts2gids, bset_values, remove_zeros,
                     yield from dics
         for sg, gids in slow:
             yield baseclassical(
-                sg, sites, cmaker, remove_zeros, gids, as_rmap=as_rmap)
+                sg, sites, cmaker, remove_zeros, gids, aggregate=aggregate)
 
 
-# NB: _split_src is used in conjunction with the split_time mechanism,
-# i.e. only for the groups without sources modified by the uncertainties
-# and with many sites, see classical
-def _split_src(srcs, n):
-    for i in range(n):
-        blk = srcs[i::n]
-        if len(blk):
-            yield blk
+# a classical task with many sites is split in NSUBTILES subtiles; the
+# other subtiles are sent as subtasks only if the first one takes more
+# than split_time seconds, see _split_by_sites
+NSUBTILES = 4
+
+
+# sort the task arguments by decreasing weight and set the last argument
+# (tail) to True for the tasks after the first num_cores, i.e. the ones
+# submitted when a core becomes free: they can be split in subtasks to
+# shorten the tail of the calculation; the first ones start all together
+# and are not split, since the subtasks have an overhead (the ruptures
+# and the contexts are built again)
+def _heaviest_first_with_tail(allargs, weights):
+    allargs = parallel.heaviest_first(allargs, weights)
+    for i in range(parallel.num_cores, len(allargs)):
+        allargs[i] = allargs[i][:-1] + (True,)
+    return allargs
 
 
 def read_task_input(grp_keys, tilegetter, cmaker, dstore, monitor):
@@ -532,7 +551,7 @@ def read_task_input(grp_keys, tilegetter, cmaker, dstore, monitor):
 
 
 def classical_bysrc(grp_keys, tilegetter, cmaker, ts2gids, bset_values,
-                    dstore, monitor):
+                    dstore, tail, monitor):
     """
     Call the classical calculator in hazardlib with few sites, i.e. with
     disagg_by_src or with at most max_sites_disagg sites. `grp_keys`
@@ -568,11 +587,12 @@ def classical_bysrc(grp_keys, tilegetter, cmaker, ts2gids, bset_values,
 
 
 def classical(grp_keys, tilegetter, cmaker, ts2gids, bset_values,
-              dstore, monitor):
+              dstore, tail, monitor):
     """
     Call the classical calculator in hazardlib with many sites.
     `grp_keys` contains always a single element except in the case of
-    multiple atomic groups.
+    multiple atomic groups. If `tail` is true, i.e. the task is one of the
+    last ones, it can be split in subtasks (see _split_by_sites).
 
     The rates of a task whose groups are not split in blocks are returned
     as arrays of rates, stored right away by the master, while the rates
@@ -581,53 +601,66 @@ def classical(grp_keys, tilegetter, cmaker, ts2gids, bset_values,
     """
     grps, sites = read_task_input(
         grp_keys, tilegetter, cmaker, dstore, monitor)
-    oq = cmaker.oq
     remove_zeros = True  # reduce the size of the arrays of rates
-    as_rmap = any('-' in grp_key for grp_key in grp_keys)
-    unsplit = len(grps) != 1 or len(grps[0]) < 2 or grps[0].multifault
+    aggregate = any('-' in grp_key for grp_key in grp_keys)
+    # NB: the blocks with a single source can be split too, since the
+    # subtasks split the sites, not the sources
+    unsplit = len(grps) != 1 or grps[0].multifault
     bysrc = any(src.bysrc_unc for src in grps[0])
     # NB: the sources are split in blocks by time only if the rates are
     # accumulated in a RateMap in the master, i.e. if the groups are
     # already split in blocks
-    if unsplit or bysrc or not as_rmap:
+    if unsplit or bysrc or not aggregate or not tail:
         yield from bysrc_results(grps, sites, cmaker, ts2gids, bset_values,
-                                 remove_zeros, as_rmap)
+                                 remove_zeros, aggregate)
         return
     # NB: multifaults are not split to avoid transferring the dparam cache
     # bysrc is false here: the sources have no uncertainties and one ts set.
     [ts] = grps[0][0].get_ts_sets()
     gids = ts2gids[ts]
-    b0, *blks = _split_src(list(grps[0]), 5)
+    yield from _split_by_sites(list(grps[0]), sites, tilegetter, cmaker,
+                               gids, dstore, aggregate)
+
+
+def _subtile(tilegetter, j):
+    # the j-th of NSUBTILES subtiles of the given tile, i.e. the sites with
+    # sid % (ntiles * NSUBTILES) == tileno + j * ntiles
+    return TileGetter(tilegetter.tileno + j * tilegetter.ntiles,
+                      tilegetter.ntiles * NSUBTILES)
+
+
+def _split_by_sites(srcs, sites, tilegetter, cmaker, gids, dstore, aggregate):
+    # the first of NSUBTILES subtiles of the sites is computed here,
+    # measuring the time dt; if dt is less than split_time the rest of the
+    # sites is computed here too, otherwise each of the other subtiles is
+    # sent as a subtask taking around dt, so that there are no subtasks
+    # shorter than split_time; the sources are not split, so that the
+    # bytes sent to the master do not increase; the ruptures and the
+    # contexts are built again in each subtask, which is why only the
+    # last tasks are split
+    tile0 = _subtile(tilegetter, 0)
     t0 = time.time()
-    yield baseclassical(b0, sites, cmaker, remove_zeros, gids, as_rmap=as_rmap)
-    dt = time.time() - t0
+    yield baseclassical(srcs, tile0(sites), cmaker, True, gids,
+                        aggregate=aggregate)
+    if time.time() - t0 < cmaker.oq.split_time:
+        rest = sites.filtered(numpy.flatnonzero(
+            sites.sids % tile0.ntiles != tile0.tileno))
+        yield baseclassical(srcs, rest, cmaker, True, gids,
+                            aggregate=aggregate)
+        return
     # NB: the tasks generated below are called baseclassical, i.e. they
     # have a different name than the Starmap (classical), but their busy
     # times are summed to the classical ones in the starmap_info dataset;
     # this is what repairs the stragglers when the initial split
     # underestimates the cost of a group. The split is not triggered by
     # the tests, since they have few sites; the reference test is
-    # classical/share_small in oq-risk-tests (split_time = 2). NB: as_rmap
+    # classical/share_small in oq-risk-tests (split_time = 2). NB: aggregate
     # is passed explicitly, so that the monitor appended by the Starmap
     # ends up in the monitor argument; otherwise the performance info of
     # the subtasks (computing mean_std, get_poes, ...) would be lost
-    if dt > 2 * oq.split_time:
-        # all the remaining blocks go to subtasks: computing one of them
-        # here would double the time of a task with two heavy sources
-        # (6280s instead of 3400s for two HimalayanThrust pieces in CHN)
-        for blk in blks:
-            yield (baseclassical, blk, tilegetter, cmaker, remove_zeros,
-                   gids, dstore, as_rmap)
-    elif dt > oq.split_time:
-        yield (baseclassical, sum(blks[:2], []), tilegetter, cmaker,
-               remove_zeros, gids, dstore, as_rmap)
-        rest = sum(blks[2:], [])
-        if rest:
-            yield baseclassical(
-                rest, sites, cmaker, remove_zeros, gids, as_rmap=as_rmap)
-    else:
-        yield baseclassical(
-            sum(blks, []), sites, cmaker, remove_zeros, gids, as_rmap=as_rmap)
+    for j in range(1, NSUBTILES):
+        yield (baseclassical, srcs, _subtile(tilegetter, j), cmaker, True,
+               gids, dstore, aggregate)
 
 
 # for instance for New Zealand G~1000 while R[full_enum]~1_000_000
@@ -1147,10 +1180,6 @@ class ClassicalCalculator(base.HazardCalculator):
                            self.max_weight, self.num_chunks)
         maxtiles = 1
         num_blocks = 0
-        max_gb, _, _ = getters.get_rmap_gb(self.datastore, self.full_lt)
-        # NB: the multiplier 60 is chosen so that SAM runs well on engine192
-        if oq.split_time is None:
-            oq.split_time = max(max_gb * 100, 10)
         gids = group_gids(self.csm.src_groups, ts2gids)
         for cmaker, tilegetters, grp_keys, atomic, grp_weights in data:
             num_blocks += sum('-' in key for key in grp_keys)
@@ -1178,18 +1207,19 @@ class ClassicalCalculator(base.HazardCalculator):
                     # JPN, send the grp_keys together, they will all send
                     # rates to the RateMap associated to the first grp_id
                     allargs.append((grp_keys, tgetter, cmaker,
-                                    task_ts2gids, bset_values, ds))
+                                    task_ts2gids, bset_values, ds, False))
                     weights.append(sum(grp_weights) / len(tilegetters))
                 else:
                     # send a grp_key at the time
                     for grp_key, w in zip(grp_keys, grp_weights):
                         allargs.append(([grp_key], tgetter, cmaker,
-                                        task_ts2gids, bset_values, ds))
+                                        task_ts2gids, bset_values, ds,
+                                        False))
                         weights.append(w / len(tilegetters))
             maxtiles = max(maxtiles, len(tilegetters))
-        allargs = parallel.heaviest_first(allargs, weights)
-        if num_blocks and not self.few_sites:
-            logging.info(f'{oq.split_time=:.0f} seconds')
+        allargs = _heaviest_first_with_tail(allargs, weights)
+        # the arrays of rates are stored by the tasks, see baseclassical
+        oq._num_chunks = self.num_chunks
         logging.warning('This is a calculation with %d tasks, maxtiles=%d, '
                         'num_blocks=%d', len(allargs), maxtiles, num_blocks)
 

@@ -234,18 +234,23 @@ def submit_job(request_files, ini, username, hc_id, notify_to=None):
     return job.calc_id
 
 
-def get_papers_job_ctx(papers, rup_id, form):
+def get_papers_job_ctx(papers, inputs, rup_id, form):
     """Build a PAPERS job context using an injected papers adapter."""
     consequence_model = form.get('consequence_model')
     consequence = (json.loads(consequence_model)
-                   if consequence_model else papers.CONSEQUENCE)
-    return papers.get_job_ctx(
-        rup_id, papers.FNAME, papers.GMM_LT, papers.SITE_MODEL,
-        papers.IMTS_RISK, papers.INTEGRATION_DISTANCE, papers.TRUNCATION,
-        papers.NGMFS, form.get('exposure_filepath', papers.EXPOSURE),
-        form.get('mapping', papers.MAPPING),
-        form.get('fragility_curves', papers.FRAGILITY), consequence,
-        papers.HAZARD_ONLY, form.get('username'))
+                   if consequence_model else inputs.CONSEQUENCE)
+    username = form.get('username')
+    job_dict = papers.get_job_dict(
+        inputs.BASE, rup_id, inputs.FNAME, inputs.GMM_LT,
+        inputs.SITE_MODEL, inputs.IMTS_RISK, inputs.INTEGRATION_DISTANCE,
+        inputs.TRUNCATION, inputs.NGMFS,
+        form.get('exposure_filepath', inputs.EXPOSURE),
+        form.get('mapping', inputs.MAPPING),
+        form.get('fragility_curves', inputs.FRAGILITY), consequence,
+        inputs.HAZARD_ONLY, username)
+    [job] = engine.create_jobs([job_dict], config.distribution.log_level,
+                               None, username, None)
+    return job
 
 
 def create_impact_job(params, username, job_owner_email, build_urls,
@@ -590,7 +595,11 @@ def run_scenario_calc_from_ses_rupture(rup_id, form):
     if not form.get('username'):
         raise ApiError(400, 'Missing calculation owner')
     try:
-        job_ctx = get_papers_job_ctx(papers, rup_id, form)
+        inputs = papers.get_inputs(
+            getattr(settings, 'PAPERS_BASEPATH', papers.DEFAULT_BASEPATH),
+            getattr(settings, 'PAPERS_HYPO_RUPT_INTEGRATION_DISTANCE',
+                    papers.DEFAULT_INTEGRATION_DISTANCE))
+        job_ctx = get_papers_job_ctx(papers, inputs, rup_id, form)
         mp.Process(target=engine.run_jobs, args=([job_ctx],), kwargs={
             'notify_to': form.get('notify_to')}).start()
         return logs.get_job_info(job_ctx.calc_id)
