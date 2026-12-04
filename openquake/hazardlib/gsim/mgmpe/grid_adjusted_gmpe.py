@@ -86,7 +86,39 @@ def build_raytrace_grid(cell_ids, mean_vals):
             for cell, value in zip(cell_ids, mean_vals)}
 
 
-def load_residual_grids(hdf5_path):
+def _normalise_realization_index(realization_index):
+    """
+    Return None (central) or an int (branch). Rejects floats and bools so
+    a typo in the gmmLT XML or a direct Python call raises instead of
+    silently selecting the wrong column.
+    """
+    if realization_index == '' or realization_index is None:
+        return None
+    if isinstance(realization_index, bool) or not isinstance(
+            realization_index, int):
+        raise TypeError(
+            f"realization_index must be int, got "
+            f"{type(realization_index).__name__}: {realization_index!r}")
+    return realization_index
+
+
+def _check_double_count(realization_index, epsilons):
+    """
+    Reject the combination of a posterior realization with a non-zero
+    per-term epsilon. The realization is already a sample from the
+    posterior, so adding ``eps * mean_se`` on top of it counts the same
+    uncertainty twice.
+    """
+    if realization_index is None:
+        return
+    nonzero = {t: e for t, e in (epsilons or {}).items() if e}
+    if nonzero:
+        raise ValueError(
+            f"realization_index={realization_index} cannot be combined "
+            f"with non-zero epsilons {nonzero}; use one or the other.")
+
+
+def load_residual_grids(hdf5_path, realization_index=None):
     """
     Load the hdf5 residual grids into a dict with seven keys:
 
@@ -141,107 +173,113 @@ def load_residual_grids(hdf5_path):
         which sigma component to modify - "tau", "phi", or "sig".
 
     :param hdf5_path:
-        Path to the hdf5 containing the grid-based adjustments.
+        Path to the HDF5 containing the grid adjustments.
+    :param realization_index:
+        Select this column of every {term}_realizations dataset.
+        None or an empty string uses the central mean.
     """
+    return _load_grids(hdf5_path, _normalise_realization_index(
+        realization_index), {})
+
+
+# Read only the chosen column. All terms and IMTs must agree on draw count.
+def _read_mean(grp, term, index, n_cells, n_draws):
+    if index is None:
+        return grp[term][:], n_draws
+    key = f"{term}_realizations"
+    context = f"{grp.file.filename} [{grp.name}] '{key}'"
+    if key not in grp:
+        raise ValueError(f"{context}: missing for realization_index={index}")
+    stack = grp[key]
+    if stack.ndim != 2:
+        raise ValueError(f"{context}: must be 2D, got ndim={stack.ndim}")
+    rows, draws = stack.shape
+    if rows != n_cells:
+        raise ValueError(f"{context}: {rows} rows but expected {n_cells}")
+    if n_draws is not None and draws != n_draws:
+        raise ValueError(f"{context}: stacks must share a single column count")
+    if not 0 <= index < draws:
+        raise ValueError(f"{context}: realization_index={index} out of range")
+    values = stack[:, index]
+    if not np.all(np.isfinite(values)):
+        raise ValueError(f"{context}: non-finite values in column {index}")
+    return values, draws
+
+
+# Copy only the containers holding means. Read the other data on a cold load.
+def _load_grids(hdf5_path, index, shared):
     grids = {}
     raytrace_grids = {}
-    raytrace_se_grids = {}
-    sig_scalars = {}
+    sig_scalars = shared.get("sig_scalars", {})
+    raytrace_se_grids = shared.get("raytrace_se_grids", {})
     resolutions = set()
+    n_draws = None
     with h5py.File(hdf5_path, "r") as hf:
-        res_terms = json.loads(hf.attrs["res_terms"])
-        for term in res_terms: # e.g. dS2S
-            location = res_terms[term]["location"]
-            sig_action = res_terms[term].get("sig_adjustment", "none")
-            for imt_str in hf[term]: # e.g. SA(0.5)
-
-                # Ensure per-IMT dicts exist in both stores so term entries
-                # can be added below; either may stay empty for a given IMT
-                # (e.g., grids for path-only IMTs, sig_scalars when no scalar
-                # sigma applies)
-                grids.setdefault(imt_str, {})
-                sig_scalars.setdefault(imt_str, {})
-
-                # Get group and the mean adj values
-                grp = hf[term][imt_str]
-                mean_vals = grp[term][:]
-
-                # Collect h3 resolutions for this term/IMT
+        res_terms = (shared["res_terms"] if shared else
+                     json.loads(hf.attrs["res_terms"]))
+        for term, cfg in res_terms.items():
+            location = cfg["location"]
+            sig_action = cfg.get("sig_adjustment", "none")
+            for imt_str, grp in hf[term].items():
+                entries = grids.setdefault(imt_str, {})
                 cell_ids = grp["cell_id"][:].astype(str)
-                resolutions.update(h3.get_resolution(c) for c in cell_ids)
-
-                # If path-based build the raytrace lookup for this term/IMT
-                # (per-IMT grid in case the grid varies with IMT as well)
+                mean, n_draws = _read_mean(
+                    grp, term, index, len(cell_ids), n_draws)
                 if location == "path":
-                    raytrace_grids.setdefault(term, {})
-                    raytrace_grids[term][imt_str] =\
-                          build_raytrace_grid(cell_ids, mean_vals)
+                    raytrace_grids.setdefault(term, {})[imt_str] = (
+                        build_raytrace_grid(cell_ids, mean))
                 else:
-                    # Hypo/site based correction - store per cell mean adj
-                    grids[imt_str][term] = {
-                        "mean": dict(zip(cell_ids, mean_vals))}
+                    entry = (shared["grids"][imt_str][term].copy()
+                             if shared else {})
+                    entry["mean"] = dict(zip(cell_ids, mean))
+                    entries[term] = entry
+                if shared:
+                    continue
 
-                # If req get sigma adjustment and store in grids dict too
+                resolutions.update(h3.get_resolution(c) for c in cell_ids)
+                sig_scalars.setdefault(imt_str, {})
                 if sig_action != "none":
                     load_sigma_for_term(
-                        grp, term, imt_str, location,
-                        sig_action, cell_ids, grids, sig_scalars)
+                        grp, term, imt_str, location, sig_action,
+                        cell_ids, grids, sig_scalars)
 
-                # Optional per-cell SE on the mean, only used when a
-                # non-zero epsilon is set for the term
+                # Per-cell SE is used by epsilon branches.
                 se_key = f"{term}_mean_se"
-                if se_key in grp:
-                    se_vals = grp[se_key][:]
-                    # NaN would propagate into the mean, so reject it
-                    if (not np.all(np.isfinite(se_vals))
-                            or np.any(se_vals < 0)):
-                        raise ValueError(
-                            f"Negative or non-finite '{se_key}' for "
-                            f"term '{term}', IMT '{imt_str}'")
-                    if location == "path":
-                        raytrace_se_grids.setdefault(term, {})
-                        raytrace_se_grids[term][imt_str] = \
-                            build_raytrace_grid(cell_ids, se_vals)
-                    else:
-                        grids[imt_str][term]["mean_se"] = \
-                            dict(zip(cell_ids, se_vals))
+                if se_key not in grp:
+                    continue
+                se = grp[se_key][:]
+                if not np.all(np.isfinite(se)) or np.any(se < 0):
+                    raise ValueError(
+                        f"Negative or non-finite '{se_key}' for "
+                        f"term '{term}', IMT '{imt_str}'")
+                if location == "path":
+                    raytrace_se_grids.setdefault(term, {})[imt_str] = (
+                        build_raytrace_grid(cell_ids, se))
+                else:
+                    entries[term]["mean_se"] = dict(zip(cell_ids, se))
 
-    return {"grids": grids,
-            "raytrace_grids": raytrace_grids,
-            "raytrace_se_grids": raytrace_se_grids,
-            "raytrace_masks": {}, # Filled on first use by _resolve_adjs
-            "sig_scalars": sig_scalars,
-            "h3_res": sorted(resolutions), # Coarsest to finest h3 res
-            "res_terms": res_terms}
+    if not shared:
+        shared = {"sig_scalars": sig_scalars,
+                  "raytrace_se_grids": raytrace_se_grids, "raytrace_masks": {},
+                  "h3_res": sorted(resolutions), "res_terms": res_terms}
+    return dict(shared, grids=grids, raytrace_grids=raytrace_grids)
 
 
-# {(path, mtime, ctime, size): grid_data}, shared by GridAdjustedGMPE instances
-# reading the same file, including the files written from saved logic trees,
-# which always go to the same path for the same content.
-# Values contain the correction grids, sigma scalars, term metadata and
-# lazily filled raytrace masks. For the SAM job, two files occupy about
-# 8 MB after loading, or 20 MB with masks for all 26 IMTs. These sizes are
-# per process; the cache has no size limit and retains the loaded files
-# until the process exits, so larger grids or more files can use much more.
+# File stat signature -> index -> grid data, shared across GSIM instances.
 _GRID_CACHE = {}
 
 
-def get_residual_grids(hdf5_path):
-    """
-    Same as load_residual_grids, but the file is loaded only once per process
-    (the stat signature of the file is part of the key, so a changed file is
-    loaded again). The result is shared between callers, which must not
-    modify it (except for the lazily filled raytrace_masks).
-
-    :param hdf5_path:
-        Path to the hdf5 containing the grid-based adjustments.
-    """
+def get_residual_grids(hdf5_path, realization_index=None):
+    """Reuse loaded grids and share realization-independent data."""
+    index = _normalise_realization_index(realization_index)
     path = os.path.abspath(hdf5_path)
     stat = os.stat(path)
     key = (path, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size)
-    if key not in _GRID_CACHE:
-        _GRID_CACHE[key] = load_residual_grids(path)
-    return _GRID_CACHE[key]
+    branches = _GRID_CACHE.setdefault(key, {})
+    if index not in branches:
+        shared = next(iter(branches.values()), {})
+        branches[index] = _load_grids(path, index, shared)
+    return branches[index]
 
 
 def raytrace_path_adj(grid, hypo_lons, hypo_lats, site_lons, site_lats,
@@ -772,6 +810,40 @@ class GridAdjustedGMPE(GMPE):
         rays crossing many weakly-constrained cells, where the per-km
         shifts can stack into physically unrealistic path adjustments.
 
+    :param realization_index:
+        Optional integer selecting one posterior realization from a
+        multi-realization HDF5. When the file stores a 2D dataset
+        ``{term}_realizations`` of shape ``(n_cells, N)`` per term/IMT,
+        this kwarg picks column ``realization_index`` as the mean
+        adjustment for that term. The column is materialised at GSIM
+        construction and cached per index, so a logic tree with one
+        branch per column shares the HDF5 file and loads each column
+        once per process.
+
+        Accepted values:
+
+        - ``""`` (default; this is the value gmmLT XML passes for an
+          omitted kwarg) uses the 1D central mean.
+        - ``None`` is accepted when the kwarg is set from Python; TOML
+          and XML use ``""`` instead.
+        - An ``int`` picks the corresponding column.
+        - Floats, bools and non-int strings are rejected.
+
+        Caller contract: column ordering of ``{term}_realizations`` is
+        the file writer's responsibility. Column ``r`` must refer to the
+        same posterior draw across every term, IMT and cell so one
+        branch sees a coherent joint realization. Every ``..._realizations``
+        dataset in a file must declare the same number of columns; a
+        mismatch raises on load. The aleatory sigma attributes
+        (``{term}_sig``) are shared across columns and are not perturbed
+        by this kwarg.
+
+        A non-None ``realization_index`` cannot be combined with any
+        non-zero ``epsilons`` entry: a realization is already one sample
+        from the posterior, so adding ``eps * mean_se`` on top of it
+        would count the same uncertainty twice. Rejected at GSIM
+        construction.
+
     :param gmpe_options:
         Additional keyword arguments accepted by the model selected by
         ``gmpe_name``. In a logic tree, put them alongside ``gmpe_name``
@@ -794,16 +866,23 @@ class GridAdjustedGMPE(GMPE):
     experimental = True # It's not extensively tested yet
 
     def __init__(self, gmpe_name, grid_hdf5_file, epsilons='',
-                 path_cap='', **gmpe_options):
+                 path_cap='', realization_index='', **gmpe_options):
 
         # Instantiate the underlying GMM
         self.gmpe = registry[gmpe_name](**gmpe_options)
         self.set_parameters()
 
+        # Normalise the realization index and reject combinations that
+        # would double-count epistemic uncertainty on the mean.
+        self.realization_index = _normalise_realization_index(
+            realization_index)
+        _check_double_count(self.realization_index, epsilons)
+
         # Load grid-based corrections from the hdf5; they are shared with
         # the other instances reading the same file. Like GMPETable, keep
         # the loaded data when pickling: extracted files may be gone.
-        self.grid_data = get_residual_grids(grid_hdf5_file)
+        self.grid_data = get_residual_grids(
+            grid_hdf5_file, realization_index=self.realization_index)
 
         # Per-ray path cap (in natural-log units).
         # An empty cap leaves the per-branch total unclipped.

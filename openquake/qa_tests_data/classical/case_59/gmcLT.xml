@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<nrml xmlns:gml="http://www.opengis.net/gml" xmlns="http://openquake.org/xmlns/nrml/0.5">
+<logicTree logicTreeID='lt1'>
+  <logicTreeBranchSet uncertaintyType="gmpeModel" branchSetID="bs1"
+                      applyToTectonicRegionType="Active Shallow Crust">
+
+    <!-- Three equal-weight branches sharing one multi-realization HDF5.
+         Each branch picks column `realization_index` of the per-term
+         <term>_realizations stack as the mean adjustment grid (one file,
+         column-sliced at GSIM construction). -->
+
+    <logicTreeBranch branchID="grid_adjusted_r0">
+      <uncertaintyModel>
+        [GridAdjustedGMPE]
+        gmpe_name = "AkkarEtAlRjb2014"
+        grid_hdf5_file = "realizations.hdf5"
+        realization_index = 0
+      </uncertaintyModel>
+      <uncertaintyWeight>0.33333333</uncertaintyWeight>
+    </logicTreeBranch>
+
+    <logicTreeBranch branchID="grid_adjusted_r1">
+      <uncertaintyModel>
+        [GridAdjustedGMPE]
+        gmpe_name = "AkkarEtAlRjb2014"
+        grid_hdf5_file = "realizations.hdf5"
+        realization_index = 1
+      </uncertaintyModel>
+      <uncertaintyWeight>0.33333334</uncertaintyWeight>
+    </logicTreeBranch>
+
+    <logicTreeBranch branchID="grid_adjusted_r2">
+      <uncertaintyModel>
+        [GridAdjustedGMPE]
+        gmpe_name = "AkkarEtAlRjb2014"
+        grid_hdf5_file = "realizations.hdf5"
+        realization_index = 2
+      </uncertaintyModel>
+      <uncertaintyWeight>0.33333333</uncertaintyWeight>
+    </logicTreeBranch>
+
+  </logicTreeBranchSet>
+</logicTree>
+</nrml>
