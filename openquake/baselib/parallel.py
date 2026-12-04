@@ -898,12 +898,17 @@ class Starmap(object):
         self.sent = AccumDict(accum=AccumDict())  # fname -> argname -> nbytes
         self.monitor.inject = (self.argnames[-1].startswith('mon') or
                                self.argnames[-1].endswith('mon'))
-        self.receiver = 'tcp://0.0.0.0:%s' % config.server.receiver_ports
         if self.distribute in ('no', 'processpool') or sys.platform != 'linux':
             self.return_ip = '127.0.0.1'  # zmq returns data to localhost
+            # the results come only from this machine, so the receiver
+            # must not be reachable from other machines
+            receiver_ip = '127.0.0.1'
         else:  # zmq returns data to the receiver_host
             self.return_ip = get_return_ip(config.server.receiver_host)
             logging.debug(f'{self.return_ip=}')
+            receiver_ip = '0.0.0.0'
+        self.receiver = 'tcp://%s:%s' % (
+            receiver_ip, config.server.receiver_ports)
         self.monitor.backurl = None  # overridden later
         self.tasks = {}  # populated by .submit
         self.inproc = collections.deque()  # used when distribute=no
