@@ -51,8 +51,9 @@ The first thing to do if you want to develop with the engine is to remove any no
 that you may have. While it is perfectly possible to install on the same machine both a development and a production
 instance of the engine (it is enough to configure the port of the WebUI) it is easier to work with a
 single instance. In that way you will have a single code base and no risks of editing the wrong code. A development
-installation the engine works as any other development installation in Python: you should clone the engine repository,
-create and activate a virtualenv and then perform a *pip install -e* . from the engine main directory, as normal. You can
+installation the engine works as any other development installation in Python: you should clone the engine repository
+and then run ``python3 install.py devel`` from the engine main directory. This creates the development virtualenv
+in ``$HOME/openquake`` and installs the engine in editable mode from the local repository. You can
 find the details here:
 
 :ref:`development page <development>`
