@@ -149,7 +149,7 @@ window.initImpactForm = function() {
         if (state == 'initial') {
             $('.submit_impact_get_rupture_waiting').hide();
         } else {
-            $('.submit_impact_get_rupture_waiting').html('<img src="/static/img/spinner.gif" class="loading-spinner" /> ' + msg);
+            $('.submit_impact_get_rupture_waiting').html('<img src="' + gem_static_url + 'img/spinner.gif" class="loading-spinner" /> ' + msg);
             $('.submit_impact_get_rupture_waiting').show();
         }
     }
@@ -157,7 +157,7 @@ window.initImpactForm = function() {
     function reset_rupture_form_inputs() {
         var rupture_form_fields = [
             'lon', 'lat', 'dep', 'mag', 'aspect_ratio', 'rake', 'dip', 'strike']
-        for (field of rupture_form_fields) {
+        for (const field of rupture_form_fields) {
             $('input#' + field).val(window.IMPACT.impact_form_defaults[field]);
         }
         $('input#rupture_was_loaded').val('');
@@ -248,7 +248,7 @@ window.initImpactForm = function() {
         $('#getStationDataFromUsgs').prop('disabled', true);
         $('#submit_impact_calc').prop('disabled', true);
         $('.populating_shakemap_version').show();
-        $('.populating_shakemap_version').html('<img src="/static/img/spinner.gif" class="loading-spinner" /> Retrieving ShakeMap versions...');
+        $('.populating_shakemap_version').html('<img src="' + gem_static_url + 'img/spinner.gif" class="loading-spinner" /> Retrieving ShakeMap versions...');
         $('input[name="impact_approach"]').prop('disabled', true);
         var formData = new FormData();
         formData.append('usgs_id', usgs_id);
@@ -305,14 +305,14 @@ window.initImpactForm = function() {
     }
 
     function reset_impact_forms() {
-        for (field in window.IMPACT.impact_form_defaults) {
+        for (const field in window.IMPACT.impact_form_defaults) {
             var input = $('input#' + field);
             if (input.length) {
                 input.val(window.IMPACT.impact_form_defaults[field]);
             }
         }
         const selectors = ['#shakemap_version', '#mosaic_model', '#trt'];
-        for (select_id of selectors) {
+        for (const select_id of selectors) {
             let selector = $(select_id);
             selector.empty();
         }
@@ -428,7 +428,7 @@ window.initImpactForm = function() {
             $('#submit_impact_calc').prop('disabled', true);
             $('.populating_shakemap_version').show();
             $('.populating_shakemap_version').html(
-                '<img src="/static/img/spinner.gif" '
+                '<img src="' + gem_static_url + 'img/spinner.gif" '
                 + 'class="loading-spinner" /> Waiting to retrieve '
                 + 'ShakeMap versions...');
         }
@@ -603,7 +603,7 @@ window.initImpactForm = function() {
             if (data.mmi_map_png) {
                 const imgElement = `<img src="data:image/jpeg;base64,${data.mmi_map_png}" alt="Intensity Map">`;
                 $('#intensity-map').html(imgElement);
-                $('shakemap-image-row').show();
+                $('#shakemap-image-row').show();
                 $('#intensity-map').show();
             }
             else {
@@ -681,8 +681,9 @@ window.initImpactForm = function() {
         $('input#usgs_id').prop('disabled', true);
         $('select#shakemap_version').prop('disabled', true);
         $('#submit_impact_calc').prop('disabled', true);
+        $('#get_stations_from_usgs_waiting').show();
         $('#getStationDataFromUsgs').prop('disabled', true);
-        $('#get_stations_from_usgs_waiting').html('<img src="/static/img/spinner.gif" class="loading-spinner" /> Loading...');
+        $('#get_stations_from_usgs_waiting').html('<img src="' + gem_static_url + 'img/spinner.gif" class="loading-spinner" /> Loading...');
         $('input[name="impact_approach"]').prop('disabled', true);
         $('#station_data_file_loaded').val('');
         var formData = new FormData();
@@ -741,8 +742,9 @@ window.initImpactForm = function() {
         $(this).css("background-color", "white");
     });
     $("#impact_run_form").submit(function (event) {
+        $('.submit_impact_calc_waiting').show();
         $('#submit_impact_calc').prop('disabled', true);
-        $('.submit_impact_calc_waiting').html('<img src="/static/img/spinner.gif" class="loading-spinner" /> Processing...');
+        $('.submit_impact_calc_waiting').html('<img src="' + gem_static_url + 'img/spinner.gif" class="loading-spinner" /> Processing...');
         var formData = new FormData();
         const selected_approach = get_selected_approach();
         formData.append('approach', selected_approach);
