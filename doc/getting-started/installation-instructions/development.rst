@@ -107,6 +107,19 @@ Install OpenQuake in development mode
 
    $ cd oq-engine && python3 install.py devel
 
+A development installation includes the test dependencies, but not the other
+optional dependencies of the engine. To install some of them, list their
+names, separated by commas, with the
+``--extras`` option; the available names are the keys of the
+``optional-dependencies`` section of the ``pyproject.toml`` file, for
+instance ``impact`` and ``aelo``:
+
+.. code:: bash
+
+   $ cd oq-engine && python3 install.py devel --extras impact,aelo
+
+The ``--extras`` option is available only for development installations.
+
 Loading and unloading the development environment
 -------------------------------------------------
 
