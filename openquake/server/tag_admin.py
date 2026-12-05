@@ -84,7 +84,7 @@ if Job and JobTag and Tag:
         job_display.short_description = "Job"
 
         def tag_display(self, obj):
-            return str(obj.obg)
+            return str(obj.tag)
         tag_display.short_description = "Tag"
 
         def get_search_results(self, request, queryset, search_term):

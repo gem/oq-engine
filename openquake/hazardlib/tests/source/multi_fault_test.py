@@ -154,6 +154,22 @@ class MultiFaultTestCase(unittest.TestCase):
         aac(ctx.clon, [10.35, 10., 10.35, 10.7, 10., 10., 10.])
         aac(ctx.clat, 45.)
 
+    def test_occur_rates(self):
+        # the probabilities of zero occurrences refer to the investigation
+        # time T: the annual rates are -log(P0) / T, so that the PoissonTOM
+        # of the investigation time gives back P0
+        T = 2.
+        src = MultiFaultSource("01", "test", "Moon Crust",
+                               self.rup_idxs, self.pmfs, self.mags,
+                               self.rakes, investigation_time=T,
+                               infer_occur_rates=True)
+        aac(src.occur_rates, -numpy.log(self.pmfs[:, 0]) / T)
+        aac(numpy.exp(-src.occur_rates * T), self.pmfs[:, 0])
+
+        # with T = 1 the rates are -log(P0)
+        src.investigation_time = 1.
+        aac(src.occur_rates, -numpy.log(self.pmfs[:, 0]))
+
     def test_ko(self):
         # test invalid section IDs
         rup_idxs = [[0], [1], [3], [0], [1], [3], [0]]

@@ -33,7 +33,7 @@ else if (window.application_mode === 'IMPACT') {
             setTimer();
 
             if (!disable_version_warning) {
-                ajax = $.ajax({url: gem_oq_server_url + "/v1/engine_latest_version",
+                $.ajax({url: gem_oq_server_url + "/v1/engine_latest_version",
                               async: true}).done(function (data) {
                                   /* None is returned in case of an error,
                                       but we don't care about errors here */
@@ -67,13 +67,27 @@ else if (window.application_mode === 'IMPACT') {
                                     },
                                     error: function (xhr) {
                                         dialog.hide();
-                                        var s, data = $.parseJSON(xhr.responseText);
-                                        var out = $('<div>');
+                                        // the body is not JSON for errors like
+                                        // 413 or 502, and when it is JSON the
+                                        // traceback is a list of lines in it
+                                        var data = null;
+                                        try {
+                                            data = JSON.parse(xhr.responseText);
+                                        } catch (err) {
+                                            data = null;
+                                        }
+                                        var lines = Array.isArray(data) ? data : (data && data.traceback);
+                                        if (!Array.isArray(lines)) {
+                                            diaerror.show_text(false, "Calculation not accepted", xhr_error_message(
+                                                xhr, 'Unable to run the calculation'));
+                                            return;
+                                        }
+                                        var s, out = $('<div>');
                                         var ct = 0;
-                                        for (s in data) {
-                                            if (data[s] == "")
+                                        for (s in lines) {
+                                            if (lines[s] == "")
                                                 continue;
-                                            const line = $('<p>').text(data[s]);
+                                            const line = $('<p>').text(lines[s]);
                                             if (ct % 2 == 1) {
                                                 line.css(
                                                     'background-color',

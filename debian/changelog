@@ -1,4 +1,12 @@
   [Michele Simionato]
+  * Fixed the investigation time counted twice in the occurrence rates
+    of multi-fault sources with infer_occur_rates = true
+
+  [Yen-Shin Chen]
+  * Added the distributed fault displacement model of Takao et al. (2016)
+    as Takao2016SecondaryFD in probabilistic fault displacement (PFD)
+
+  [Michele Simionato]
   * Better load balancing of the classical calculator: the tasks submitted
     after the first ones are split by sites in subtasks when slow, i.e.
     when a quarter of the sites takes more than split_time (now 60 s by
