@@ -25,13 +25,16 @@ import pandas as pd
 from openquake.hazardlib import const
 from openquake.hazardlib.gsim.base import CoeffsTable, add_alias
 from openquake.hazardlib.gsim.nga_east import (
-    ITPL, NGAEastGMPE, get_mean_amp, get_site_amplification_sigma,
-    COEFFS_LINEAR, COEFFS_F760, COEFFS_NONLINEAR)
+    ITPL, NGAEastGMPE, CONSTANTS, COEFFS_LINEAR, COEFFS_F760,
+    COEFFS_NONLINEAR, get_fnl, get_hard_rock_mean, get_linear_stddev,
+    get_nonlinear_stddev, get_period, get_site_amplification, _get_f760,
+    _get_fv)
 from openquake.hazardlib.gsim.gmpe_table import _get_mean
 from openquake.hazardlib.gsim.utils_chapman_guo_2021 import (get_psa_df,
                                                              get_fcpa,
                                                              get_zscale,
                                                              CPA_IMTS)
+from openquake.hazardlib.imt import PGA, SA
 
 
 
@@ -315,6 +318,22 @@ def _get_stddevs(sigma_model, mag, ctx, imt):
     return [sigma, tau, phi]
 
 
+# the US 2023 bias adjustment and the Coastal Plains amplification of the gsim
+# for the given IMT, which are None if they are not requested
+def _get_adjs(gsim, ctx, imt):
+    if not (gsim.usgs_2023_bias_adj or gsim.coastal_plains_site_amp):
+        return None, None
+    psa_df = None
+    if gsim.coastal_plains_site_amp:
+        # Get PSA ratios if Coastal Plains site amp model
+        if str(imt) not in CPA_IMTS:
+            raise ValueError(f'Chapman and Guo (2021) Coastal Plains PSA '
+                             f'ratios are not provided for {imt}.')
+        psa_df = get_psa_df(gsim.psa_tab, imt)
+    return get_us23_adjs(ctx, imt, gsim.usgs_2023_bias_adj,
+                         gsim.coastal_plains_site_amp, psa_df)
+
+
 class NGAEastUSGSGMPE(NGAEastGMPE):
     """
     For the "core" NGA East set the table is provided in the code in a
@@ -325,6 +344,9 @@ class NGAEastUSGSGMPE(NGAEastGMPE):
         const.StdDev.TOTAL, const.StdDev.INTER_EVENT, const.StdDev.INTRA_EVENT}
     PATH = os.path.join(os.path.dirname(__file__), "usgs_nga_east_tables")
     kind = "usgs"
+    # the branches differing only by the gmpe_table share compute_adj, see
+    # contexts.ContextMaker.get_mean_stds
+    central_key_exclusions = ('gmpe_table',)
 
     def __init__(self, gmpe_table="", sigma_model="COLLAPSED",
                  epistemic_site=True, usgs_2023_bias_adj=False,
@@ -351,55 +373,85 @@ class NGAEastUSGSGMPE(NGAEastGMPE):
         # NGAEastGMPE.__init__ reads the gmpe_table and the models
         super().__init__(gmpe_table)
 
-    def compute(self, ctx: np.recarray, imts, mean, sig, tau, phi):
+    def compute_adj(self, ctx: np.recarray, imts, mean_stds):
         """
-        Returns the mean and standard deviations
+        Computes the standard deviations and the terms of the site
+        amplification which do not depend on the gmpe_table, i.e. the ones
+        shared by the branches with the same options (see apply_adj)
         """
         [mag] = np.unique(np.round(ctx.mag, 2))
+        records = []
         for m, imt in enumerate(imts):
-
-            # Apply required 2023 US NSHMP adjustments if specified
-            if self.usgs_2023_bias_adj or self.coastal_plains_site_amp:
-                # Get PSA ratios if Coastal Plains site amp model
-                if self.coastal_plains_site_amp:
-                    if str(imt) in CPA_IMTS:
-                        psa_df = get_psa_df(self.psa_tab, imt)
-                    else:
-                        raise ValueError(f'Chapman and Guo (2021) Coastal Plains '
-                                         f'PSA ratios are not provided for {imt}.')
-                else:
-                    psa_df = None
-                # Get the adjustment params
-                u_adj, cstl = get_us23_adjs(
-                    ctx, imt, self.usgs_2023_bias_adj,
-                    self.coastal_plains_site_amp, psa_df)
-            else:
-                u_adj, cstl = None, None
-
-            # Get mean
-            imean, _site_amp, pga_r, cpa_term = get_mean_amp(self, mag, ctx,
-                                                             imt, u_adj, cstl)
-
-            # Get the coefficients for the IMTs
+            u_adj, cstl = _get_adjs(self, ctx, imt)
             C_LIN = COEFFS_LINEAR[imt]
             C_F760 = COEFFS_F760[imt]
             C_NL = COEFFS_NONLINEAR[imt]
+            f760 = _get_f760(C_F760, ctx.vs30, CONSTANTS)
+            f_lin = _get_fv(C_LIN, ctx.vs30, f760, CONSTANTS)
+            # the epistemic stddev of the linear site amplification, as in
+            # get_site_amplification_sigma, of which only the square is used
+            f760_std = _get_f760(C_F760, ctx.vs30, CONSTANTS, is_stddev=True)
+            lin_std = np.sqrt(f760_std ** 2. + get_linear_stddev(
+                C_LIN, ctx.vs30, CONSTANTS) ** 2)
+            mean_stds[1][m], mean_stds[2][m], mean_stds[3][m] = (
+                _get_stddevs(self.sigma_model, mag, ctx, imt))
+            records.append((imt, u_adj, cstl, f_lin, lin_std ** 2.,
+                            get_nonlinear_stddev(C_NL, ctx.vs30)))
+        return mag, records
+
+    def apply_adj(self, ctx: np.recarray, imts, mean_stds, adj):
+        """
+        Computes the mean values with the gmpe_table of this branch, using
+        the terms computed by compute_adj
+        """
+        mag, records = adj
+        # the rock PGA of this table, without the bias adjustments, which
+        # depend on the IMT (see get_mean_amp)
+        if PGA in self.DEFINED_FOR_INTENSITY_MEASURE_TYPES:
+            rock_imt = PGA()
+        else:
+            rock_imt = SA(0.01)
+        pga_hr = get_hard_rock_mean(self, mag, ctx, rock_imt)
+        for m, rec in enumerate(records):
+            imt, u_adj, cstl, f_lin, lin_var, sig_nl = rec
+            # NB: pga_hr is never modified in place
+            pga_r = pga_hr
+            if isinstance(u_adj, np.ndarray):
+                pga_r = pga_hr + u_adj
+            us23 = isinstance(cstl, dict) or isinstance(u_adj, np.ndarray)
+            C_NL = COEFFS_NONLINEAR[imt]
+            if imt.string != "PGA":
+                mean = get_hard_rock_mean(self, mag, ctx, imt)
+                if isinstance(u_adj, np.ndarray):
+                    mean += u_adj
+            else:
+                mean = np.copy(pga_r)
+            # the nonlinear term, as in get_site_amplification
+            f_nl, _ = get_fnl(C_NL, np.exp(pga_r), ctx.vs30,
+                              get_period(imt), us23)
+            mean += f_lin + f_nl
+            if (isinstance(cstl, dict) and
+                    isinstance(cstl['f_cpa'], np.ndarray)):
+                # Chapman and Guo (2021) adjustment, as in get_mean_amp
+                vs_cg21 = np.full(len(ctx.vs30), 1000.)
+                amp_cpa = get_site_amplification(
+                    self, imt, np.exp(pga_r), vs_cg21)
+                cpa_term = cstl['f_cpa'] - amp_cpa * cstl['z_scale']
+            else:
+                cpa_term = np.full(len(ctx.vs30), 0.)  # turn off adjustment
             # Get collapsed amplification model for -sigma, 0, +sigma
             # with weights of 0.185, 0.63, 0.185 respectively
             if self.epistemic_site:
                 f_rk = np.logaddexp(0.0, pga_r - np.log(C_NL['f3']))
-                site_amp_sigma = get_site_amplification_sigma(
-                    self, ctx.vs30, f_rk, C_LIN, C_F760, C_NL)
-                mean[m] = np.logaddexp.reduce([
-                    imean - site_amp_sigma + LOG0185,
-                    imean + LOG063,
-                    imean + site_amp_sigma + LOG0185]) + cpa_term
+                # the epistemic sigma of the site amplification, as in
+                # get_site_amplification_sigma
+                sigma = np.sqrt(lin_var + (sig_nl * f_rk) ** 2.)
+                mean_stds[0][m] = np.logaddexp.reduce([
+                    mean - sigma + LOG0185,
+                    mean + LOG063,
+                    mean + sigma + LOG0185]) + cpa_term
             else:
-                mean[m] = imean + cpa_term
-
-            # Get standard deviation model
-            sig[m], tau[m], phi[m] = _get_stddevs(
-                self.sigma_model, mag, ctx, imt)
+                mean_stds[0][m] = mean + cpa_term
 
 
 lines = '''\

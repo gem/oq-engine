@@ -80,10 +80,13 @@ def todict(hdfgroup):
     return {key: hdfgroup[key][:] for key in hdfgroup}
 
 
-@lru_cache(maxsize=10_000)
+@lru_cache(maxsize=100_000)
 # NB: the cache is based on the gsim TOML representation, the magnitude,
-# the imt and the which string; there are not too many combinations;
-# for CAN the maximum cache size I have seen is ~7000
+# the imt and the which string; the combinations are used cyclically by
+# all the contexts, so they must fit in the cache, otherwise every lookup
+# misses: the CEUS model of USA has 62 GMPEs, 33 magnitudes and 7 IMTs,
+# i.e. 14322 combinations, which take about 8 MB; for CAN the maximum
+# cache size I have seen is ~7000
 def interp_table(gsim, mag, imt, which):
     """
     :param gsim: table-based GSIM instance
