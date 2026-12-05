@@ -72,6 +72,9 @@ EPS = 1E-3
 #: from the @slowtask in oq-risk-tests
 PAIR_COST = 20.
 MAX_CTX = 10_000  # max number of rows passed to the GMPEs, see _gen_poes
+# max bytes of the mean_stds of a chunk of contexts (32 bytes per row, GSIM
+# and IMT), which bounds the memory with large logic trees
+MAX_MS_BYTES = 64 * TWO20
 # rows per slice in _gen_chunk_poes: the PoEs of a slice stay in the CPU
 # cache, while the overhead per slice is small (128 or 256 are optimal)
 SLICE_ROWS = 128
@@ -1520,8 +1523,10 @@ class ContextMaker(object):
         # the GMPEs are up to 2x slower per row on very large arrays (they
         # become memory bound), so the contexts are processed in chunks,
         # as it is important for big CollapsedPointSources
-        for start in range(0, len(ctx), MAX_CTX):
-            stop = min(start + MAX_CTX, len(ctx))
+        step = min(MAX_CTX,
+                   MAX_MS_BYTES // (32 * len(self.gsims) * len(self.imtls)))
+        for start in range(0, len(ctx), step):
+            stop = min(start + step, len(ctx))
             for poes, mea, sig, tau, slc in self._gen_chunk_poes(
                     ctx[start:stop]):
                 yield (poes, mea, sig, tau,
