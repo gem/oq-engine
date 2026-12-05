@@ -344,8 +344,11 @@ class NGAEastUSGSGMPE(NGAEastGMPE):
         const.StdDev.TOTAL, const.StdDev.INTER_EVENT, const.StdDev.INTRA_EVENT}
     PATH = os.path.join(os.path.dirname(__file__), "usgs_nga_east_tables")
     kind = "usgs"
-    # the branches differing only by the gmpe_table share compute_adj, see
-    # contexts.ContextMaker.get_mean_stds
+    # the gmpe_table is the only option excluded from the central key: it
+    # enters only apply_adj, so the branches with the same other options
+    # share compute_adj (see contexts.ContextMaker.get_mean_stds); in the
+    # CEUS model of USA there are two groups of 31 branches, one for each
+    # usgs_2023_bias_adj setting, since the 31 tables are used twice
     central_key_exclusions = ('gmpe_table',)
 
     def __init__(self, gmpe_table="", sigma_model="COLLAPSED",
