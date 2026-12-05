@@ -10,6 +10,8 @@ Cores used: 160
 | 3.26.2               | 2_135 s     | 189.2 GB   |
 | 3.27.0-gita47c9ea0b4 | 904.7 s     | 121.6 GB   |
 | 3.28-gitf4823da825   | 638.3 s     | 123.3 GB   |
+| 3.28-git43ec9b4688   | 504.1 s     | 115.1 GB   |
+| 3.28-gitdf02a950a9   | 525.9 s     | 117.3 GB   |
 
 * sampled sites, all versions
 
@@ -276,6 +278,137 @@ taskno=2, grp_keys=6-0, weight=25292, time=309s
 src_id
 src_slab!b1  11572399.0  21200.0  25292.28919  309.409825
 
+** 3.28 with faster PoEs and better load balancing, calc_32820
+
+Run with OQ_SAMPLE_SITES=.5 on MEX/in/job_vs30.ini (29_886 sites), ps_grid_spacing=auto; the calibration chose ps_grid_spacing=45.0, pointsource_distance=50.0.
+Efficiency of the classical phase: 0.97.
+
+# oq show performance
+| calc_32820, maxmem=115.1 GB | time_sec | memory_mb | counts     |
+|-----------------------------+----------+-----------+------------|
+| total classical             | 39_351   | 153.5742  | 1_618      |
+| computing mean_std          | 36_266   | 0.0       | 382_181    |
+| total baseclassical         | 24_972   | 74.4062   | 927        |
+| get_poes                    | 16_418   | 0.0       | 23_888_339 |
+| building contexts           | 2_980    | 0.0       | 1_026_299  |
+| total fast_mean             | 1_672    | 112.3164  | 160        |
+| total calibration           | 646.5    | 98.9258   | 165        |
+| ClassicalCalculator.run     | 504.1    | 1_206     | 1          |
+| iter_ruptures               | 296.2    | 0.0       | 8_621      |
+| total filter_weight         | 265.0    | 6.4375    | 228        |
+| total save_rates            | 81.2235  | 21.5078   | 35         |
+| PreClassicalCalculator.run  | 69.1029  | 683.7     | 1          |
+| importing inputs            | 35.9474  | 482.3     | 1          |
+| composite source model      | 34.7331  | 467.5     | 1          |
+| building dparam             | 26.5037  | 0.0       | 36         |
+| total read_source_model     | 18.5828  | 353.8     | 94         |
+| total calibrate_group       | 14.8885  | 10.7539   | 165        |
+| total preclassical          | 13.7484  | 1.8056    | 228        |
+| total make_hmap_png         | 10.1014  | 2.8008    | 14         |
+| setting msparams            | 0.7976   | 0.0       | 3          |
+| total build_secparams       | 0.6885   | 0.0       | 419        |
+| building top of ruptures    | 0.0538   | 0.0       | 3          |
+
+# oq show task_info
+| operation-duration | counts | mean    | stddev | min     | max     | slowfac |
+|--------------------+--------+---------+--------+---------+---------+---------|
+| baseclassical      | 927    | 26.9385 | 23%    | 11.7538 | 42.2727 | 1.5692  |
+| build_secparams    | 419    | 0.0016  | 16%    | 0.0011  | 0.0027  | 1.6224  |
+| calibrate_group    | 4      | 3.7221  | 42%    | 1.5763  | 5.4732  | 1.4704  |
+| calibration        | 163    | 3.9626  | 60%    | 0.5181  | 10.2479 | 2.5861  |
+| classical          | 587    | 67.0381 | 81%    | 11.5626 | 279.1   | 4.1633  |
+| fast_mean          | 160    | 10.4509 | 00%    | 10.3689 | 10.5243 | 1.0070  |
+| filter_weight      | 172    | 1.5237  | 58%    | 0.1225  | 3.0338  | 1.9910  |
+| make_hmap_png      | 14     | 0.7215  | 05%    | 0.7023  | 0.8615  | 1.1940  |
+| preclassical       | 5      | 2.7494  | 42%    | 1.2167  | 4.2771  | 1.5557  |
+| read_source_model  | 46     | 0.3951  | 244%   | 0.0237  | 4.8716  | 12.3307 |
+| save_rates         | 35     | 2.3207  | 19%    | 1.7967  | 3.2205  | 1.3877  |
+
+# oq show job_info
+| task              | sent                                               | received  |
+|-------------------+----------------------------------------------------+-----------|
+| read_source_model | converter=64.62 KB fname=7.05 KB branch=1.56 KB    | 192.42 MB |
+| build_secparams   | sections_or_items=1.34 MB                          | 242.45 KB |
+| calibrate_group   | sg=34.21 MB cmaker=93.71 KB sites=68.34 KB         | 660 B     |
+| calibration       | srcs=29.33 MB sites=2.75 MB cmaker=2.31 MB         | 31.87 MB  |
+| preclassical      | sources=192.16 MB cmaker=1.37 MB sf=537.66 KB      | 912 B     |
+| filter_weight     | srcs=207.4 MB cmaker=60.57 MB sf=17.1 MB           | 211.74 MB |
+| classical         | cmaker=27 MB ts2gids=169.44 KB tilegetter=107.2 KB | 8.14 GB   |
+| baseclassical     | grp=194.07 MB cmaker=41.76 MB gids=200.61 KB       | 4.98 GB   |
+| save_rates        | rmap=671.97 MB num_chunks=175 B h5=140 B           | 140 B     |
+| fast_mean         | pgetter=60.21 MB                                   | 41.52 MB  |
+| make_hmap_png     | lons=3.19 MB hmap=1.6 MB                           | 16.41 MB  |
+
+# oq show task_cl:-1
+taskno=2, grp_keys=6-0, weight=25292, time=279s
+                  nctxs   nrupts       weight     ctimes
+src_id
+src_slab!b1  11572399.0  21200.0  25292.28919  278.51078
+
+** 3.28 with the shared NGA East computation and the multifault tiles first, calc_34397
+
+Run with OQ_SAMPLE_SITES=.5 on MEX/in/job_vs30.ini (29_886 sites), ps_grid_spacing=auto; the calibration chose ps_grid_spacing=45.0, pointsource_distance=50.0.
+Efficiency of the classical phase: 0.90.
+
+# oq show performance
+| calc_34397, maxmem=117.3 GB | time_sec | memory_mb | counts     |
+|-----------------------------+----------+-----------+------------|
+| total classical             | 63_019   | 145.2578  | 1_012      |
+| computing mean_std          | 35_573   | 0.0       | 359_033    |
+| get_poes                    | 16_038   | 0.0       | 23_863_800 |
+| building contexts           | 2_873    | 0.0       | 871_381    |
+| total fast_mean             | 1_308    | 96.8398   | 160        |
+| total calibration           | 619.6    | 98.0000   | 165        |
+| ClassicalCalculator.run     | 525.9    | 1_037     | 1          |
+| total filter_weight         | 265.3    | 6.3711    | 228        |
+| iter_ruptures               | 208.2    | 0.0       | 6_681      |
+| total save_rates            | 81.4951  | 21.5078   | 35         |
+| PreClassicalCalculator.run  | 68.4021  | 686.6     | 1          |
+| importing inputs            | 35.7859  | 487.8     | 1          |
+| composite source model      | 34.5842  | 470.2     | 1          |
+| building dparam             | 26.6927  | 0.0       | 36         |
+| total read_source_model     | 18.9032  | 364.9     | 94         |
+| total calibrate_group       | 14.6031  | 10.4609   | 165        |
+| total preclassical          | 13.8522  | 1.8895    | 228        |
+| total make_hmap_png         | 9.9527   | 3.3906    | 14         |
+| setting msparams            | 0.7918   | 0.0       | 3          |
+| total build_secparams       | 0.6750   | 0.0       | 419        |
+| building top of ruptures    | 0.0531   | 0.0       | 3          |
+
+# oq show task_info
+| operation-duration | counts | mean     | stddev | min     | max     | slowfac |
+|--------------------+--------+----------+--------+---------+---------+---------|
+| build_secparams    | 419    | 0.0016   | 18%    | 0.0011  | 0.0037  | 2.3241  |
+| calibrate_group    | 4      | 3.6508   | 43%    | 1.5164  | 5.2674  | 1.4428  |
+| calibration        | 164    | 3.7771   | 63%    | 0.4258  | 10.6290 | 2.8141  |
+| classical          | 587    | 107.3570 | 36%    | 28.1582 | 279.5   | 2.6030  |
+| fast_mean          | 160    | 8.1765   | 06%    | 7.3784  | 9.0483  | 1.1066  |
+| filter_weight      | 172    | 1.5261   | 58%    | 0.1205  | 2.9350  | 1.9232  |
+| make_hmap_png      | 14     | 0.7109   | 01%    | 0.7043  | 0.7157  | 1.0068  |
+| preclassical       | 5      | 2.7701   | 42%    | 1.2599  | 4.3283  | 1.5625  |
+| read_source_model  | 46     | 0.4020   | 245%   | 0.0271  | 4.8568  | 12.0808 |
+| save_rates         | 35     | 2.3284   | 19%    | 1.7962  | 3.2293  | 1.3869  |
+
+# oq show job_info
+| task              | sent                                                  | received  |
+|-------------------+-------------------------------------------------------+-----------|
+| read_source_model | converter=64.62 KB fname=7.05 KB branch=1.56 KB       | 192.42 MB |
+| build_secparams   | sections_or_items=1.34 MB                             | 242.45 KB |
+| calibrate_group   | sg=34.21 MB cmaker=93.77 KB sites=68.34 KB            | 660 B     |
+| calibration       | srcs=29.33 MB sites=2.75 MB cmaker=2.31 MB            | 31.87 MB  |
+| preclassical      | sources=192.16 MB cmaker=1.37 MB sf=537.66 KB         | 912 B     |
+| filter_weight     | srcs=207.4 MB cmaker=60.62 MB sf=17.1 MB              | 211.74 MB |
+| classical         | cmaker=26.99 MB ts2gids=169.44 KB tilegetter=107.2 KB | 13.11 GB  |
+| save_rates        | rmap=671.97 MB num_chunks=175 B h5=140 B              | 140 B     |
+| fast_mean         | pgetter=60.14 MB                                      | 41.52 MB  |
+| make_hmap_png     | lons=3.19 MB hmap=1.6 MB                              | 16.41 MB  |
+
+# oq show task_cl:-1
+taskno=14, grp_keys=6-0, weight=25292, time=278s
+                  nctxs   nrupts       weight      ctimes
+src_id                                                   
+src_slab!b1  11572399.0  21200.0  25292.28919  278.145667
+
 * errors on the UHS, ps_grid_spacing=0 as reference
 
 mean_err and p99_err have one element for each poe, in the order of the UHS poes (0.002105 0.000404).
@@ -287,3 +420,4 @@ mean_err and p99_err have one element for each poe, in the order of the UHS poes
 | 3.26.2               | 0.003146 0.006584   | 0.04327 0.1109    |
 | 3.27.0-gitf3c01f687c | 0.0003868 0.0005033 | 0.003533 0.004285 |
 | 3.28-gitf4823da825   | 0.000336 0.0004494  | 0.003078 0.003806 |
+| 3.28-git43ec9b4688   | 0.000336 0.0004494  | 0.003078 0.003806 |
