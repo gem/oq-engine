@@ -149,9 +149,9 @@ def to_be_gridded(src):
     """
     :param src: a source object
     :returns: True for the sources gridded before the uncertainties are
-        applied. Modified area and multipoint sources are gridded in the
-        classical workers after applying the uncertainties, so this
-        calibration does not sample them.
+        applied. Classical workers grid modified area and multipoint
+        sources after applying uncertainties, so this calibration does
+        not sample them.
     """
     return src.code == b'P' or (src.code in b'AM' and not src.bysrc_unc)
 

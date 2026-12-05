@@ -746,7 +746,7 @@ def _cell_indices(lons, lats, spacing):
                     numpy.floor(ykm / spacing).astype(int)))
 
 
-def _grid_points(points, ps_grid_spacing, grp_id, cnt):
+def _grid_points(points, ps_grid_spacing, grp_id, cnt, members=None):
     if len(points) < 2:  # nothing to collapse
         return list(points), cnt
     coords = numpy.array([(p.location.x, p.location.y, p.location.z)
@@ -775,6 +775,8 @@ def _grid_points(points, ps_grid_spacing, grp_id, cnt):
             cps.grp_id = points[0].grp_id
             cps.ts_samples = points[0].ts_samples
             cps.ps_grid_spacing = ps_grid_spacing
+            if members is not None:
+                members[cps] = points[idxs]
             if same_source:
                 cps.source_fraction = len(idxs) / len(points)
             out.append(cps)
@@ -783,12 +785,13 @@ def _grid_points(points, ps_grid_spacing, grp_id, cnt):
     return out, cnt
 
 
-def grid_point_sources(sources, ps_grid_spacing):
+def grid_point_sources(sources, ps_grid_spacing, members=None):
     """
     :param sources:
         a list of sources with the same grp_id (point sources and not)
     :param ps_grid_spacing:
         value of the point source grid spacing in km; if None, do nothing
+    :param members: optional mapping to fill with the members of each cell
     :returns:
         a list of non-point sources and collapsed point sources
     """
@@ -806,7 +809,8 @@ def grid_point_sources(sources, ps_grid_spacing):
         groups.setdefault(_cps_key(src), []).append(index)
     cnt = 0
     for indices in groups.values():
-        block, cnt = _grid_points(ps[indices], ps_grid_spacing, grp_id, cnt)
+        block, cnt = _grid_points(
+            ps[indices], ps_grid_spacing, grp_id, cnt, members)
         out.extend(block)
     return out
 

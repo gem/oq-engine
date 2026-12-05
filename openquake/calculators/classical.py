@@ -23,6 +23,7 @@ import time
 import psutil
 import logging
 import operator
+import itertools
 import numpy
 import pandas
 from PIL import Image
@@ -274,16 +275,10 @@ def groups_gkeys(srcs, grp, cmaker, ts2gids, bset_values):
         for src in sg:
             if src.bysrc_unc and src.code in b'AM':
                 splits = preclassical.split_source(src)
-                if (cmaker.ps_grid_spacing and cmaker.split_sources and
-                        not sg.atomic):
-                    splits = preclassical.filter_mag(
-                        splits, cmaker.oq.minimum_magnitude, cmaker.oq.strict)
-                    if splits:
-                        splits = preclassical.grid_point_sources(
-                            splits, cmaker.ps_grid_spacing)
-                        for cell in splits:
-                            if cell.code == b'p':
-                                cell.grid_variant = src.code
+                if (src.code == b'M' and cmaker.ps_grid_spacing and
+                        cmaker.split_sources and not sg.atomic):
+                    for point in splits:
+                        point.shared_grid = point.code == b'P'
                 sources.extend(splits)
             else:
                 sources.append(src)
@@ -302,6 +297,21 @@ def groups_gkeys(srcs, grp, cmaker, ts2gids, bset_values):
         bvals = bset_values.get(trt_smrs[0] % TWO24, [])
         gkey = geometry_key(srcs, bvals)
         yield sg, gids, gkey
+
+
+def _grid_independent_variant(sg, cmaker, grid_ids):
+    # Keep points from each original source together for gridding.
+    def parent_id(src):
+        return src.source_id.rpartition('.')[0] if src.code == b'P' else ''
+
+    gridded = []
+    for source_id, points in itertools.groupby(sg, parent_id):
+        if source_id in grid_ids:
+            gridded.extend(preclassical.grid_point_sources(
+                list(points), cmaker.ps_grid_spacing))
+        else:
+            gridded.extend(points)
+    sg.sources = gridded
 
 
 def geometry_key(srcs, bvals):
@@ -391,8 +401,7 @@ def _make_results(pairs, sites, cmaker, remove_zeros, aggregate):
         # rup_mutex, cluster); a variant has a magnitude missing in the base
         # (see _mag_ratios, the base is the one with most magnitudes);
         # the variants have a different number of sources, i.e. some
-        # sources were filtered away; or the variants contain gridded
-        # uncertainty sources whose contexts are computed independently
+        # sources were filtered away
         return None
     for (_, gids), dic in zip(pairs, dics):
         if 'rup_ratios' in dic:
@@ -515,7 +524,15 @@ def bysrc_results(grps, sites, cmaker, ts2gids, bset_values, remove_zeros,
                     slow.extend(part)
                 else:
                     yield from dics
+        # Try sharing the split points first. Gridding changes the cell
+        # geometry and point weights across variants.
+        grid_ids = set()
+        if slow and cmaker.ps_grid_spacing and cmaker.split_sources:
+            grid_ids = {src.source_id for src in srcs
+                        if src.bysrc_unc and src.code in b'AM'}
         for sg, gids in slow:
+            if grid_ids and not sg.atomic:
+                _grid_independent_variant(sg, cmaker, grid_ids)
             yield baseclassical(
                 sg, sites, cmaker, remove_zeros, gids, aggregate=aggregate)
 

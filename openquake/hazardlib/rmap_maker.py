@@ -19,6 +19,7 @@
 import copy
 import time
 import collections
+import itertools
 import numpy
 
 from openquake.baselib.general import (
@@ -32,6 +33,7 @@ from openquake.hazardlib.calc.filters import (
 from openquake.hazardlib.map_array import MapArray
 from openquake.hazardlib.site_amplification import (
     AmplificationFunction)
+from openquake.hazardlib.source.point import grid_point_sources
 from openquake.hazardlib.contexts import (
     ContextMaker, concat, F32, F64, U32, TWO20, TWO24)
 
@@ -321,11 +323,6 @@ def make_results(groups, cmakers, sites):
     (see _mag_ratios). Only independent Poisson sources are supported,
     since the probabilities are then linear in the rates.
     """
-    # Gridded variants may have different point weights or cutoff behavior.
-    # Compute them independently rather than sharing their contexts.
-    if any(getattr(src, 'grid_variant', None)
-           for grp in groups for src in grp):
-        raise ValueError('gridded uncertainty variants')
     # Non-Poisson occurrence PMFs must be recomputed for each MFD variant;
     # rescaling occurrence_rate while reusing probs_occur is incorrect.
     if any(not isinstance(getattr(src, 'temporal_occurrence_model', None),
@@ -341,11 +338,9 @@ def make_results(groups, cmakers, sites):
     # NB: the variants can have fewer sources than the base, since the
     # sources are filtered by minimum_magnitude after the uncertainties
     # are applied, see classical.groups_gkeys
-    nsrcs = [len(grp) for grp in groups]
-    if any(n != len(sources) for n in nsrcs):
-        raise FilteredAway(
-            'the variants have %s sources, expected %d: some sources were '
-            'filtered away by the uncertainties' % (nsrcs, len(sources)))
+    source_ids = [src.source_id for src in sources]
+    if any([src.source_id for src in grp] != source_ids for grp in groups):
+        raise FilteredAway('the variants contain different sources')
     # mag_ratios[v][s] = dictionary mag -> ratio for source s of variant v
     # e.g. logictree/case_18/job_bis: the 9 variants of a depth (3 abGR x
     # 3 maxMagGR) are computed together, since the magnitudes 5.5, 6.5 of
@@ -403,6 +398,72 @@ def make_results(groups, cmakers, sites):
     return out
 
 
+def _shared_grid(rmaker, mag_ratios):
+    # Each cell uses the base variant's geometry. At distant sites where
+    # the whole cell is inside the cutoff, sum the branch's point rates.
+    # Retain the individual point contexts at all other sites.
+    cm = rmaker.cmaker
+    sites = rmaker.srcfilter.sitecol
+    parents = AccumDict(accum=[])
+    for i, src in enumerate(rmaker.sources):
+        if getattr(src, 'shared_grid', False):
+            parents[src.id].append((i, src))
+    selected = {}
+    extra = []
+    for parent in parents.values():
+        indices = {id(src): i for i, src in parent}
+        members = {}
+        grid_point_sources([src for _, src in parent],
+                           cm.ps_grid_spacing, members)
+        for cell, points in members.items():
+            if len(points) < 2:
+                continue
+            cell_rates = cell.get_annual_occurrence_rates()
+            mags, annual = numpy.array(cell_rates).T
+            mdist = cm.maximum_distance(mags)
+            reach = numpy.array([cell.cutoff_radii[m] for m in mags])
+            cdist = sites.get_cdist(cell.location)
+            limits = cell.pointsource_limit(
+                cm.pointsource_distance, mdist,
+                cell._get_rupture_projection_radii())
+            near = numpy.maximum(limits, cm.pointsource_distance + reach)
+            far = ((cdist > near[:, None]) &
+                   (cdist < (mdist - reach)[:, None]))
+            eligible = far.any(axis=0)
+            cellsites = sites.filter(eligible)
+            if cellsites is None:
+                continue
+            # Normalizing by the reference cell rates lets update_variants
+            # process the cell just like an ordinary source.
+            point_ids = [indices[id(p)] for p in points]
+            raw = _rates_by_mag(points)
+            keys = numpy.round(mags, 3)
+            actual = mags, cellsites.sids, far[:, eligible]
+            for idx in point_ids:
+                selected[idx] = actual
+            for rv in mag_ratios:
+                rv.append({mag: sum(rate.get(mag, 0.) *
+                                   rv[idx].get(mag, 0.)
+                                   for idx, rate in zip(point_ids, raw)) / a
+                           for mag, a in zip(keys, annual) if a > 0.})
+            extra.append((cell, cellsites, actual, point_ids[0]))
+    return selected, extra
+
+
+def _grid_ctxs(ctxs, mask, inside, cfactor):
+    # Preserve the row order and permit batched arrays of magnitudes.
+    mags, sids, far = mask
+    for ctx in ctxs:
+        ix = numpy.searchsorted(sids, ctx.sids)
+        numpy.minimum(ix, len(sids) - 1, out=ix)
+        im = numpy.searchsorted(mags, ctx.mag)
+        gridded = (sids[ix] == ctx.sids) & far[im, ix]
+        cfactor[2 if inside else 4] += numpy.count_nonzero(gridded)
+        keep = gridded if inside else ~gridded
+        if keep.any():
+            yield ctx[keep]
+
+
 def _process_sources(rmaker, mag_ratios, pnemaps, rups, ratios):
     # Feed the probability maps of the variants with the contexts of all the
     # sources, see make_results. The contexts are concatenated in chunks, as
@@ -421,10 +482,26 @@ def _process_sources(rmaker, mag_ratios, pnemaps, rups, ratios):
     nctxs = []
     chunk, sidxs, nrows = [], [], 0
     rmaker.rupdata = []  # used by gen_ctxs with few sites
-    for s, src in enumerate(rmaker.sources):
-        ctxs = list(rmaker.gen_ctxs(src))
+    # Keep the original rupture IDs for few-site calculations and
+    # aftershock rate adjustments.
+    masks, cells = ({}, []) if (rmaker.fewsites or cm.deltagetter) else \
+        _shared_grid(rmaker, mag_ratios)
+    nsrc = len(rmaker.sources)
+    source_ctxs = (rmaker.gen_ctxs(src) for src in rmaker.sources)
+    cell_ctxs = (cm.get_ctxs(cell, subset) for cell, subset, _, _ in cells)
+    for s, ctxs in enumerate(itertools.chain(source_ctxs, cell_ctxs)):
+        if s in masks:
+            ctxs = _grid_ctxs(ctxs, masks[s], False, cm.cfactor)
+        elif s >= nsrc:
+            mask = cells[s - nsrc][2]
+            ctxs = _grid_ctxs(ctxs, mask, True, cm.cfactor)
+        ctxs = list(ctxs)
         rmaker.rupdata = []  # the contexts are kept in ctxs
-        nctxs.append(sum(len(ctx) for ctx in ctxs))
+        count = sum(len(ctx) for ctx in ctxs)
+        if s < nsrc:
+            nctxs.append(count)
+        else:
+            nctxs[cells[s - nsrc][3]] += count
         # the ruptures of the variants, kept only with few sites as in gen_ctxs
         if cm.oq.keep_rupdata and rmaker.fewsites:
             _keep_rups(ctxs, [mr[s] for mr in mag_ratios], rups, ratios)

@@ -15,6 +15,7 @@
 #
 # You should have received a copy of the GNU Affero General Public License
 # along with OpenQuake. If not, see <http://www.gnu.org/licenses/>.
+import copy
 import unittest
 import numpy
 from openquake.baselib.general import DictArray
@@ -54,13 +55,6 @@ def make_source(max_mag):
 
 
 class MakeResultsTestCase(unittest.TestCase):
-    def test_gridded_uncertainty_variants_are_not_shared(self):
-        src = make_source(7.1)
-        for kind in (b'A', b'M'):
-            src.grid_variant = kind
-            with self.assertRaisesRegex(ValueError, 'gridded uncertainty'):
-                make_results([[src], [src]], [], None)
-
     # the MFD variants of a source computed together by make_results must
     # give the same results as the variants computed one at a time, also
     # when the source filter discards the source in some variants only
@@ -88,3 +82,39 @@ class MakeResultsTestCase(unittest.TestCase):
         # the discarded variant has no contribution, the other one has
         self.assertEqual(together[0]['rmap'].array.max(), 0.)
         self.assertGreater(together[1]['rmap'].array.max(), 0.)
+
+    def test_fixed_centroid_for_shared_variants(self):
+        loc = Point(0., 0.)
+        sites = SiteCollection([
+            Site(loc.point_at(distance, 0., 270.), vs30=800.,
+                 vs30measured=True, z1pt0=31., z2pt5=1.)
+            for distance in (10, 30, 50, 70, 90, 110, 125, 150,
+                             175, 193, 199, 205, 230)])
+        params = dict(imtls=DictArray({'PGA': [.001, .005, .01, .05]}),
+                      maximum_distance=IntegrationDistance.new('200'),
+                      investigation_time=1., ps_grid_spacing=30.,
+                      pointsource_distance={'default': 80.})
+        points = [make_source(5.5), make_source(5.5)]
+        for i, point in enumerate(points):
+            point.source_id = f'parent.{i}'
+            point.location = Point(.025 + .04 * i, .025 + .04 * i)
+            point.shared_grid = True
+        swapped = copy.deepcopy(points)
+        points[1].scaling_rate = swapped[0].scaling_rate = 3.
+        groups = [points, swapped]
+        cmakers = [ContextMaker('*', [CauzziEtAl2014()], params)
+                   for _ in groups]
+        gridded = numpy.array([dic['rmap'].array for dic in
+                              make_results(groups, cmakers, sites)])
+        self.assertGreater(cmakers[0].cfactor[2], 0)
+        self.assertGreater(cmakers[0].cfactor[4], cmakers[0].cfactor[2])
+        for point in points + swapped:
+            point.shared_grid = False
+        ref = numpy.array([dic['rmap'].array for dic in
+                          make_results(groups, cmakers, sites)])
+        # Swapping the rates changes the point contributions, while the
+        # total rate at the fixed centroid stays the same.
+        numpy.testing.assert_allclose(gridded[0, 5], gridded[1, 5], rtol=1e-8)
+        self.assertGreater(abs(ref[0, 5] - ref[1, 5]).max(), 0.)
+        numpy.testing.assert_array_equal(gridded[:, :4], ref[:, :4])
+        numpy.testing.assert_array_equal(gridded[:, 9:], ref[:, 9:])

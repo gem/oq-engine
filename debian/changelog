@@ -23,9 +23,11 @@
 
   [Michele Simionato]
   * Preserve in-range ruptures in gridded cells with mixed geometries.
-  * Grid area and multipoint sources after applying logic-tree uncertainties.
-    Keep the original point locations near the maximum-distance cutoff.
-    Calculate gridded variants independently to preserve their rates.
+  * Grid independently calculated variants of area and multipoint sources
+    after applying logic-tree uncertainties. Keep the original point
+    locations near the maximum-distance cutoff.
+  * For shared multipoint variants, use fixed grid centroids and sum the
+    rates of each variant at distant sites inside the integration cutoff.
   * Support mixed supported Vs30 values in SiMidorikawa1999
   * Fix MacedoEtAl2019 handling of unavailable base sigma components
   * Fix SgobbaEtAl2020 cluster selection for mixed rupture batches
