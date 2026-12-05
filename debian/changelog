@@ -2,6 +2,12 @@
   * Faster classical calculations with many GMPEs, like the CEUS model of
     USA: the contexts are passed to the GMPEs in batches of 16 MB, and the
     GMPEs are called on chunks with at most 64 MB of mean_stds
+  * Fixed the investigation time counted twice in the occurrence rates
+    of multi-fault sources with infer_occur_rates = true
+
+  [Yen-Shin Chen]
+  * Added the distributed fault displacement model of Takao et al. (2016)
+    as Takao2016SecondaryFD in probabilistic fault displacement (PFD)
 
   [Michele Simionato]
   * Better load balancing of the classical calculator: the tasks submitted

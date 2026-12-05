@@ -123,7 +123,9 @@ class ImpactModeTestCase(django.test.TransactionTestCase):
         url = f'{prefix}%s' % path
         resp = cls.c.get(url, data, HTTP_HOST='testserver')
         if not resp.status_code == expected_status_code:
-            if resp.streaming:
+            # the client may be the Django test client or WebuiClient,
+            # whose requests responses have no streaming attribute
+            if getattr(resp, 'streaming', False):
                 content = b"".join(resp.streaming_content)
             else:
                 content = resp.content
@@ -633,6 +635,18 @@ class ImpactModeTestCase(django.test.TransactionTestCase):
         data = dict(usgs_id=usgs_id, shakemap_version=shakemap_id,
                     maximum_distance='100', make_impact_reports=True)
         self.impact_run_then_remove('impact_run_with_shakemap', data)
+
+    def test_exposure_by_lse_invalid_parameters(self):
+        # the parameters are validated before looking for the job, so a
+        # job that does not exist is enough
+        url = '999999999/exposure_by_lse'
+        self.get(url, expected_status_code=400, secondary_peril='flood')
+        self.get(url, expected_status_code=400,
+                 secondary_peril='landslide', discard_empty='maybe')
+        # true/false are accepted, like 1/0 (the job is not found)
+        for flag in ['true', 'false', '1', '0']:
+            self.get(url, expected_status_code=404,
+                     secondary_peril='landslide', discard_empty=flag)
 
     def test_level_1_maximum_distance_too_large(self):
         self.set_user_level_and_remove_groups(1)
