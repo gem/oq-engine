@@ -1203,7 +1203,14 @@ class ClassicalCalculator(base.HazardCalculator):
                         allargs.append(([grp_key], tgetter, cmaker,
                                         task_ts2gids, bset_values, ds,
                                         False))
-                        weights.append(w / len(tilegetters))
+                        # each tile of a multifault group rebuilds the
+                        # ruptures of the whole group (see _execute), so
+                        # its weight is not divided by the tiles: the
+                        # multifault tiles are the slowest, and must start
+                        # first (the weights only decide the order)
+                        grp = self.csm.src_groups[int(grp_key.split('-')[0])]
+                        ntiles = 1 if grp.multifault else len(tilegetters)
+                        weights.append(w / ntiles)
             maxtiles = max(maxtiles, len(tilegetters))
         allargs = _heaviest_first_with_tail(allargs, weights)
         # the arrays of rates are stored by the tasks, see baseclassical
