@@ -42,6 +42,13 @@ from openquake.hazardlib.contexts import (
 # rows missing in the variant), see make_results
 VARIANT_DT = numpy.dtype([('gid', U32), ('start', numpy.int64),
                           ('stop', numpy.int64), ('ratios', vfloat32)])
+# the contexts of the sources are accumulated in batches of this size, so
+# that the GMPEs are called on many rows per magnitude: with 62 GMPEs (CEUS
+# of USA) the old batches gave ~550 rows per call and computing mean_std
+# was 3-4 times slower; 16 MB is as fast as 32 MB, since the rows per call
+# are then limited by the chunks of gen_poes, and it halves the memory of
+# the copies made by concat
+MAX_BATCH_BYTES = 16 * TWO20
 
 
 class RmapMaker(object):
@@ -78,8 +85,6 @@ class RmapMaker(object):
             tom = getattr(self.sources[0], 'temporal_occurrence_model',
                           PoissonTOM(self.cmaker.investigation_time))
         self.cmaker.tom = self.tom = tom
-        M, G = len(self.cmaker.imtls), len(self.cmaker.gsims)
-        self.maxsize = 8 * TWO20 // (M*G)  # crucial for a fast get_mean_stds
 
     def count_bytes(self, ctxs):
         # # usuful for debugging memory issues
@@ -126,7 +131,7 @@ class RmapMaker(object):
         # sources with the same ID
         cm = self.cmaker
         allctxs = []
-        ctxlen = 0
+        nbytes = 0
         source_nctxs = []
         t0 = time.time()
         sids = self.srcfilter.sitecol.sids
@@ -137,14 +142,14 @@ class RmapMaker(object):
         for src in self.sources:
             nctxs = 0
             for ctx in self.gen_ctxs(src):
-                ctxlen += len(ctx)
+                nbytes += ctx.nbytes
                 nctxs += len(ctx)
                 allctxs.append(ctx)
-                if ctxlen > self.maxsize:
+                if nbytes > MAX_BATCH_BYTES:
                     ctxt = concat(allctxs)  # at most a few dozens of MB
                     cm.update(pnemap, ctxt)
                     allctxs.clear()
-                    ctxlen = 0
+                    nbytes = 0
             source_nctxs.append(nctxs)
         if allctxs:
             # all sources have the same tom by construction
@@ -414,7 +419,7 @@ def _process_sources(rmaker, mag_ratios, pnemaps, rups, ratios):
     cm = rmaker.cmaker
     tspan = rmaker.tom.time_span
     nctxs = []
-    chunk, sidxs, nrows = [], [], 0
+    chunk, sidxs, nbytes = [], [], 0
     rmaker.rupdata = []  # used by gen_ctxs with few sites
     for s, src in enumerate(rmaker.sources):
         ctxs = list(rmaker.gen_ctxs(src))
@@ -426,10 +431,10 @@ def _process_sources(rmaker, mag_ratios, pnemaps, rups, ratios):
         for ctx in ctxs:
             chunk.append(ctx)
             sidxs.append(numpy.full(len(ctx), s))
-            nrows += len(ctx)
-        if nrows > rmaker.maxsize:
+            nbytes += ctx.nbytes
+        if nbytes > MAX_BATCH_BYTES:
             update_variants(cm, pnemaps, mag_ratios, tspan, chunk, sidxs)
-            chunk, sidxs, nrows = [], [], 0
+            chunk, sidxs, nbytes = [], [], 0
     if chunk:
         update_variants(cm, pnemaps, mag_ratios, tspan, chunk, sidxs)
     return nctxs
