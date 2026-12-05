@@ -200,7 +200,7 @@ jobs:
           pip3 install -U pip wheel setuptools
           #
           echo "branch to test: ${BRANCH}"
-          python install.py --opt-deps test,aelo devel
+          python install.py --opt-deps test devel
       - name: Hazardlib tests
         run: |
           set -e
@@ -247,7 +247,7 @@ jobs:
           pip3 install -U pip wheel setuptools
           #
           echo "branch to test: ${BRANCH}"
-          python install.py --opt-deps test,aelo devel
+          python install.py --opt-deps test devel
       - name: Server 'PUBLIC' mode tests
         run: |
           source ~/openquake/bin/activate
@@ -296,7 +296,7 @@ jobs:
           pip3 install -U pip wheel setuptools
           #
           echo "branch to test: ${BRANCH}"
-          python install.py --opt-deps test,aelo devel
+          python install.py --opt-deps test devel
       - name: Server 'READ_ONLY' mode tests
         run: |
           source ~/openquake/bin/activate
