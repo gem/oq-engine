@@ -27,11 +27,7 @@ from concurrent.futures import ProcessPoolExecutor
 import psutil
 from openquake.baselib import (
     DotDict, zeromq as z, general, performance, parallel, config, sap)
-try:
-    from setproctitle import setproctitle
-except ImportError:
-    def setproctitle(title):
-        "Do nothing"
+from setproctitle import setproctitle
 
 UTC = timezone.utc
 

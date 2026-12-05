@@ -25,7 +25,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04]
-        python-version: ["3.13"]
+        python-version: ["3.13", "3.14"]
     env:
       GITHUB_HEAD_REF: ${{ github.head_ref }}
       FROM_FORK: ${{ github.event.pull_request.head.repo.fork }}
@@ -40,15 +40,14 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           if [[ $FROM_FORK == "true" ]]; then
-            python install.py devel --from_fork
+            python install.py devel --extras aelo --from_fork
           else
-            python install.py devel
+            python install.py devel --extras aelo
           fi
       - name: Calculators tests
         run: |
           set -e
           source ~/openquake/bin/activate
-          pip install -r requirements-aelo-py-linux64.txt
           oq engine --upgrade-db
           pytest --doctest-modules -x --disable-warnings --color=yes --durations=10 openquake/calculators
 
@@ -58,7 +57,7 @@ jobs:
     strategy:
       matrix:
         os: [ubuntu-24.04]
-        python-version: ["3.12"]
+        python-version: ["3.13", "3.14"]
     env:
       GITHUB_HEAD_REF: ${{ github.head_ref }}
       FROM_FORK: ${{ github.event.pull_request.head.repo.fork }}
@@ -73,16 +72,15 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           if [[ $FROM_FORK == "true" ]]; then
-            python install.py devel --from_fork
+            python install.py devel --extras aelo --from_fork
           else
-            python install.py devel
+            python install.py devel --extras aelo
           fi
       - name: Hazardlib tests
         run: |
           set -e
           source ~/openquake/bin/activate
           pip install pytest flake8 ruff
-          pip install -r requirements-aelo-py-linux64.txt
           oq engine --upgrade-db
           ruff check openquake
           curl https://downloads.openquake.org/test_data/exposure.hdf5 -o openquake/qa_tests_data/mosaic/exposure.hdf5
@@ -96,7 +94,7 @@ jobs:
     strategy:
       matrix:
         os: [ubuntu-24.04]
-        python-version: ["3.11"]
+        python-version: ["3.13", "3.14"]
     env:
       GITHUB_HEAD_REF: ${{ github.head_ref }}
       FROM_FORK: ${{ github.event.pull_request.head.repo.fork }}
@@ -111,18 +109,17 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           if [[ $FROM_FORK == "true" ]]; then
-            python install.py devel --from_fork
+            python install.py devel --extras aelo,impact --from_fork
           else
-            python install.py devel
+            python install.py devel --extras aelo,impact
           fi
       - name: Server tests
         run: |
           set -x
           source ~/openquake/bin/activate
+          PY_VER=$(echo "${{ matrix.python-version }}" | tr -d '.')
           oq engine --upgrade-db
           pip install https://wheelhouse.openquake.org/unified/pytest_django-4.9.0-py3-none-any.whl
-          pip install -r requirements-aelo-py-linux64.txt
-          pip install -r requirements-impact-py311-linux64.txt
           OQ_APPLICATION_MODE=PUBLIC pytest -vx openquake/server/tests/test_public_mode.py
           OQ_APPLICATION_MODE=RESTRICTED pytest -vx openquake/server/tests/test_restricted_mode.py
           OQ_APPLICATION_MODE=READ_ONLY pytest -vx openquake/server/tests/test_read_only_mode.py
@@ -140,7 +137,7 @@ jobs:
     strategy:
       matrix:
         os: [ubuntu-24.04]
-        python-version: ["3.11"]
+        python-version: ["3.13", "3.14"]
         browser: ['chromium', 'firefox']
     env:
       GITHUB_HEAD_REF: ${{ github.head_ref }}
@@ -156,16 +153,15 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           if [[ $FROM_FORK == "true" ]]; then
-            python install.py devel --from_fork
+            python install.py devel --extras impact --from_fork
           else
-            python install.py devel
+            python install.py devel --extras impact
           fi
       - name: Server tests
         run: |
           set -x
           source ~/openquake/bin/activate
           PY_VER=$(echo "${{ matrix.python-version }}" | tr -d '.')
-          pip install -r requirements-impact-py${PY_VER}-linux64.txt
           oq engine --upgrade-db
           pip install https://wheelhouse.openquake.org/unified/pytest_django-4.9.0-py3-none-any.whl
           pip install https://wheelhouse.openquake.org/unified/playwright-1.57.0-py3-none-manylinux1_x86_64.whl
@@ -217,6 +213,6 @@ jobs:
       engine_ref: ${{ github.event.pull_request.head.sha }}
       irmt_ref: master
       integration_only: true
-      python_versions: '["3.13"]'
+      python_versions: '["3.13", "3.14"]'
     permissions:
       contents: read

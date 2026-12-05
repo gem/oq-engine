@@ -19,9 +19,10 @@ jobs:
   webUI:
     runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-24.04]
-        python-version: ["3.11", "3.12", "3.13"]
+        python-version: ["3.13", "3.14"]
     steps:
       # This Checkout use git-ref keyword from dispatch
       - name: Clone Repository (Master)
@@ -45,12 +46,7 @@ jobs:
           pip3 install -U pip wheel setuptools
           #
           echo "branch to test: ${BRANCH}"
-          if [[ "$BRANCH" != "" ]]
-          then
-            python install.py devel
-          else
-            python install.py devel
-          fi
+          python install.py --opt-deps test devel
       - name: Actualize 'default' templates for email notifications
         run: |
           for file in /home/runner/work/oq-engine/oq-engine/openquake/server/templates/registration/*.default.tmpl; do
@@ -139,7 +135,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04]
-        python-version: ["3.11", "3.12", "3.13"]
+        python-version: ["3.13", "3.14"]
 
     steps:
       # This Checkout use git-ref keyword from dispatch
@@ -164,12 +160,7 @@ jobs:
           pip3 install -U pip wheel setuptools
           #
           echo "branch to test: ${BRANCH}"
-          if [[ "$BRANCH" != "" ]]
-          then
-            python install.py devel
-          else
-            python install.py devel
-          fi
+          python install.py --opt-deps test devel
       - name: Calculators hazard tests
         run: |
           set -e
@@ -182,9 +173,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     needs: engine
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-24.04]
-        python-version: ["3.11", "3.12", "3.13"]
+        python-version: ["3.13", "3.14"]
     steps:
       # This Checkout use git-ref keyword from dispatch
       - name: Clone Repository (Master)
@@ -208,18 +200,12 @@ jobs:
           pip3 install -U pip wheel setuptools
           #
           echo "branch to test: ${BRANCH}"
-          if [[ "$BRANCH" != "" ]]
-          then
-            python install.py devel
-          else
-            python install.py devel
-          fi
+          python install.py --opt-deps test devel
       - name: Hazardlib tests
         run: |
           set -e
           source ~/openquake/bin/activate
           curl https://downloads.openquake.org/test_data/exposure.hdf5 -o openquake/qa_tests_data/mosaic/exposure.hdf5
-          pip install pytest flake8 https://wheelhouse.openquake.org/unified/rtgmpy-1.0.1-py3-none-any.whl
           oq engine --upgrade-db
           pytest -k 'risk or damage or bcr' -x --doctest-modules --disable-warnings --color=yes --durations=5 openquake/calculators
           pytest -xs --doctest-modules --disable-warnings --color=yes --durations=8 openquake/{sep,risklib,commonlib,baselib,hazardlib}
@@ -230,9 +216,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     needs: webUI
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-24.04]
-        python-version: ["3.11", "3.12", "3.13"]
+        python-version: ["3.13", "3.14"]
     env:
       GITHUB_HEAD_REF: ${{ github.head_ref }}
       FROM_FORK: ${{ github.event.pull_request.head.repo.fork }}
@@ -260,36 +247,30 @@ jobs:
           pip3 install -U pip wheel setuptools
           #
           echo "branch to test: ${BRANCH}"
-          if [[ "$BRANCH" != "" ]]
-          then
-            python install.py devel
-          else
-            python install.py devel
-          fi
+          python install.py --opt-deps test devel
       - name: Server 'PUBLIC' mode tests
         run: |
           source ~/openquake/bin/activate
           curl -O https://downloads.openquake.org/test_data/exposure.hdf5
-          pip install https://wheelhouse.openquake.org/unified/rtgmpy-1.0.1-py3-none-any.whl
           oq engine --upgrade-db
           # Starting the webui here is not needed by test_public_mode,
           # but here we also want to check that the webui starts without errors
           oq webui start 127.0.0.1:8800 -s &
           echo "Waiting WEBUI up on port 8800...."
           while ! nc -z localhost 8800; do
-           sleep 5 # wait for 5 seconds before check again
+              sleep 5 # wait for 5 seconds before check again
           done
           pytest -xs --doctest-modules --disable-warnings --color=yes openquake/commands openquake/engine
-          pip install https://wheelhouse.openquake.org/unified/pytest_django-4.9.0-py3-none-any.whl
           pytest -v openquake/server/tests/test_public_mode.py
 
   server_read_only_mode:
     runs-on: ${{ matrix.os }}
     needs: webUI
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-24.04]
-        python-version: ["3.11", "3.12", "3.13"]
+        python-version: ["3.13", "3.14"]
     env:
       OQ_APPLICATION_MODE: READ_ONLY
     steps:
@@ -315,26 +296,21 @@ jobs:
           pip3 install -U pip wheel setuptools
           #
           echo "branch to test: ${BRANCH}"
-          if [[ "$BRANCH" != "" ]]
-          then
-            python install.py devel
-          else
-            python install.py devel
-          fi
+          python install.py --opt-deps test devel
       - name: Server 'READ_ONLY' mode tests
         run: |
           source ~/openquake/bin/activate
           oq engine --upgrade-db
-          pip install https://wheelhouse.openquake.org/unified/pytest_django-4.9.0-py3-none-any.whl
           pytest -v openquake/server/tests/test_read_only_mode.py
 
   server_aelo_mode:
     runs-on: ${{ matrix.os }}
     needs: webUI
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-24.04]
-        python-version: ["3.11", "3.12", "3.13"]
+        python-version: ["3.13", "3.14"]
     env:
       # We do not set OQ_APPLICATION_MODE: AELO here, but only after install.py
       OQ_CONFIG_FILE: openquake/server/tests/data/openquake.cfg
@@ -361,12 +337,7 @@ jobs:
           pip3 install -U pip wheel setuptools
           #
           echo "branch to test: ${BRANCH}"
-          if [[ "$BRANCH" != "" ]]
-          then
-            python install.py devel
-          else
-            python install.py devel
-          fi
+          python install.py --opt-deps test,aelo devel
       - name: Actualize 'aelo' templates for email notifications
         run: |
           for file in ./openquake/server/templates/registration/*.aelo.tmpl; do
@@ -375,23 +346,24 @@ jobs:
       - name: Server 'AELO' mode tests
         env:
           OQ_APPLICATION_MODE: AELO
+          GEM_WHEELS_URL: https://wheelhouse.openquake.org/gem261118/
+
         run: |
           source ~/openquake/bin/activate
-          python -m pip install -r requirements-aelo-py-linux64.txt
           oq engine --upgrade-db
           ./openquake/server/manage.py migrate
           ./openquake/server/manage.py loaddata openquake/server/fixtures/0001_cookie_consent_required_plus_hide_cookie_bar.json
           ./openquake/server/manage.py collectstatic --noinput
-          pip install https://wheelhouse.openquake.org/unified/pytest_django-4.9.0-py3-none-any.whl
           pytest -v openquake/server/tests/test_aelo_mode.py
 
   server_impact_mode:
     runs-on: ${{ matrix.os }}
     needs: webUI
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-24.04]
-        python-version: ["3.11", "3.12", "3.13"]
+        python-version: ["3.13", "3.14"]
     env:
       GITHUB_HEAD_REF: ${{ github.head_ref }}
       FROM_FORK: ${{ github.event.pull_request.head.repo.fork }}
@@ -414,21 +386,18 @@ jobs:
         env:
           BRANCH: ${{ github.event.inputs.git-ref }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GEM_WHEELS_URL: https://wheelhouse.openquake.org/gem261118/
+
         run: |
           export PIP_DEFAULT_TIMEOUT=100
           pip3 install -U pip wheel setuptools
           #
           echo "branch to test: ${BRANCH}"
-          if [[ "$BRANCH" != "" ]]
-          then
-            python install.py devel
-          else
-            python install.py devel
-          fi
+          python install.py --opt-deps test,impact devel
           source ~/openquake/bin/activate
           PY_VER=`echo py${{ matrix.python-version }} | tr -d .`
           echo $PY_VER
-          python -m pip install -r requirements-impact-$PY_VER-linux64.txt
+
       - name: Actualize 'impact' templates for email notifications
         run: |
           for file in ./openquake/server/templates/registration/*.impact.tmpl; do
@@ -452,5 +421,4 @@ jobs:
           oq engine --upgrade-db
           ./openquake/server/manage.py migrate
           touch ~/webui-access.log
-          pip install https://wheelhouse.openquake.org/unified/pytest_django-4.9.0-py3-none-any.whl
           pytest -v openquake/server/tests/test_impact_mode.py
