@@ -527,6 +527,16 @@ def _heaviest_first_with_tail(allargs, weights):
     return allargs
 
 
+# weight of the task of a tile of the block grp_key with weight w; each tile
+# of a multifault block rebuilds all the ruptures of the block (the tiles
+# are defined in SourceGroup.split_sg), so its weight is not divided by the
+# number of tiles: otherwise the multifault tiles, which are slow, would
+# look light and start last (the weights only decide the order of the tasks)
+def _tile_weight(src_groups, grp_key, w, ntiles):
+    grp = src_groups[int(grp_key.split('-')[0])]
+    return w if grp.multifault else w / ntiles
+
+
 def read_task_input(grp_keys, tilegetter, cmaker, dstore, monitor):
     """Read source groups and sites for a classical task."""
     cmaker.init_monitoring(monitor)
@@ -1203,14 +1213,8 @@ class ClassicalCalculator(base.HazardCalculator):
                         allargs.append(([grp_key], tgetter, cmaker,
                                         task_ts2gids, bset_values, ds,
                                         False))
-                        # each tile of a multifault group rebuilds the
-                        # ruptures of the whole group (see _execute), so
-                        # its weight is not divided by the tiles: the
-                        # multifault tiles are the slowest, and must start
-                        # first (the weights only decide the order)
-                        grp = self.csm.src_groups[int(grp_key.split('-')[0])]
-                        ntiles = 1 if grp.multifault else len(tilegetters)
-                        weights.append(w / ntiles)
+                        weights.append(_tile_weight(
+                            self.csm.src_groups, grp_key, w, len(tilegetters)))
             maxtiles = max(maxtiles, len(tilegetters))
         allargs = _heaviest_first_with_tail(allargs, weights)
         # the arrays of rates are stored by the tasks, see baseclassical
