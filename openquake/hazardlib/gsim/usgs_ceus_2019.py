@@ -380,14 +380,13 @@ class NGAEastUSGSGMPE(NGAEastGMPE):
         shared by the branches with the same options (see apply_adj)
         """
         [mag] = np.unique(np.round(ctx.mag, 2))
-        records = []
+        adj = {}  # term -> array of shape (M, N), see apply_adj
         for m, imt in enumerate(imts):
             u_adj, cstl = _get_adjs(self, ctx, imt)
             C_LIN = COEFFS_LINEAR[imt]
             C_F760 = COEFFS_F760[imt]
             C_NL = COEFFS_NONLINEAR[imt]
             f760 = _get_f760(C_F760, ctx.vs30, CONSTANTS)
-            f_lin = _get_fv(C_LIN, ctx.vs30, f760, CONSTANTS)
             # the epistemic stddev of the linear site amplification, as in
             # get_site_amplification_sigma, of which only the square is used
             f760_std = _get_f760(C_F760, ctx.vs30, CONSTANTS, is_stddev=True)
@@ -395,16 +394,27 @@ class NGAEastUSGSGMPE(NGAEastGMPE):
                 C_LIN, ctx.vs30, CONSTANTS) ** 2)
             mean_stds[1][m], mean_stds[2][m], mean_stds[3][m] = (
                 _get_stddevs(self.sigma_model, mag, ctx, imt))
-            records.append((imt, u_adj, cstl, f_lin, lin_std ** 2.,
-                            get_nonlinear_stddev(C_NL, ctx.vs30)))
-        return mag, records
+            # the adjustments are present in adj only if requested
+            terms = {'f_lin': _get_fv(C_LIN, ctx.vs30, f760, CONSTANTS),
+                     'lin_var': lin_std ** 2.,
+                     'sig_nl': get_nonlinear_stddev(C_NL, ctx.vs30)}
+            if u_adj is not None:
+                terms['u_adj'] = u_adj
+            if isinstance(cstl, dict):
+                terms['f_cpa'] = cstl['f_cpa']
+                terms['z_scale'] = cstl['z_scale']
+            for term, value in terms.items():
+                if term not in adj:
+                    adj[term] = np.zeros((len(imts), len(ctx)))
+                adj[term][m] = value
+        return adj
 
     def apply_adj(self, ctx: np.recarray, imts, mean_stds, adj):
         """
         Computes the mean values with the gmpe_table of this branch, using
         the terms computed by compute_adj
         """
-        mag, records = adj
+        [mag] = np.unique(np.round(ctx.mag, 2))
         # the rock PGA of this table, without the bias adjustments, which
         # depend on the IMT (see get_mean_amp)
         if PGA in self.DEFINED_FOR_INTENSITY_MEASURE_TYPES:
@@ -412,17 +422,20 @@ class NGAEastUSGSGMPE(NGAEastGMPE):
         else:
             rock_imt = SA(0.01)
         pga_hr = get_hard_rock_mean(self, mag, ctx, rock_imt)
-        for m, rec in enumerate(records):
-            imt, u_adj, cstl, f_lin, lin_var, sig_nl = rec
+        us23 = 'u_adj' in adj or 'f_cpa' in adj
+        for m, imt in enumerate(imts):
+            u_adj = adj['u_adj'][m] if 'u_adj' in adj else None
+            f_lin = adj['f_lin'][m]
+            lin_var = adj['lin_var'][m]
+            sig_nl = adj['sig_nl'][m]
             # NB: pga_hr is never modified in place
             pga_r = pga_hr
-            if isinstance(u_adj, np.ndarray):
+            if u_adj is not None:
                 pga_r = pga_hr + u_adj
-            us23 = isinstance(cstl, dict) or isinstance(u_adj, np.ndarray)
             C_NL = COEFFS_NONLINEAR[imt]
             if imt.string != "PGA":
                 mean = get_hard_rock_mean(self, mag, ctx, imt)
-                if isinstance(u_adj, np.ndarray):
+                if u_adj is not None:
                     mean += u_adj
             else:
                 mean = np.copy(pga_r)
@@ -430,13 +443,13 @@ class NGAEastUSGSGMPE(NGAEastGMPE):
             f_nl, _ = get_fnl(C_NL, np.exp(pga_r), ctx.vs30,
                               get_period(imt), us23)
             mean += f_lin + f_nl
-            if (isinstance(cstl, dict) and
-                    isinstance(cstl['f_cpa'], np.ndarray)):
+            if 'f_cpa' in adj:
                 # Chapman and Guo (2021) adjustment, as in get_mean_amp
                 vs_cg21 = np.full(len(ctx.vs30), 1000.)
                 amp_cpa = get_site_amplification(
                     self, imt, np.exp(pga_r), vs_cg21)
-                cpa_term = cstl['f_cpa'] - amp_cpa * cstl['z_scale']
+                cpa_term = (adj['f_cpa'][m] -
+                            amp_cpa * adj['z_scale'][m])
             else:
                 cpa_term = np.full(len(ctx.vs30), 0.)  # turn off adjustment
             # Get collapsed amplification model for -sigma, 0, +sigma
