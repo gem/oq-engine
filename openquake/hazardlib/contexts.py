@@ -1697,7 +1697,8 @@ class ContextMaker(object):
                 for poe, sidx in zip(poes, pmap.sidx[ctxt.sids]):
                     pmap.array[sidx] *= 1. - poe
             else:
-                pmap.update_indep(poes, ctxt, self.tom.time_span)
+                with self.upd_mon:
+                    pmap.update_indep(poes, ctxt, self.tom.time_span)
 
     def _gsim_groups(self):
         # group the gsims requiring the same rupture parameters and
@@ -1722,9 +1723,11 @@ class ContextMaker(object):
             after += len(cctx) * len(gidxs) / G
             cm = self.copy(gsims=[self.gsims[g] for g in gidxs])
             for poes, _mea, _sig, _tau, ctxt in cm.gen_poes(cctx, F32):
-                for k, g in enumerate(gidxs):
-                    pmap.update_indep(poes[:, :, k:k+1], ctxt,
-                                      self.tom.time_span, gslc=slice(g, g+1))
+                with self.upd_mon:
+                    for k, g in enumerate(gidxs):
+                        pmap.update_indep(poes[:, :, k:k+1], ctxt,
+                                          self.tom.time_span,
+                                          gslc=slice(g, g+1))
         self.cfactor[0] = after0 + after
         self.cfactor[1] += len(ctx) - after  # removed by collapsing
 
