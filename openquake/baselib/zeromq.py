@@ -19,20 +19,27 @@
 Here is the simplest client-server you can build with zeromq:
 
 # client
-with Socket('tcp://0.0.0.0:8000', zmq.REQ, 'connect') as sock:
+with Socket('tcp://127.0.0.1:8000', zmq.REQ, 'connect') as sock:
     for char in 'abc':
         sock.send(char)
 
 # server
-with Socket('tcp://0.0.0.0:8000', zmq.REP, 'bind') as sock:
+with Socket('tcp://127.0.0.1:8000', zmq.REP, 'bind') as sock:
     for msg in sock:
         print(msg)
         sock.send('ok')  # mandatory!
 """
+import os
 import re
 import zmq
 import time
+import hmac
+import pickle
+import hashlib
 import logging
+from concurrent.futures import ThreadPoolExecutor
+
+from openquake.baselib import config
 
 context = zmq.Context()
 
@@ -44,9 +51,68 @@ SOCKTYPE = {zmq.REQ: 'REQ', zmq.REP: 'REP',
             zmq.PUSH: 'PUSH', zmq.PULL: 'PULL',
             zmq.ROUTER: 'ROUTER', zmq.DEALER: 'DEALER'}
 
+# placeholder key shipped in the old openquake.cfg files: since it is
+# published, it is forbidden and treated as no key
+FORBID_KEY = 'changeme'
+
+# size of the chunks of a message hashed in parallel by _mac
+MAC_CHUNK = 4 * 2 ** 20
+_POOL = {}  # keys 'pid' and 'pool', see _get_pool
+
 
 class TimeoutError(RuntimeError):
     pass
+
+
+class BadSignature(RuntimeError):
+    pass
+
+
+def get_zmq_key(environ=os.environ):
+    """
+    :returns:
+        the HMAC key derived from the authkey (same precedence as the
+        internal API) or None if no key is set or it is the FORBID_KEY
+    """
+    key = environ.get('OQ_API_KEY') or config.webapi.get('authkey') or ''
+    if not key or key == FORBID_KEY:
+        return None
+    return hmac.digest(key.encode(), b'oq-zmq', 'sha256')
+
+
+def is_loopback(end_point):
+    # host part of tcp://host:port or tcp://host:min-max
+    host = end_point.split('://', 1)[1].rsplit(':', 1)[0]
+    return host == '127.0.0.1'
+
+
+def _sha256(part):
+    # SHA-256 digest of a chunk of bytes
+    return hashlib.sha256(part).digest()
+
+
+def _get_pool():
+    # thread pool for hashing, recreated after a fork
+    pid = os.getpid()
+    if _POOL.get('pid') != pid:
+        _POOL['pid'] = pid
+        _POOL['pool'] = ThreadPoolExecutor(min(8, os.cpu_count() or 1))
+    return _POOL['pool']
+
+
+def _mac(key, pik):
+    # HMAC-SHA256 of the length and of the SHA-256 digests of the 4 MB
+    # chunks of a pickled message (32 bytes); the chunks of big messages
+    # are hashed in parallel threads, since hashlib releases the GIL: a
+    # plain HMAC of the whole message would halve the throughput
+    view = memoryview(pik)
+    parts = [view[i:i + MAC_CHUNK] for i in range(0, len(view), MAC_CHUNK)]
+    if len(parts) > 1:
+        digests = _get_pool().map(_sha256, parts)
+    else:
+        digests = map(_sha256, parts)
+    head = len(view).to_bytes(8, 'little')
+    return hmac.digest(key, head + b''.join(digests), 'sha256')
 
 
 def bind(end_point, socket_type):
@@ -97,6 +163,9 @@ class Socket(object):
     :param mode: default 'bind', accepts also 'connect'
     :param timeout: default 30s, used when polling the underlying socket
     :param starmap: associated Starmap (the regular case) or None
+
+    If the authkey is set, the messages are signed (see get_zmq_key); a
+    key is mandatory for end points which are not on 127.0.0.1.
     """
     # NB: the timeout has to be large since starting a workerpool can be
     # slow due to numba compiling everything, so you have to wait
@@ -112,9 +181,15 @@ class Socket(object):
         self.timeout = timeout * 1000  # milliseconds
         self.starmap = starmap
         self.running = False
+        self.key = get_zmq_key()  # None means unsigned messages
 
     def __enter__(self):
         """Instantiate the underlying zmq socket"""
+        # unsigned messages are unpickled without any check, so they
+        # are accepted only on the local machine
+        if self.key is None and not is_loopback(self.end_point):
+            raise ValueError('Set the authkey in openquake.cfg to use %s'
+                             % self.end_point)
         # first check if the end_point ends in :<min_port>-<max_port>
         port_range = re.search(r':(\d+)-(\d+)$', self.end_point)
         if port_range:
@@ -168,7 +243,14 @@ class Socket(object):
             try:
                 got_something = self.zsocket.poll(self.timeout)
                 if got_something:
-                    res = self.zsocket.recv_pyobj()
+                    try:
+                        res = self._recv_obj()
+                    except BadSignature as exc:
+                        logging.warning('Rejected a message: %s', exc)
+                        if self.socket_type == zmq.REP:
+                            # a REP socket must reply before receiving
+                            self.zsocket.send_multipart([b'', b''])
+                        continue
                     t_last = time.monotonic()
                     yield res
                 else:
@@ -192,7 +274,7 @@ class Socket(object):
             the Python object to send
         """
         try:
-            self.zsocket.send_pyobj(obj)
+            self._send_obj(obj)
         except Exception as exc:
             # usual for objects bigger than 4 GB
             raise exc.__class__('%s: %r' % (exc, obj))
@@ -202,7 +284,29 @@ class Socket(object):
             if not ok:
                 raise TimeoutError('While sending %r to %s' %
                                    (obj, self.end_point))
+            return self._recv_obj()
+
+    def _send_obj(self, obj):
+        # unsigned: plain pickle; signed: the MAC is sent before the pickle
+        if self.key is None:
+            self.zsocket.send_pyobj(obj)
+        else:
+            pik = pickle.dumps(obj, pickle.HIGHEST_PROTOCOL)
+            self.zsocket.send_multipart([_mac(self.key, pik), pik])
+
+    def _recv_obj(self):
+        # if signed, the MAC is checked before unpickling anything
+        if self.key is None:
             return self.zsocket.recv_pyobj()
+        # copy=False avoids copying big messages; buffer is a memoryview
+        frames = self.zsocket.recv_multipart(copy=False)
+        if len(frames) != 2:
+            raise BadSignature('%d frames from %s' % (
+                len(frames), self.end_point))
+        mac, pik = frames[0].bytes, frames[1].buffer
+        if not hmac.compare_digest(mac, _mac(self.key, pik)):
+            raise BadSignature('wrong MAC from %s' % self.end_point)
+        return pickle.loads(pik)
 
     def __repr__(self):
         return '<%s %s %s>' % (self.__class__.__name__,

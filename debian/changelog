@@ -1,4 +1,6 @@
   [Michele Simionato]
+  * Signed the zmq messages with a key derived from the authkey and
+    required the authkey for zmq sockets not bound to 127.0.0.1
   * Fixed the investigation time counted twice in the occurrence rates
     of multi-fault sources with infer_occur_rates = true
 
