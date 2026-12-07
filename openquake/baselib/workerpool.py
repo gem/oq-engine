@@ -19,14 +19,18 @@ import os
 import sys
 import time
 import socket
+import pickle
 import signal
+import shutil
 import getpass
+import functools
 import subprocess
 from datetime import timezone
 from concurrent.futures import ProcessPoolExecutor
 import psutil
 from openquake.baselib import (
-    DotDict, zeromq as z, general, performance, parallel, config, sap)
+    DotDict, zeromq as z, general, performance, parallel, config, sap,
+    get_datadir)
 try:
     from setproctitle import setproctitle
 except ImportError:
@@ -206,17 +210,22 @@ class WorkerMaster(object):
         Start the workers, run a debug job, print some info and stop
         """
         self.start()
+        fname = parallel.throwaway_fname()
+        objdir = parallel.new_objdir(fname, 'zmq-debug')
         try:
             mon = performance.Monitor(
                 'zmq-debug', database_host=config.server.host)
             mon.inject = True
+            mon.objdir = objdir
             rec_host = (config.server.receiver_host or config.server.host
                         or '127.0.0.1')
             receiver = 'tcp://%s:%s' % (
                 rec_host, config.server.receiver_ports)
             ntasks = len(self.host_cores) * 2
             task_no = 0
-            with z.Socket(receiver, z.zmq.PULL, 'bind') as pull:
+            decoder = functools.partial(parallel.read_pik, objdir)
+            with z.Socket(receiver, z.zmq.PULL, 'bind',
+                          decoder=decoder) as pull:
                 mon.backurl = 'tcp://%s:%s' % (rec_host, pull.port)
                 for host, port, _ in self.host_cores:
                     url = 'tcp://%s:%s' % (host, port)
@@ -224,12 +233,15 @@ class WorkerMaster(object):
                     with z.Socket(url, z.zmq.REQ, 'connect') as sock:
                         for i in range(2):
                             msg = 'executing task #%d' % task_no
-                            sock.send((debug_task, (msg,), task_no, mon))
+                            task = (debug_task, (msg,), task_no, mon)
+                            sock.send(['task', parallel.write_pik(
+                                objdir, task)])
                             task_no += 1
                 results = list(get_results(pull, ntasks))
                 print(f'{results=}')
         finally:
             self.stop()
+            shutil.rmtree(fname[:-5], ignore_errors=True)
         return 'debugged'
 
 
@@ -249,6 +261,24 @@ def debug_task(msg, mon):
     print(socket.gethostname(), msg)
     # while True: pass
     return mon.task_no
+
+
+# the tasks are pickle files in the object directories of the data directory,
+# i.e. <datadir>/calc_*/<name>_<uuid>/<uuid>.pik; the name comes from the
+# socket, so only this layout is accepted, and the file is removed after use
+def _read_task(path):
+    root = os.path.realpath(get_datadir())
+    parts = []
+    if isinstance(path, str) and os.path.isabs(path):
+        parts = os.path.relpath(os.path.realpath(path), root).split(os.sep)
+    if (len(parts) != 3 or not parts[0].startswith('calc_') or
+            not parts[2].endswith('.pik')):
+        raise ValueError('invalid task file: %r' % (path,))
+    real = os.path.realpath(path)
+    with open(real, 'rb') as f:
+        task = pickle.load(f)
+    os.remove(real)
+    return task
 
 
 class WorkerPool(object):
@@ -323,9 +353,10 @@ class WorkerPool(object):
                     elif cmd == 'memory_gb':
                         ctrlsock.send(performance.memory_gb(
                             self.pool._processes))
-                    elif isinstance(cmd, tuple):
-                        _func, _args, taskno, mon = cmd
-                        fut = self.pool.submit(parallel.safely_call, *cmd)
+                    elif isinstance(cmd, list) and cmd[0] == 'task':
+                        task = _read_task(cmd[1])
+                        _func, _args, taskno, mon = task
+                        fut = self.pool.submit(parallel.safely_call, *task)
                         fut.task_id = f'{mon.calc_id}-{taskno}'
                         self.futures.add(fut)
                         fut.add_done_callback(self.futures.discard)
