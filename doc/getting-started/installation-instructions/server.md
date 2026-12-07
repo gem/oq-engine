@@ -265,7 +265,7 @@ systemctl status  openquake-webui.service
 Please refer to the nginx installation istructions for your operating system.
 
 *nginx* must be configured to act as a reverse proxy for *gunicorn* and to provide static
-content (see [documentation](https://docs.gunicorn.org/en/stable/deploy.html)).
+content (see [documentation](https://gunicorn.org/deploy/)).
 
 When the reverse proxy is configured, add the following to `openquake/server/local_settings.py`:
 ```python
