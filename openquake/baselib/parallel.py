@@ -339,6 +339,7 @@ def processpool_submit(self, func, args, monitor):
         safely_call, func, args, self.task_no, monitor)
 
 
+# Task pickles are sent as files only in zmq and slurm modes.
 @submit.add('zmq', 'slurm')
 def zmq_submit(self, func, args, monitor):
     idx = self.task_no % len(host_cores)
