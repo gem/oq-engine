@@ -33,6 +33,7 @@ def count(arr):
 
 class SocketTestCase(unittest.TestCase):
     def test_pickle_is_not_loaded(self):
+        # A non-JSON pickle sent over the socket must not execute on receipt.
         tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp)
         marker = os.path.join(tmp, 'marker')
@@ -63,6 +64,7 @@ class ReadPikTestCase(unittest.TestCase):
         self.assertFalse(os.path.exists(path))
 
     def test_outside_is_rejected(self):
+        # A result path must resolve to a file directly inside this objdir.
         path = parallel.write_pik(self.other, 1)
         link = os.path.join(self.objdir, 'link.pik')
         os.symlink(path, link)

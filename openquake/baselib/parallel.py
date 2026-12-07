@@ -1123,6 +1123,7 @@ class Starmap(object):
         for name, shr in self._shared.items():
             logging.debug('Unlinking %s', name)
             shr.unlink()
+        self._shared.clear()
 
     # called by the zmq Socket
     def check_tasks_alive(self):
