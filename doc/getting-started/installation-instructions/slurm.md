@@ -57,6 +57,22 @@ must be located on a filesystem accessible to all machines of the cluster.
 We suggest to periodically purge old calculations, once the results have
 been exported.
 
+## Shared directory and network
+
+The compute nodes must be able to write to the `shared_dir`: each node
+appends its hostname to the file `calc_<id>/hostcores` in the `oqdata`
+directory of the calculation, and the master reads that file to find the
+nodes to use. The `shared_dir` must therefore be mounted read-write on all
+the nodes, unlike the read-only mounts recommended for the ZeroMQ workers
+in the [cluster page](cluster.md).
+
+The nodes exchange Python pickles over ZeroMQ: anyone who can connect to
+port 1909 on the compute nodes, or to the receiver ports of the master
+(1912-1930 by default), can run code on the nodes or on the master. The
+nodes must be isolated from the external network, using a firewall or a
+dedicated internal network, as described in the [cluster page](cluster.md).
+All the nodes must run the same release of the engine, i.e. the same module.
+
 ## Installing on HPC
 
 This section is for the administrators of the HPC cluster.
@@ -113,5 +129,5 @@ submit_cmd = sbatch --account=myaccount oq run
 [directory]
 shared_dir = /home
 ```
-Jobs are serialized: each user will have at most one job running at a time. Each user will have its own database located in
-`<shared_dir>/<username>/oqdata/db.sqlite3`. The database will be created automatically the first time the user runs a calculation, or manually with the command `oq engine --upgrade-db`.
+Jobs are serialized: each user will have at most one job running at a time. Each user has its own database, by default `~/oqdata/db.sqlite3` (the
+`dbfile` key of the `[server]` section of `openquake.cfg`). The database will be created automatically the first time the user runs a calculation, or manually with the command `oq engine --upgrade-db`.
