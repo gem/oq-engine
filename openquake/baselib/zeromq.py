@@ -97,11 +97,16 @@ class Socket(object):
     :param mode: default 'bind', accepts also 'connect'
     :param timeout: default 30s, used when polling the underlying socket
     :param starmap: associated Starmap (the regular case) or None
+    :param decoder: a function turning the JSON message received into
+        the object to yield, if None the message is yielded as it is
+
+    Only JSON messages cross the socket: the objects are pickled into files
+    by the sender, see parallel.write_pik, and their names are sent.
     """
     # NB: the timeout has to be large since starting a workerpool can be
     # slow due to numba compiling everything, so you have to wait
     def __init__(self, end_point, socket_type, mode, timeout=30,
-                 starmap=None):
+                 starmap=None, decoder=None):
         assert socket_type in (zmq.REP, zmq.REQ, zmq.PULL, zmq.PUSH)
         assert mode in ('bind', 'connect'), mode
         if mode == 'bind':
@@ -111,6 +116,7 @@ class Socket(object):
         self.mode = mode
         self.timeout = timeout * 1000  # milliseconds
         self.starmap = starmap
+        self.decoder = decoder
         self.running = False
 
     def __enter__(self):
@@ -168,7 +174,16 @@ class Socket(object):
             try:
                 got_something = self.zsocket.poll(self.timeout)
                 if got_something:
-                    res = self.zsocket.recv_pyobj()
+                    try:
+                        res = self.zsocket.recv_json()
+                        if self.decoder is not None:
+                            res = self.decoder(res)
+                    except (ValueError, TypeError, OSError) as exc:
+                        logging.warning('Rejected invalid ZeroMQ message: %s',
+                                        exc)
+                        if self.socket_type == zmq.REP:
+                            self.send('invalid request')
+                        continue
                     t_last = time.monotonic()
                     yield res
                 else:
@@ -185,24 +200,23 @@ class Socket(object):
 
     def send(self, obj):
         """
-        Send an object to the remote server; block and return the reply
-        if the socket type is REQ.
+        Send a JSON-serializable object to the remote server; block and
+        return the reply if the socket type is REQ.
 
         :param obj:
-            the Python object to send
+            the JSON-serializable object to send
         """
         try:
-            self.zsocket.send_pyobj(obj)
-        except Exception as exc:
-            # usual for objects bigger than 4 GB
-            raise exc.__class__('%s: %r' % (exc, obj))
+            self.zsocket.send_json(obj)
+        except TypeError as exc:
+            raise TypeError('%s: %r is not JSON' % (exc, obj))
         self.num_sent += 1
         if self.socket_type == zmq.REQ:
             ok = self.zsocket.poll(self.timeout)
             if not ok:
                 raise TimeoutError('While sending %r to %s' %
                                    (obj, self.end_point))
-            return self.zsocket.recv_pyobj()
+            return self.zsocket.recv_json()
 
     def __repr__(self):
         return '<%s %s %s>' % (self.__class__.__name__,
