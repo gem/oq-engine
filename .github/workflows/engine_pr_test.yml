@@ -40,9 +40,9 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           if [[ $FROM_FORK == "true" ]]; then
-            python install.py devel --extras aelo --from_fork
+            python install.py devel --opt-deps aelo --from_fork
           else
-            python install.py devel --extras aelo
+            python install.py devel --opt-deps aelo
           fi
       - name: Calculators tests
         run: |
@@ -72,9 +72,9 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           if [[ $FROM_FORK == "true" ]]; then
-            python install.py devel --extras aelo --from_fork
+            python install.py devel --opt-deps aelo --from_fork
           else
-            python install.py devel --extras aelo
+            python install.py devel --opt-deps aelo
           fi
       - name: Hazardlib tests
         run: |
@@ -109,9 +109,9 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           if [[ $FROM_FORK == "true" ]]; then
-            python install.py devel --extras aelo,impact --from_fork
+            python install.py devel --opt-deps aelo,impact --from_fork
           else
-            python install.py devel --extras aelo,impact
+            python install.py devel --opt-deps aelo,impact
           fi
       - name: Server tests
         run: |
@@ -153,9 +153,9 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           if [[ $FROM_FORK == "true" ]]; then
-            python install.py devel --extras impact --from_fork
+            python install.py devel --opt-deps impact --from_fork
           else
-            python install.py devel --extras impact
+            python install.py devel --opt-deps impact
           fi
       - name: Server tests
         run: |
