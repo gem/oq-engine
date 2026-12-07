@@ -34,9 +34,10 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from urllib.parse import unquote_plus, urlencode, urlparse, urlunparse
 from xml.parsers.expat import ExpatError
+from django.core.exceptions import PermissionDenied
 from django.http import (
     HttpResponse, HttpResponseNotFound, HttpResponseBadRequest,
-    HttpResponseForbidden, JsonResponse)
+    HttpResponseForbidden, JsonResponse, Http404)
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
 from django.shortcuts import render
@@ -167,13 +168,36 @@ def cross_domain_ajax(func):
     def wrap(request, *args, **kwargs):
         # Firefox sends 'OPTIONS' request for cross-domain javascript call.
         if not request.method == "OPTIONS":
-            response = func(request, *args, **kwargs)
+            # the errors raised by get_job_for_view become plain
+            # responses, so that they get the access headers too
+            try:
+                response = func(request, *args, **kwargs)
+            except Http404:
+                response = HttpResponseNotFound()
+            except PermissionDenied:
+                response = HttpResponseForbidden()
         else:
             response = HttpResponse()
         for k, v in list(ACCESS_HEADERS.items()):
             response[k] = v
         return response
     return wrap
+
+
+def get_job_for_view(request, calc_id):
+    """
+    :param request: `django.http.HttpRequest` object
+    :param calc_id: the ID of a calculation
+    :returns: the job, if the user is allowed to see it
+    :raises: Http404 if the job does not exist, PermissionDenied if
+             the user is not allowed to see it
+    """
+    job = logs.dbcmd('get_job', int(calc_id))
+    if job is None:
+        raise Http404
+    if not utils.user_has_permission(request, job.user_name, job.status):
+        raise PermissionDenied
+    return job
 
 
 def _get_base_url(request):
@@ -499,11 +523,7 @@ def download_png(request, calc_id, what):
     """
     Get a PNG image with the relevant name, if available
     """
-    job = logs.dbcmd('get_job', int(calc_id))
-    if job is None:
-        return HttpResponseNotFound()
-    if not utils.user_has_permission(request, job.user_name, job.status):
-        return HttpResponseForbidden()
+    job = get_job_for_view(request, calc_id)
     try:
         from PIL import Image
         response = HttpResponse(content_type="image/png")
@@ -808,11 +828,7 @@ def calc_log(request, calc_id, start, stop):
     """
     Get a slice of the calculation log as a JSON list of rows.
     """
-    job = logs.dbcmd('get_job', int(calc_id))
-    if job is None:
-        return HttpResponseNotFound()
-    if not utils.user_has_permission(request, job.user_name, job.status):
-        return HttpResponseForbidden()
+    get_job_for_view(request, calc_id)
     return internal_api.run(
         services.calc_log, int(calc_id), int(start or 0),
         int(stop or 0))
@@ -824,11 +840,7 @@ def calc_log_size(request, calc_id):
     """
     Get the current number of lines in the log.
     """
-    job = logs.dbcmd('get_job', int(calc_id))
-    if job is None:
-        return HttpResponseNotFound()
-    if not utils.user_has_permission(request, job.user_name, job.status):
-        return HttpResponseForbidden()
+    get_job_for_view(request, calc_id)
     return internal_api.run(services.calc_log_size, int(calc_id))
 
 
@@ -849,7 +861,9 @@ def check_callback(request):
 
 def _check_hazard_job(request, hazard_job_id):
     # a calculation can reuse the results of a hazard calculation only if
-    # the user is allowed to see it; return an error response otherwise
+    # the user is allowed to see it; return an error response for an
+    # invalid id, raise Http404 or PermissionDenied (see
+    # get_job_for_view) for a missing or not visible job
     if not hazard_job_id:
         return None
     try:
@@ -858,11 +872,7 @@ def _check_hazard_job(request, hazard_job_id):
         hc_id = 0
     if hc_id <= 0:
         return HttpResponseBadRequest('Invalid hazard_job_id')
-    job = logs.dbcmd('get_job', hc_id)
-    if job is None:
-        return HttpResponseNotFound()
-    if not utils.user_has_permission(request, job.user_name, job.status):
-        return HttpResponseForbidden()
+    get_job_for_view(request, hc_id)
     return None
 
 
@@ -1271,11 +1281,7 @@ def build_impact_resources(request, calc_id, dstore):
 @require_http_methods(['GET'])
 def calc_impact_resources(request, calc_id):
     """Return impact-specific resources and their retrieval URLs."""
-    job = logs.dbcmd('get_job', int(calc_id))
-    if job is None:
-        return HttpResponseNotFound()
-    if not utils.user_has_permission(request, job.user_name, job.status):
-        return HttpResponseForbidden()
+    job = get_job_for_view(request, calc_id)
     with datastore.read(job.ds_calc_dir + '.hdf5') as ds:
         resources = build_impact_resources(request, calc_id, ds)
     return JsonResponse(resources)
@@ -1285,11 +1291,7 @@ def calc_impact_resources(request, calc_id):
 @cross_domain_ajax
 @require_http_methods(['GET'])
 def impact_report(request, calc_id):
-    job = logs.dbcmd('get_job', int(calc_id))
-    if job is None:
-        return HttpResponseNotFound()
-    if not utils.user_has_permission(request, job.user_name, job.status):
-        return HttpResponseForbidden()
+    job = get_job_for_view(request, calc_id)
     iso3 = request.GET.get("iso3")
     if not iso3:
         return HttpResponse("Missing iso3 parameter", status=400)
@@ -1493,11 +1495,7 @@ def calc_traceback(request, calc_id):
     """
     Get the traceback as a list of lines for a given ``calc_id``.
     """
-    job = logs.dbcmd('get_job', int(calc_id))
-    if job is None:
-        return HttpResponseNotFound()
-    if not utils.user_has_permission(request, job.user_name, job.status):
-        return HttpResponseForbidden()
+    get_job_for_view(request, calc_id)
     return internal_api.run(services.calc_traceback, int(calc_id))
 
 
@@ -1561,11 +1559,7 @@ def impact_results(request, calc_id):
     :returns:
         a JSON object as documented in rest-api.rst
     """
-    job = logs.dbcmd('get_job', int(calc_id))
-    if job is None:
-        return HttpResponseNotFound()
-    if not utils.user_has_permission(request, job.user_name, job.status):
-        return HttpResponseForbidden()
+    job = get_job_for_view(request, calc_id)
     try:
         with datastore.read(job.ds_calc_dir + '.hdf5') as ds:
             df = _extract(ds, 'aggrisk_tags')
@@ -1594,11 +1588,7 @@ def exposure_by_mmi(request, calc_id):
     :returns:
         a JSON object as documented in rest-api.rst
     """
-    job = logs.dbcmd('get_job', int(calc_id))
-    if job is None:
-        return HttpResponseNotFound()
-    if not utils.user_has_permission(request, job.user_name, job.status):
-        return HttpResponseForbidden()
+    job = get_job_for_view(request, calc_id)
     try:
         with datastore.read(job.ds_calc_dir + '.hdf5') as ds:
             df = _extract(ds, 'mmi_tags')
@@ -1627,7 +1617,6 @@ def exposure_by_lse(request, calc_id):
     :returns:
         a JSON object as documented in rest-api.rst
     """
-    job = logs.dbcmd('get_job', int(calc_id))
     secondary_peril = request.GET.get('secondary_peril')
     if secondary_peril not in ('liquefaction', 'landslide'):
         return HttpResponseBadRequest(
@@ -1637,10 +1626,7 @@ def exposure_by_lse(request, calc_id):
         discard_empty = valid.boolean(request.GET.get('discard_empty', '1'))
     except ValueError as exc:
         return HttpResponseBadRequest(str(exc))
-    if job is None:
-        return HttpResponseNotFound()
-    if not utils.user_has_permission(request, job.user_name, job.status):
-        return HttpResponseForbidden()
+    job = get_job_for_view(request, calc_id)
     try:
         with datastore.read(job.ds_calc_dir + '.hdf5') as ds:
             df = _extract(
@@ -1669,11 +1655,7 @@ def extract(request, calc_id, what):
     Wrapper over the `oq extract` command. If `setting.LOCKDOWN` is true
     only calculations owned by the current user can be retrieved.
     """
-    job = logs.dbcmd('get_job', int(calc_id))
-    if job is None:
-        return HttpResponseNotFound()
-    if not utils.user_has_permission(request, job.user_name, job.status):
-        return HttpResponseForbidden()
+    job = get_job_for_view(request, calc_id)
     path = request.get_full_path()
     n = len(request.path_info)
     query_string = unquote_plus(path[n:])
@@ -1709,11 +1691,7 @@ def model_provenance(request, calc_id):
     """Authenticate and return the model provenance."""
     if get_user_level(request) < 2 and not utils.is_superuser(request):
         return HttpResponseForbidden()
-    job = logs.dbcmd('get_job', int(calc_id))
-    if job is None:
-        return HttpResponseNotFound()
-    if not utils.user_has_permission(request, job.user_name, job.status):
-        return HttpResponseForbidden()
+    get_job_for_view(request, calc_id)
     return internal_api.run(
         services.model_provenance, int(calc_id))
 
@@ -1737,11 +1715,7 @@ def calc_datastore(request, job_id):
             not settings.ALLOW_DATASTORE_DOWNLOAD):
         err_msg = f'{user_level=}, {settings.ALLOW_DATASTORE_DOWNLOAD=}'
         return HttpResponseForbidden(err_msg)
-    job = logs.dbcmd('get_job', int(job_id))
-    if job is None:
-        return HttpResponseNotFound()
-    if not utils.user_has_permission(request, job.user_name, job.status):
-        return HttpResponseForbidden()
+    job = get_job_for_view(request, job_id)
     if not os.path.exists(job.ds_calc_dir + '.hdf5'):
         return HttpResponseNotFound()
 
@@ -1784,11 +1758,7 @@ def calc_zip(request, job_id):
     """
     if get_user_level(request) < 2 and not utils.is_superuser(request):
         return HttpResponseForbidden()
-    job = logs.dbcmd('get_job', int(job_id))
-    if job is None:
-        return HttpResponseNotFound()
-    if not utils.user_has_permission(request, job.user_name, job.status):
-        return HttpResponseForbidden()
+    job = get_job_for_view(request, job_id)
     if not os.path.exists(job.ds_calc_dir + '.hdf5'):
         return HttpResponseNotFound()
     temp_dir = config.directory.custom_tmp or tempfile.gettempdir()
@@ -1847,11 +1817,7 @@ def web_engine(request, **kwargs):
 @require_http_methods(['GET'])
 def web_engine_get_outputs(request, calc_id, **kwargs):
     application_mode = settings.APPLICATION_MODE
-    job = logs.dbcmd('get_job', calc_id)
-    if job is None:
-        return HttpResponseNotFound()
-    if not utils.user_has_permission(request, job.user_name, job.status):
-        return HttpResponseForbidden()
+    job = get_job_for_view(request, calc_id)
     size_mb = '?' if job.size_mb is None else '%.2f' % job.size_mb
     kwargs = dict(calc_id=calc_id, size_mb=size_mb)
     pngs = dict(hmaps=False)
@@ -1985,11 +1951,7 @@ def get_aelo_notes_and_warnings(ds):
 @cross_domain_ajax
 @require_http_methods(['GET'])
 def web_engine_get_outputs_aelo(request, calc_id, **kwargs):
-    job = logs.dbcmd('get_job', calc_id)
-    if job is None:
-        return HttpResponseNotFound()
-    if not utils.user_has_permission(request, job.user_name, job.status):
-        return HttpResponseForbidden()
+    job = get_job_for_view(request, calc_id)
     size_mb = '?' if job.size_mb is None else '%.2f' % job.size_mb
     asce07 = asce41 = None
     asce07_with_units = {}
@@ -2204,11 +2166,7 @@ def _get_impact_losses(ds):
 @cross_domain_ajax
 @require_http_methods(['GET'])
 def web_engine_get_outputs_impact(request, calc_id):
-    job = logs.dbcmd('get_job', calc_id)
-    if job is None:
-        return HttpResponseNotFound()
-    if not utils.user_has_permission(request, job.user_name, job.status):
-        return HttpResponseForbidden()
+    job = get_job_for_view(request, calc_id)
     description = job.description
     job_start_time = job.start_time
     job_start_time_str = job.start_time.strftime('%Y-%m-%d %H:%M:%S') + ' UTC'
@@ -2256,11 +2214,7 @@ def web_engine_get_outputs_impact(request, calc_id):
 @cross_domain_ajax
 @require_http_methods(['GET'])
 def download_aggrisk(request, calc_id):
-    job = logs.dbcmd('get_job', int(calc_id))
-    if job is None:
-        return HttpResponseNotFound()
-    if not utils.user_has_permission(request, job.user_name, job.status):
-        return HttpResponseForbidden()
+    job = get_job_for_view(request, calc_id)
     with datastore.read(job.ds_calc_dir + '.hdf5') as ds:
         losses = views.view('aggrisk', ds)
     # Create the HttpResponse object with the appropriate CSV header.
@@ -2328,11 +2282,7 @@ def extract_html_table(request, calc_id, name):
     secondary_peril = request.GET.get('secondary_peril')
     if secondary_peril:
         name += f'?secondary_peril={secondary_peril}'
-    job = logs.dbcmd('get_job', int(calc_id))
-    if job is None:
-        return HttpResponseNotFound()
-    if not utils.user_has_permission(request, job.user_name, job.status):
-        return HttpResponseForbidden()
+    job = get_job_for_view(request, calc_id)
     if not can_extract(request, name):
         return HttpResponseForbidden()
     try:
