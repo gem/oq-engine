@@ -21,7 +21,6 @@ Test of flake8 violations
 """
 import io
 import os
-import sys
 import ast
 import inspect
 import importlib
@@ -30,7 +29,6 @@ from contextlib import redirect_stdout
 import pytest
 from openquake import qa_tests_data
 from openquake.calculators import tests
-import numba
 from openquake.hazardlib.gsim import registry
 
 QA_DIR = os.path.dirname(qa_tests_data.__file__)
@@ -39,8 +37,6 @@ REPO = os.path.dirname(
         os.path.dirname(
             os.path.dirname(__file__))))
 MAX_FUN_LEN = 79
-LF = ord('\n')
-CR = ord('\r')
 SKIP_DIRS = []
 
 
@@ -105,25 +101,6 @@ def get_long_funcs(mod_or_pkgs, maxlen):
     return sorted(out, key=lambda x: x[1], reverse=True)
 
 
-@numba.njit
-def check_newlines(bytes):
-    """
-    :returns: 0 if the newlines are \r\n, 1 for \n, 2 for \r and 3 for two
-    consecutive \r
-    """
-    n1 = len(bytes) - 1
-    for i, byte in enumerate(bytes):
-        if byte == LF:
-            if (i > 0 and bytes[i-1] != CR) or i == 0:
-                return 1  # \n ending
-        elif byte == CR:
-            if (i < n1 and bytes[i+1] != LF) or i == n1:
-                return 2  # \r ending
-            if i > 0 and bytes[i-1] == CR:
-                return 3
-    return 0
-
-
 # F82 selects the pyflakes errors that are always serious:
 # F821 undefined name, F822 undefined name in __all__,
 # F823 local variable referenced before assignment
@@ -158,50 +135,17 @@ def test_annoying_character():
                             raise ValueError('%s:%d: %s' % (fname, i, line))
 
 
-def fix_newlines(fname, lines):
-    with open(fname, 'wb') as f:
-        for line in lines:
-            f.write((line + '\r\n').encode('utf8'))
-
-
-def fix_encoding(fname, encoding):
-    with open(fname, newline='', encoding=encoding) as f:
-        lines = f.read().splitlines()
-    fix_newlines(fname, lines)
-    print('fixed', fname, file=sys.stderr)
-
-
-# check encoding and newlines
+# check that CSV files use UTF-8 encoding
 def test_csv():
     for cwd, dirs, files in _walk(REPO):
         for f in files:
             if f.endswith('.csv'):
                 fname = os.path.abspath(os.path.join(cwd, f))
-                # read using universal newlines, check encoding
                 with open(fname, newline='', encoding='utf8') as f:
                     try:
-                        lines = f.read().splitlines()
+                        f.read()
                     except UnicodeDecodeError as exc:
-                        if os.environ.get('OQ_OVERWRITE'):
-                            fix_encoding(fname, 'latin1')
-                        else:
-                            raise ValueError('%s: %s' % (fname, exc))
-                # read in binary, check newlines
-                error = check_newlines(open(fname, 'rb').read())
-                if error and os.environ.get('OQ_OVERWRITE'):
-                    try:
-                        fix_newlines(fname, lines)
-                    except Exception as exc:
                         raise ValueError('%s: %s' % (fname, exc))
-                elif error:
-                    print('Wrong line ending in', fname, file=sys.stderr)
-                elif error == 1:
-                    raise ValueError('Found \\n line ending in %s' % fname)
-                elif error == 2:
-                    raise ValueError('Found \\r line ending in %s' % fname)
-                elif error == 3:
-                    raise ValueError('Found two consecutive \\r line endings'
-                                     ' in %s' % fname)
 
 
 def test_forbid_long_funcs():

@@ -45,6 +45,25 @@ function closeModal() {
   modal.classList.add('hide');
 }
 
+// Return the error message of a failed AJAX request: the error field of a
+// JSON body, the body itself if it is short plain text, otherwise the fallback
+// with the HTTP status (e.g. for an empty 403 or an HTML page from a proxy)
+function xhr_error_message(xhr, fallback) {
+    var text = xhr.responseText || '';
+    try {
+        var data = JSON.parse(text);
+        if (data && (data.error || data.error_msg || data.detail)) {
+            return data.error || data.error_msg || data.detail;
+        }
+    } catch (err) {
+        if (text && text.length < 300 && text.indexOf('<') === -1) {
+            return text;
+        }
+    }
+    return fallback + ' (HTTP ' + (xhr.status || 'unknown') + ' '
+        + (xhr.statusText || '') + ')';
+}
+
 function showNotificationModal(title, message) {
     $("#genericModalTitle").text(title);
     $("#genericModalBody").html(message);   // can accept HTML

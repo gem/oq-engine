@@ -122,7 +122,8 @@ class WorkerMaster(object):
         """
         stopped = []
         for host, _port, ctrl_url in self._running():
-            with z.Socket(ctrl_url, z.zmq.REQ, 'connect') as sock:
+            with z.Socket(ctrl_url, z.zmq.REQ, 'connect',
+                          signed=True) as sock:
                 try:
                     print(sock.send('stop'))
                 except z.TimeoutError:
@@ -162,7 +163,8 @@ class WorkerMaster(object):
         """
         executing = []
         for host, port, ctrl_url in self._running():
-            with z.Socket(ctrl_url, z.zmq.REQ, 'connect') as sock:
+            with z.Socket(ctrl_url, z.zmq.REQ, 'connect',
+                          signed=True) as sock:
                 running = len(sock.send('get_executing').split())
                 total = sock.send('get_num_workers')
                 executing.append(('%s:%s' % (host, port), running, total))
@@ -174,7 +176,8 @@ class WorkerMaster(object):
         """
         host, port, _cores = self.host_cores[0]
         ctrl_url = 'tcp://%s:%s' % (host, port)
-        with z.Socket(ctrl_url, z.zmq.REQ, 'connect') as sock:
+        with z.Socket(ctrl_url, z.zmq.REQ, 'connect',
+                      signed=True) as sock:
             return sock.send('run_jobs')
 
     def wait(self, seconds=120):
@@ -197,7 +200,8 @@ class WorkerMaster(object):
         Stop and start again
         """
         for _host, _port, ctrl_url in self._running():
-            with z.Socket(ctrl_url, z.zmq.REQ, 'connect', timeout=120) as sock:
+            with z.Socket(ctrl_url, z.zmq.REQ, 'connect', timeout=120,
+                          signed=True) as sock:
                 sock.send('restart')
         return 'restarted'
 
@@ -210,18 +214,21 @@ class WorkerMaster(object):
             mon = performance.Monitor(
                 'zmq-debug', database_host=config.server.host)
             mon.inject = True
+            mon.signed = True
             rec_host = (config.server.receiver_host or config.server.host
                         or '127.0.0.1')
             receiver = 'tcp://%s:%s' % (
                 rec_host, config.server.receiver_ports)
             ntasks = len(self.host_cores) * 2
             task_no = 0
-            with z.Socket(receiver, z.zmq.PULL, 'bind') as pull:
+            with z.Socket(receiver, z.zmq.PULL, 'bind',
+                          signed=True) as pull:
                 mon.backurl = 'tcp://%s:%s' % (rec_host, pull.port)
                 for host, port, _ in self.host_cores:
                     url = 'tcp://%s:%s' % (host, port)
                     print('Sending to', url)
-                    with z.Socket(url, z.zmq.REQ, 'connect') as sock:
+                    with z.Socket(url, z.zmq.REQ, 'connect',
+                                  signed=True) as sock:
                         for i in range(2):
                             msg = 'executing task #%d' % task_no
                             sock.send((debug_task, (msg,), task_no, mon))
@@ -294,7 +301,8 @@ class WorkerPool(object):
         # start control loop accepting the commands stop
         ctrl_url = 'tcp://0.0.0.0:%s' % self.ctrl_port
         try:
-            with z.Socket(ctrl_url, z.zmq.REP, 'bind') as ctrlsock:
+            with z.Socket(ctrl_url, z.zmq.REP, 'bind',
+                          signed=True) as ctrlsock:
                 for cmd in ctrlsock:
                     if cmd == 'stop':
                         # ZMQ expects a reply, we have to send a dummy

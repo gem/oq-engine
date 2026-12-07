@@ -122,6 +122,7 @@
   {% block extra_script %}
   <script type="text/javascript"><!--
     var gem_oq_server_url = '{{ oq_engine_server_url }}';
+    // honors WEBUI_PATHPREFIX, like gem_oq_server_url
     var gem_static_url = '{{ STATIC_URL }}';
     var disable_version_warning = {{ disable_version_warning|yesno:"true,false" }};
     //-->
