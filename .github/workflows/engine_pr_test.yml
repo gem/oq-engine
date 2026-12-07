@@ -199,7 +199,8 @@ jobs:
 
   irmt_qgis:
     name: IRMT QGIS integration tests
-    uses: gem/oq-irmt-qgis/.github/workflows/test_push.yml@master
+    # FIXME with master when merged
+    uses: gem/oq-irmt-qgis/.github/workflows/test_push.yml@py313_py314
     with:
       engine_repository: ${{ github.event.pull_request.head.repo.full_name }}
       engine_ref: ${{ github.event.pull_request.head.sha }}
