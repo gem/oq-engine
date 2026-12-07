@@ -454,15 +454,21 @@ def _update_poisson(cm, pnemaps, mag_factors, ctxt, si, itime):
     # mag_factors[v, s]
     pmap = pnemaps[0]
     N, L, G = pmap.array.shape
-    contribs = numpy.zeros((N, L, len(mag_factors[0]), G))  # N, L, S, G
+    with cm.upd_mon:
+        contribs = numpy.zeros((N, L, len(mag_factors[0]), G))  # N, L, S, G
+    # NB: the monitor is not entered while cm._gen_poes computes the PoEs,
+    # since it has its own monitors, otherwise their time would be counted
+    # twice; see update_variants
     for poes, _, _, _, slc in cm._gen_poes(ctxt):
-        c = ctxt[slc]
-        sidxs = pmap.sidx[c.sids]
-        # NB: the rows of the same source and site are summed by add.at
-        contrib = poes * (c.occurrence_rate * itime)[:, None, None]
-        numpy.add.at(contribs, (sidxs, slice(None), si[slc]), contrib)
-    for v, pnemap in enumerate(pnemaps):
-        pnemap.array += mag_factors[v] @ contribs
+        with cm.upd_mon:
+            c = ctxt[slc]
+            sidxs = pmap.sidx[c.sids]
+            # NB: the rows of the same source and site are summed by add.at
+            contrib = poes * (c.occurrence_rate * itime)[:, None, None]
+            numpy.add.at(contribs, (sidxs, slice(None), si[slc]), contrib)
+    with cm.upd_mon:
+        for v, pnemap in enumerate(pnemaps):
+            pnemap.array += mag_factors[v] @ contribs
 
 
 def update_variants(cm, pnemaps, mag_ratios, tspan, ctxs, sidxs):
@@ -496,9 +502,13 @@ def update_variants(cm, pnemaps, mag_ratios, tspan, ctxs, sidxs):
         linear = pnemaps[0].rates and not any(
             len(probs) for probs in ctx.probs_occur)
         S = len(mag_ratios[0])
-        for mag, start, count in zip(umags, starts, counts):
-            ctxt = ctx[start:start+count]
-            si = sidx[start:start+count]
+    # NB: the monitor is entered only around the updates, not around the
+    # loops over cm._gen_poes, since the PoEs are computed there with their
+    # own monitors (gmf_mon, poe_mon) and the time would be counted twice
+    for mag, start, count in zip(umags, starts, counts):
+        ctxt = ctx[start:start+count]
+        si = sidx[start:start+count]
+        with cm.upd_mon:
             # mag_factors is an array of shape (V, S) for the magnitude mag:
             # mag_factors[v, s] is the rate ratio of the source s in the
             # variant v
@@ -512,10 +522,11 @@ def update_variants(cm, pnemaps, mag_ratios, tspan, ctxs, sidxs):
             nvariants = (mag_factors > 0).sum(axis=0)
             nctxs = numpy.bincount(si, minlength=S)  # contexts per source
             cm.cfactor[3] += nvariants @ nctxs - count
-            if linear and S * pnemaps[0].array.size <= MAX_LINEAR:
-                _update_poisson(cm, pnemaps, mag_factors, ctxt, si, itime)
-                continue
-            for poes, _, _, _, slc in cm._gen_poes(ctxt):
+        if linear and S * pnemaps[0].array.size <= MAX_LINEAR:
+            _update_poisson(cm, pnemaps, mag_factors, ctxt, si, itime)
+            continue
+        for poes, _, _, _, slc in cm._gen_poes(ctxt):
+            with cm.upd_mon:
                 c = ctxt[slc]
                 # read the record fields once for all the variants
                 sids = c.sids
@@ -647,7 +658,8 @@ class ContextMakerSequence(collections.abc.Sequence):
             mag = ctxt.mag[0]  # ctxt contains a single magnitude
             for smr, magrate in enumerate(magrates):
                 orate = ctxt.occurrence_rate / magrates[0][mag] * magrate[mag]
-                pmaps[smr].update_indep(poes, ctxt, tom.time_span, orate)
+                with cmaker.upd_mon:
+                    pmaps[smr].update_indep(poes, ctxt, tom.time_span, orate)
         return [pmap.to_rates() for pmap in pmaps]
 
     def combine_rates(self, rmap):
