@@ -174,9 +174,16 @@ class Socket(object):
             try:
                 got_something = self.zsocket.poll(self.timeout)
                 if got_something:
-                    res = self.zsocket.recv_json()
-                    if self.decoder is not None:
-                        res = self.decoder(res)
+                    try:
+                        res = self.zsocket.recv_json()
+                        if self.decoder is not None:
+                            res = self.decoder(res)
+                    except (ValueError, TypeError, OSError) as exc:
+                        logging.warning('Rejected invalid ZeroMQ message: %s',
+                                        exc)
+                        if self.socket_type == zmq.REP:
+                            self.send('invalid request')
+                        continue
                     t_last = time.monotonic()
                     yield res
                 else:

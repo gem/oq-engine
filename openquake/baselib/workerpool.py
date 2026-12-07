@@ -275,6 +275,7 @@ def _read_task(path):
             not parts[2].endswith('.pik')):
         raise ValueError('invalid task file: %r' % (path,))
     real = os.path.realpath(path)
+    # Users with write access to oqdata are trusted to submit pickle files.
     with open(real, 'rb') as f:
         task = pickle.load(f)
     os.remove(real)
@@ -326,43 +327,14 @@ class WorkerPool(object):
         try:
             with z.Socket(ctrl_url, z.zmq.REP, 'bind') as ctrlsock:
                 for cmd in ctrlsock:
-                    if cmd == 'stop':
-                        # ZMQ expects a reply, we have to send a dummy
-                        # message to avoid zombies
-                        ctrlsock.send(f'stopping pid={self.pid}')
+                    try:
+                        reply = self._handle_command(cmd)
+                    except (IndexError, TypeError, ValueError, OSError) as exc:
+                        logging.warning('Rejected worker command: %s', exc)
+                        reply = 'invalid command'
+                    ctrlsock.send(reply)
+                    if cmd == 'stop' and reply.startswith('stopping'):
                         break
-                    elif cmd == 'restart':
-                        self.stop()
-                        self.pool = ProcessPoolExecutor(
-                            self.num_workers, general.mp,
-                            parallel.init_worker, ('oq-zworker',))
-                        self.futures.clear()
-                        ctrlsock.send('restarted')
-                    elif cmd == 'getpid':
-                        ctrlsock.send(self.pid)
-                    elif cmd == 'get_num_workers':
-                        ctrlsock.send(self.num_workers)
-                    elif cmd == 'get_executing':
-                        ctrlsock.send(
-                            ' '.join(sorted(f.task_id for f in self.futures)))
-                    elif cmd == 'run_jobs':
-                        pik = os.path.join(self.calc_dir, 'jobs.pik')
-                        lst = ['python', '-m', 'openquake.engine.engine', pik]
-                        subprocess.Popen(lst)
-                        ctrlsock.send("started %d" % self.job_id)
-                    elif cmd == 'memory_gb':
-                        ctrlsock.send(performance.memory_gb(
-                            self.pool._processes))
-                    elif isinstance(cmd, list) and cmd[0] == 'task':
-                        task = _read_task(cmd[1])
-                        _func, _args, taskno, mon = task
-                        fut = self.pool.submit(parallel.safely_call, *task)
-                        fut.task_id = f'{mon.calc_id}-{taskno}'
-                        self.futures.add(fut)
-                        fut.add_done_callback(self.futures.discard)
-                        ctrlsock.send('submitted')
-                    else:
-                        ctrlsock.send('unknown command')
         finally:
             self.stop()
 
@@ -376,6 +348,41 @@ class WorkerPool(object):
         self.pool.shutdown()
         self.futures.clear()
         return 'WorkerPool on %s stopped' % self.hostname
+
+    def _handle_command(self, cmd):
+        # Validate task requests before indexing or submitting their payload.
+        if cmd == 'stop':
+            return f'stopping pid={self.pid}'
+        if cmd == 'restart':
+            self.stop()
+            self.pool = ProcessPoolExecutor(
+                self.num_workers, general.mp, parallel.init_worker,
+                ('oq-zworker',))
+            return 'restarted'
+        if cmd == 'getpid':
+            return self.pid
+        if cmd == 'get_num_workers':
+            return self.num_workers
+        if cmd == 'get_executing':
+            return ' '.join(sorted(f.task_id for f in self.futures))
+        if cmd == 'run_jobs':
+            pik = os.path.join(self.calc_dir, 'jobs.pik')
+            subprocess.Popen(['python', '-m', 'openquake.engine.engine', pik])
+            return 'started %d' % self.job_id
+        if cmd == 'memory_gb':
+            return performance.memory_gb(self.pool._processes)
+        if (isinstance(cmd, list) and len(cmd) == 2 and
+                cmd[0] == 'task' and isinstance(cmd[1], str)):
+            task = _read_task(cmd[1])
+            if not isinstance(task, (tuple, list)) or len(task) != 4:
+                raise ValueError('invalid task payload')
+            _func, _args, taskno, mon = task
+            fut = self.pool.submit(parallel.safely_call, *task)
+            fut.task_id = f'{mon.calc_id}-{taskno}'
+            self.futures.add(fut)
+            fut.add_done_callback(self.futures.discard)
+            return 'submitted'
+        return 'unknown command'
 
 
 def workerpool(num_workers: int=-1, job_id: int=0, *, ctrl_port: int=0):

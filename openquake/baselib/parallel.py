@@ -1032,51 +1032,55 @@ class Starmap(object):
         """
         Submit the given arguments to the underlying task
         """
-        func = func or self.task_func
-        if not hasattr(self, 'socket'):  # setup the PULL socket the first time
-            self.objdir = new_objdir(self.monitor.filename, self.name)
-            self.socket = Socket(
-                self.receiver, zmq.PULL, 'bind', starmap=self,
-                decoder=functools.partial(read_pik, self.objdir)
-            ).__enter__()
-            self.monitor.objdir = self.objdir
-            self.monitor.shared = self._shared
-            self.monitor.backurl = 'tcp://%s:%s' % (
-                self.return_ip, self.socket.port)
-            if self.distribute == 'slurm':
-                self.init_slurm()
-        dist = 'no' if self.num_tasks == 1 else self.distribute
-        if dist != 'no':
-            pickled = isinstance(args[0], Pickled)
-            if not pickled:
-                assert not isinstance(args[-1], Monitor)  # sanity check
-                args = pickle_sequence(args)
-            if func is None:
-                fname = self.task_func.__name__
-                argnames = self.argnames[:-1]
-            else:
-                fname = func.__name__
+        try:
+            func = func or self.task_func
+            if not hasattr(self, 'socket'):
+                self.objdir = new_objdir(self.monitor.filename, self.name)
+                self.socket = Socket(
+                    self.receiver, zmq.PULL, 'bind', starmap=self,
+                    decoder=functools.partial(read_pik, self.objdir)
+                ).__enter__()
+                self.monitor.objdir = self.objdir
+                self.monitor.shared = self._shared
+                self.monitor.backurl = 'tcp://%s:%s' % (
+                    self.return_ip, self.socket.port)
+                if self.distribute == 'slurm':
+                    self.init_slurm()
+            dist = 'no' if self.num_tasks == 1 else self.distribute
+            if dist != 'no':
+                pickled = isinstance(args[0], Pickled)
+                if not pickled:
+                    assert not isinstance(args[-1], Monitor)
+                    args = pickle_sequence(args)
                 argnames = getargnames(func)[:-1]
-            self.sent[fname] += {a: len(p) for a, p in zip(argnames, args)}
-        self.tasks[self.task_no] = submit[dist](self, func, args, self.monitor)
-        self.task_no += 1
+                self.sent[func.__name__] += {
+                    a: len(p) for a, p in zip(argnames, args)}
+            self.tasks[self.task_no] = submit[dist](
+                self, func, args, self.monitor)
+            self.task_no += 1
+        except BaseException:
+            self._cleanup()
+            raise
 
     def submit_all(self):
         """
         :returns: an IterResult object
         """
-        if self.num_tasks is None:  # loop on the iterator
-            for args in self.task_args:
-                self.submit(args)
-        else:  # build a task queue in advance
-            self.task_queue = [(self.task_func, args)
-                               for args in self.task_args]
-        dist = 'no' if self.num_tasks == 1 else self.distribute
-        if dist == 'slurm':
-            # submit the tasks via zmq
-            for func, args in self.task_queue:
-                self.submit(args, func=func)
-            self.task_queue.clear()
+        try:
+            if self.num_tasks is None:  # loop on the iterator
+                for args in self.task_args:
+                    self.submit(args)
+            else:  # build a task queue in advance
+                self.task_queue = [(self.task_func, args)
+                                   for args in self.task_args]
+            dist = 'no' if self.num_tasks == 1 else self.distribute
+            if dist == 'slurm':
+                for func, args in self.task_queue:
+                    self.submit(args, func=func)
+                self.task_queue.clear()
+        except BaseException:
+            self._cleanup()
+            raise
         return self.get_results()
 
     def get_results(self):
@@ -1223,22 +1227,30 @@ class Starmap(object):
         try:
             yield from self._loop_tasks()
         finally:
-            if self.perf == 'memory':
-                self._merge_performance()
-            self._cleanup()
+            try:
+                if self.perf == 'memory':
+                    self._merge_performance()
+            finally:
+                self._cleanup()
 
     def _cleanup(self):
         # remove the object directory, and for a throwaway calculation file
         # also the file and its directory; the workers remove the pickles
         # they read, so this is the second cleanup mechanism
+        if hasattr(self, 'socket'):
+            self.socket.close()
         if self.objdir:
             shutil.rmtree(self.objdir, ignore_errors=True)
             self.objdir = None
         if self.tmp_fname:
-            self.tmp_h5.close()
-            os.remove(self.tmp_fname)
-            shutil.rmtree(self.tmp_fname[:-5], ignore_errors=True)
+            try:
+                self.tmp_h5.close()
+            finally:
+                if os.path.exists(self.tmp_fname):
+                    os.remove(self.tmp_fname)
+                shutil.rmtree(self.tmp_fname[:-5], ignore_errors=True)
             self.tmp_fname = None
+        self.unlink()
 
     def _loop_tasks(self):
         self.busytime = AccumDict()  # name -> pid -> time
@@ -1281,7 +1293,6 @@ class Starmap(object):
                 self.n_out += 1
                 yield res
         self.log_percent()
-        self.socket.__exit__(None, None, None)
         self.tasks.clear()
         self.unlink()
         if self.expected_outputs:
