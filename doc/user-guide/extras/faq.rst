@@ -761,9 +761,9 @@ What it is the proper way to install the engine on a supercomputer cluster?
 Normally a supercomputer cluster cannot be fully assigned to the OpenQuake engine, so you cannot perform the :ref:`regular
 cluster installation <cluster>`. We suggest to do the following instead:
 
-- install the engine in server mode on the machine that will host the database and set ``shared_dir=/opt/openquake`` in the openquake.cfg file; such machine can have low specs; optionally, you can run the WebUI there, so that the users can easily download the results
+- install the engine in server mode on the machine that will host the database and set ``shared_dir=/opt/openquake`` in the openquake.cfg file; such machine can have low specs; run the WebUI there, since the regular users reach the database through it, and the users can download the results from it
 - expose /opt/openquake to all the machines in the cluster by using a read-write shared filesystem
-- then run the calculations on the other cluster nodes; the outputs will be saved in /opt/openquake/oqdata and the code will be read from /opt/openquake/venv; this will work if all the nodes have a vanilla python installation consistent with the one on the database machine.
+- then run the calculations on the other cluster nodes; the outputs will be saved in /opt/openquake/oqdata and the code will be read from /opt/openquake/venv; on these nodes set ``[webapi] server`` to the address of that WebUI and ``authkey`` to the same key in openquake.cfg; this will work if all the nodes have a vanilla python installation consistent with the one on the database machine.
 
 *********************************************
 Recover after a Out Of Memory (OOM) condition
