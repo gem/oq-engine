@@ -182,28 +182,31 @@ import time
 import socket
 import signal
 import pickle
+import shutil
 import getpass
 import inspect
 import logging
 import operator
 import tempfile
+import functools
 import traceback
 import warnings
 import collections
+import uuid
 from unittest import mock
 import multiprocessing.shared_memory as shmem
 from concurrent.futures import ProcessPoolExecutor, as_completed
 import psutil
 import numpy
 
-from openquake.baselib import config, hdf5
-from openquake.baselib.general import gc_disabled
+from openquake.baselib import config, hdf5, get_datadir
+from openquake.baselib.general import decode, gc_disabled
 from openquake.baselib.zeromq import zmq, Socket, STALL_WARN
 from openquake.baselib.performance import (
     Monitor, PerfBuffer, memory_gb, init_performance, save_task_sent)
 from openquake.baselib.general import (
     split_in_blocks, block_splitter, AccumDict, humansize, CallableDict,
-    gettemp, engine_version, shortlist, compress, decompress, mp as mp_context)
+    engine_version, shortlist, compress, decompress, mp as mp_context)
 
 sys.setrecursionlimit(2000)  # raised to make pickle happier
 # see https://github.com/gem/oq-engine/issues/5230
@@ -269,6 +272,59 @@ def calc_dir(job_id_or_fname):
     return dirname
 
 
+# the Starmaps without a calculation file get a throwaway one, in the data
+# directory, since the workers must be able to read its object directory
+def throwaway_fname():
+    """
+    :returns: the name of a new calculation file in the data directory
+    """
+    datadir = get_datadir()
+    os.makedirs(datadir, exist_ok=True)
+    return os.path.join(datadir, 'calc_%s.hdf5' % uuid.uuid4().hex)
+
+
+def new_objdir(fname, name):
+    """
+    :param fname: the calculation file of the task
+    :param name: the name of the task, used as prefix of the directory
+    :returns: a new directory <calc_dir(fname)>/<name>_<uuid>, where the
+        pickles exchanged with the workers are written
+    """
+    objdir = os.path.join(
+        calc_dir(fname), '%s_%s' % (name, uuid.uuid4().hex))
+    os.makedirs(objdir)
+    return os.path.abspath(objdir)
+
+
+def write_pik(objdir, obj):
+    """
+    :returns: the name of a new pickle file in objdir, holding obj
+    """
+    path = os.path.join(objdir, uuid.uuid4().hex + '.pik')
+    with open(path, 'wb') as f:
+        pickle.dump(obj, f, pickle.HIGHEST_PROTOCOL)
+    return path
+
+
+def read_pik(objdir, path):
+    """
+    :param objdir: the object directory of a Starmap
+    :param path: the name of a pickle file, as received via the socket
+    :returns: the object pickled in the file, which is then removed; the
+        file must lie directly in objdir, otherwise it is rejected
+    """
+    if not isinstance(path, str):
+        raise ValueError('invalid pickle file name: %r' % (path,))
+    real = os.path.realpath(path)
+    if os.path.dirname(real) != os.path.realpath(objdir):
+        raise ValueError('%s is not in %s' % (path, objdir))
+    # the file has been written by a worker of this calculation
+    with open(real, 'rb') as f:
+        obj = pickle.load(f)
+    os.remove(real)
+    return obj
+
+
 @submit.add('no')
 def no_submit(self, func, args, monitor):
     # the results are collected in-process: sending them via zmq
@@ -282,6 +338,7 @@ def processpool_submit(self, func, args, monitor):
         safely_call, func, args, self.task_no, monitor)
 
 
+# Task pickles are sent as files only in zmq and slurm modes.
 @submit.add('zmq', 'slurm')
 def zmq_submit(self, func, args, monitor):
     idx = self.task_no % len(host_cores)
@@ -289,8 +346,9 @@ def zmq_submit(self, func, args, monitor):
         host_cores[idx], config.zworkers.ctrl_port)
     dest = 'tcp://%s:%d' % (host, port)
     logging.debug('Sending to %s', dest)
+    task = write_pik(self.objdir, (func, args, self.task_no, monitor))
     with Socket(dest, zmq.REQ, 'connect', timeout=300) as sock:
-        sub = sock.send((func, args, self.task_no, monitor))
+        sub = sock.send(['task', task])
         assert sub == 'submitted', sub
 
 
@@ -587,11 +645,34 @@ class InprocSocket(object):
         self.results.append(res)
 
 
+class FileSender(object):
+    """
+    Send the results to the master as pickle files written into the object
+    directory of the Starmap: only their file names go over the socket.
+
+    :param mon: the monitor of the task, with the backurl and the objdir
+    """
+    def __init__(self, mon):
+        self.objdir = mon.objdir
+        self.sock = Socket(mon.backurl, zmq.PUSH, 'connect')
+
+    def __enter__(self):
+        self.sock.__enter__()
+        return self
+
+    def __exit__(self, *exc):
+        self.sock.__exit__(*exc)
+        return False
+
+    def send(self, res):
+        self.sock.send(write_pik(self.objdir, res))
+
+
 def _channel(sink, mon):
-    # return the sink, if given, otherwise a zmq PUSH socket
+    # return the sink, if given, otherwise a FileSender
     if sink is not None:
         return sink
-    return Socket(mon.backurl, zmq.PUSH, 'connect')
+    return FileSender(mon)
 
 
 def safely_call(func, args, task_no, mon, sink=None):
@@ -865,14 +946,18 @@ class Starmap(object):
         self.__class__.init(distribute=distribute)
         self.perf = perf
         self.task_func = task_func
+        # the throwaway calculation file, if any, is removed at the end
+        self.tmp_fname = self.tmp_h5 = self.objdir = None
         if h5:
             match = re.search(r'(\d+)', os.path.basename(h5.filename))
             self.calc_id = int(match.group(1))
         else:
             # for instance in get_composite_source_model(oq)
             self.calc_id = None
-            h5 = hdf5.File(gettemp(suffix='.hdf5'), 'w')
+            self.tmp_fname = throwaway_fname()
+            h5 = self.tmp_h5 = hdf5.File(self.tmp_fname, 'w')
             init_performance(h5)
+        # self.objdir is set by submit and removed at the end of the loop
         self.name = task_func.__name__
         self.monitor = Monitor(self.name, database_host=config.server.host)
         self.monitor.filename = h5.filename
@@ -944,48 +1029,55 @@ class Starmap(object):
         """
         Submit the given arguments to the underlying task
         """
-        func = func or self.task_func
-        if not hasattr(self, 'socket'):  # setup the PULL socket the first time
-            self.socket = Socket(
-                self.receiver, zmq.PULL, 'bind', starmap=self
-            ).__enter__()
-            self.monitor.shared = self._shared
-            self.monitor.backurl = 'tcp://%s:%s' % (
-                self.return_ip, self.socket.port)
-            if self.distribute == 'slurm':
-                self.init_slurm()
-        dist = 'no' if self.num_tasks == 1 else self.distribute
-        if dist != 'no':
-            pickled = isinstance(args[0], Pickled)
-            if not pickled:
-                assert not isinstance(args[-1], Monitor)  # sanity check
-                args = pickle_sequence(args)
-            if func is None:
-                fname = self.task_func.__name__
-                argnames = self.argnames[:-1]
-            else:
-                fname = func.__name__
+        try:
+            func = func or self.task_func
+            if not hasattr(self, 'socket'):
+                self.objdir = new_objdir(self.monitor.filename, self.name)
+                self.socket = Socket(
+                    self.receiver, zmq.PULL, 'bind', starmap=self,
+                    decoder=functools.partial(read_pik, self.objdir)
+                ).__enter__()
+                self.monitor.objdir = self.objdir
+                self.monitor.shared = self._shared
+                self.monitor.backurl = 'tcp://%s:%s' % (
+                    self.return_ip, self.socket.port)
+                if self.distribute == 'slurm':
+                    self.init_slurm()
+            dist = 'no' if self.num_tasks == 1 else self.distribute
+            if dist != 'no':
+                pickled = isinstance(args[0], Pickled)
+                if not pickled:
+                    assert not isinstance(args[-1], Monitor)
+                    args = pickle_sequence(args)
                 argnames = getargnames(func)[:-1]
-            self.sent[fname] += {a: len(p) for a, p in zip(argnames, args)}
-        self.tasks[self.task_no] = submit[dist](self, func, args, self.monitor)
-        self.task_no += 1
+                self.sent[func.__name__] += {
+                    a: len(p) for a, p in zip(argnames, args)}
+            self.tasks[self.task_no] = submit[dist](
+                self, func, args, self.monitor)
+            self.task_no += 1
+        except BaseException:
+            self._cleanup()
+            raise
 
     def submit_all(self):
         """
         :returns: an IterResult object
         """
-        if self.num_tasks is None:  # loop on the iterator
-            for args in self.task_args:
-                self.submit(args)
-        else:  # build a task queue in advance
-            self.task_queue = [(self.task_func, args)
-                               for args in self.task_args]
-        dist = 'no' if self.num_tasks == 1 else self.distribute
-        if dist == 'slurm':
-            # submit the tasks via zmq
-            for func, args in self.task_queue:
-                self.submit(args, func=func)
-            self.task_queue.clear()
+        try:
+            if self.num_tasks is None:  # loop on the iterator
+                for args in self.task_args:
+                    self.submit(args)
+            else:  # build a task queue in advance
+                self.task_queue = [(self.task_func, args)
+                                   for args in self.task_args]
+            dist = 'no' if self.num_tasks == 1 else self.distribute
+            if dist == 'slurm':
+                for func, args in self.task_queue:
+                    self.submit(args, func=func)
+                self.task_queue.clear()
+        except BaseException:
+            self._cleanup()
+            raise
         return self.get_results()
 
     def get_results(self):
@@ -1028,6 +1120,7 @@ class Starmap(object):
         for name, shr in self._shared.items():
             logging.debug('Unlinking %s', name)
             shr.unlink()
+        self._shared.clear()
 
     # called by the zmq Socket
     def check_tasks_alive(self):
@@ -1132,8 +1225,30 @@ class Starmap(object):
         try:
             yield from self._loop_tasks()
         finally:
-            if self.perf == 'memory':
-                self._merge_performance()
+            try:
+                if self.perf == 'memory':
+                    self._merge_performance()
+            finally:
+                self._cleanup()
+
+    def _cleanup(self):
+        # remove the object directory, and for a throwaway calculation file
+        # also the file and its directory; the workers remove the pickles
+        # they read, so this is the second cleanup mechanism
+        if hasattr(self, 'socket'):
+            self.socket.close()
+        if self.objdir:
+            shutil.rmtree(self.objdir, ignore_errors=True)
+            self.objdir = None
+        if self.tmp_fname:
+            try:
+                self.tmp_h5.close()
+            finally:
+                if os.path.exists(self.tmp_fname):
+                    os.remove(self.tmp_fname)
+                shutil.rmtree(self.tmp_fname[:-5], ignore_errors=True)
+            self.tmp_fname = None
+        self.unlink()
 
     def _loop_tasks(self):
         self.busytime = AccumDict()  # name -> pid -> time
@@ -1176,7 +1291,6 @@ class Starmap(object):
                 self.n_out += 1
                 yield res
         self.log_percent()
-        self.socket.__exit__(None, None, None)
         self.tasks.clear()
         self.unlink()
         if self.expected_outputs:
