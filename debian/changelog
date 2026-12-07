@@ -2,6 +2,9 @@
   * Faster classical calculations with many GMPEs, like the CEUS model of
     USA: the contexts are passed to the GMPEs in batches of 16 MB, and the
     GMPEs are called on chunks with at most 64 MB of mean_stds
+  * Signed the zmq messages in zmq with a key derived from the authkey
+    in openquake.cfg for zmq clusters or from $OQ_DATADIR/zmq.key for
+    slurm clusters
   * Fixed the investigation time counted twice in the occurrence rates
     of multi-fault sources with infer_occur_rates = true
 

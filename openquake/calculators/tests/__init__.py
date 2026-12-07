@@ -114,7 +114,11 @@ def check_open(fname, mode='r', buffering=-1, encoding=None, errors=None,
 
 
 def open8(fname, mode='r'):
-    return orig_open(fname, mode, encoding='utf-8')
+    writing = any(flag in mode for flag in 'wax+')
+    is_csv = isinstance(fname, (str, os.PathLike)) and os.fspath(
+        fname).lower().endswith('.csv')
+    newline = '\r\n' if writing and is_csv else None
+    return orig_open(fname, mode, encoding='utf-8', newline=newline)
 
 
 collect_csv = {}  # outputname -> lines
