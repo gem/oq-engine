@@ -181,7 +181,8 @@ of the same section, which the installer sets on the master node. Therefore:
 
 ### Configuring the WebUI service
 
-The required systemd service is configured by the universal installer into the folder /etc/systemd/system/
+The required systemd service is configured by the universal installer into the folder /etc/systemd/system/.
+In a `server` or `devel_server` installation on a machine running systemd, `install.py` also creates or upgrades the database and then enables and starts the service, so the WebUI is running as soon as the installation is complete.
 
 #### Master node
 
