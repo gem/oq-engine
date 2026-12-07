@@ -67,6 +67,7 @@ test = [
     "flake8~=6.1.0",
     "playwright~=1.57.0; sys_platform == 'linux'",
     "pytest_playwright~=0.7.2; sys_platform == 'linux'",
+    "ruff~=0.17.6",
 ]
 impact = [
     "affine~=2.4.0",
