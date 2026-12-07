@@ -202,7 +202,7 @@ jobs:
           git clone "$SRC_URL" oq-engine
           cd oq-engine
           git checkout "$SRC_REF"
-          sudo -H $PY_TO_USE install.py devel_server
+          sudo -H $PY_TO_USE install.py --opt-deps test devel_server
           EOF
           chmod +x /tmp/scripts.sh
           sudo -i -u openquake HOME=/home/openquake SRC_URL="$SRC_URL" SRC_REF="$SRC_REF" PY_TO_USE=$(which python3) bash /tmp/scripts.sh

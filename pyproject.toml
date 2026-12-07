@@ -21,7 +21,7 @@ classifiers = [
 ]
 
 # Core dependencies (simplified based on common engine requirements)
-# Note: oq-engine uses requirements-py3x.txt files for exact pinning
+# Note: install.py takes these dependencies from the GEM wheelhouse
 dependencies = [
     "numpy~=2.4.6",
     "scipy~=1.17.1",
