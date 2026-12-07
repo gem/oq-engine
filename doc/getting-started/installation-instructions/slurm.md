@@ -75,26 +75,28 @@ All the nodes must run the same release of the engine, i.e. the same module.
 
 ## Installing on HPC
 
-This section is for the administrators of the HPC cluster.
+This section is for the administrators of the HPC cluster. In the
+following, `3.XX` stands for the number of the engine version to install.
+The current documentation was written for engine 3.27.
 
 Here are the installations instructions to create modules for
-engine 3.21 assuming you have python3.11 installed as modules.
+engine 3.XX assuming you have python3.11 installed as modules.
 
 We recommend choosing a base path for openquake and then installing 
-the different versions using the release number, in our example /apps/openquake/3.21.
+the different versions using the release number, in our example /apps/openquake/3.XX.
 This will create different modules for different releases
 
 ```
 # module load python/3.11
 # mkdir /apps/openquake
-# python3.11 -m venv /apps/openquake/3.21
-# source /apps/openquake/3.21/bin/activate
+# python3.11 -m venv /apps/openquake/3.XX
+# source /apps/openquake/3.XX/bin/activate
 # pip install -U pip
-# pip install -r https://github.com/gem/oq-engine/raw/engine-3.21/requirements-py310-linux64.txt
-# pip install openquake.engine==3.21
+# pip install -r https://github.com/gem/oq-engine/raw/engine-3.XX/requirements-py310-linux64.txt
+# pip install openquake.engine==3.XX
 ```
 Then you have to define the module file. In our cluster it is located in
-`/apps/Modules/modulefiles/openquake/3.21`, please use the appropriate
+`/apps/Modules/modulefiles/openquake/3.XX`, please use the appropriate
 location for your cluster. The content of the file should be the following:
 ```
 #%Module1.0
@@ -105,10 +107,10 @@ proc ModulesHelp { } {
   puts stderr "\n\tThis will add OpenQuake to your PATH environment variable."
 }
 
-module-whatis   "loads the OpenQuake 3.21 environment"
+module-whatis   "loads the OpenQuake 3.XX environment"
 
-set     version         3.21
-set     root    /apps/openquake/3.21 
+set     version         3.XX
+set     root    /apps/openquake/3.XX 
 
 prepend-path    LD_LIBRARY_PATH $root/lib64
 prepend-path    MANPATH         $root/share/man
@@ -117,7 +119,7 @@ prepend-path    PKG_CONFIG_PATH $root/lib64/pkgconfig
 prepend-path    XDG_DATA_DIRS   $root/share
 ```
 After installing the engine, the sysadmin has to create the file
-`/apps/openquake/3.21/openquake.cfg` (`install.py` does not create it for
+`/apps/openquake/3.XX/openquake.cfg` (`install.py` does not create it for
 user installations) and set a few parameters:
 ```
 [distribution]
