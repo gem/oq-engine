@@ -200,7 +200,7 @@ import psutil
 import numpy
 
 from openquake.baselib import config, hdf5, get_datadir
-from openquake.baselib.general import decode, gc_disabled
+from openquake.baselib.general import gc_disabled
 from openquake.baselib.zeromq import zmq, Socket, STALL_WARN
 from openquake.baselib.performance import (
     Monitor, PerfBuffer, memory_gb, init_performance, save_task_sent)
