@@ -237,13 +237,12 @@ class NZNSHM2022_KuehnEtAl2020SInter(KuehnEtAl2020SInter):
 
     apply_adj = apply_sigma_mu
 
-    def compute_adj(self, ctx: np.recarray, imts):
+    def compute_adj(self, ctx: np.recarray, imts, mean_stds):
         """
         See :meth:`superclass method
         <.base.GroundShakingIntensityModel.compute>`
         for spec of input and result values.
         """
-        mean_stds = np.zeros((4, len(imts), len(ctx)))
         mean, sig, tau, phi = mean_stds
         trt = self.DEFINED_FOR_TECTONIC_REGION_TYPE
         if self.m_b:
@@ -315,8 +314,7 @@ class NZNSHM2022_KuehnEtAl2020SInter(KuehnEtAl2020SInter):
                 phi[m] = C["phi"]
                 sig[m] = np.sqrt(C["tau"] ** 2.0 + C["phi"] ** 2.0)
 
-        return mean_stds, {
-            'sigma_mu': get_sigma_mu_adjustments(self, ctx, imts)}
+        return {'sigma_mu': get_sigma_mu_adjustments(self, ctx, imts)}
 
 
 class NZNSHM2022_KuehnEtAl2020SSlab(NZNSHM2022_KuehnEtAl2020SInter):

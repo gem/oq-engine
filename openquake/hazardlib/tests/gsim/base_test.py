@@ -77,8 +77,8 @@ def apply_test_shift(gsim, ctx, imts, mean_stds, adj, shift):
 class ShiftedGMPE(TGMPE):
     apply_adj = apply_test_shift
 
-    def compute_adj(self, ctx: numpy.recarray, imts):
-        return numpy.zeros((4, len(imts), len(ctx))), {}
+    def compute_adj(self, ctx: numpy.recarray, imts, mean_stds):
+        return {}
 
 
 class GeneratedComputeTestCase(unittest.TestCase):
@@ -96,13 +96,13 @@ class GeneratedComputeTestCase(unittest.TestCase):
                             phi):
                     pass
 
-                def compute_adj(self, ctx: numpy.recarray, imts):
+                def compute_adj(self, ctx: numpy.recarray, imts, mean_stds):
                     pass
 
     def test_compute_adj_without_apply_adj_is_an_error(self):
         with self.assertRaises(TypeError):
             class Bad(TGMPE):
-                def compute_adj(self, ctx: numpy.recarray, imts):
+                def compute_adj(self, ctx: numpy.recarray, imts, mean_stds):
                     pass
 
 

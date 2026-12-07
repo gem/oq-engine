@@ -903,13 +903,12 @@ class KuehnEtAl2020SInter(GMPE):
 
     apply_adj = apply_sigma_mu
 
-    def compute_adj(self, ctx: np.recarray, imts):
+    def compute_adj(self, ctx: np.recarray, imts, mean_stds):
         """
         See :meth:`superclass method
         <.base.GroundShakingIntensityModel.compute>`
         for spec of input and result values.
         """
-        mean_stds = np.zeros((4, len(imts), len(ctx)))
         mean, sig, tau, phi = mean_stds
         trt = self.DEFINED_FOR_TECTONIC_REGION_TYPE
         if self.m_b:
@@ -970,8 +969,7 @@ class KuehnEtAl2020SInter(GMPE):
             sig[m], tau[m], phi[m] = get_std_dev(
                 C, C_PGA, ctx, pga1100, self.ak23_cb14_sig)
 
-        return mean_stds, {
-            'sigma_mu': get_sigma_mu_adjustments(self, ctx, imts)}
+        return {'sigma_mu': get_sigma_mu_adjustments(self, ctx, imts)}
 
     # Coefficients in external file - supplied directly by the author
     with open(KUEHN_COEFFS) as f:

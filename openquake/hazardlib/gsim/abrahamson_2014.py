@@ -595,7 +595,7 @@ class AbrahamsonEtAl2014(GMPE):
 
     apply_adj = apply_nshm_shift
 
-    def compute_adj(self, ctx: np.recarray, imts):
+    def compute_adj(self, ctx: np.recarray, imts, mean_stds):
         """
         See :meth:`superclass method
         <.base.GroundShakingIntensityModel.compute>`
@@ -603,7 +603,6 @@ class AbrahamsonEtAl2014(GMPE):
         """
         # the hanging wall tapers do not depend on the IMT
         tapers = _get_hanging_wall_tapers(ctx)
-        mean_stds = np.zeros((4, len(imts), len(ctx)))
         mean, sig, tau, phi = mean_stds
         for m, imt in enumerate(imts):
             C = self.COEFFS[imt]
@@ -633,7 +632,7 @@ class AbrahamsonEtAl2014(GMPE):
             # get standard deviations
             sig[m], tau[m], phi[m] = _get_stddevs(
                 self.region, C, imt, ctx, sa1180)
-        return mean_stds, {}
+        return {}
 
     #: Coefficient tables as per annex B of Abrahamson et al. (2014)
     COEFFS = CoeffsTable(sa_damping=5, table="""\

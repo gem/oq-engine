@@ -1780,10 +1780,14 @@ class ContextMaker(object):
         start = 0
         for ctx in ctxs:
             slc = slice(start, start + len(ctx))
-            central, adj = compute_adj(backbone, ctx, self.imts)
-            for g, gsim in g_gsim_pairs:
+            out_central = out[:, first, :, slc]
+            out_central.fill(0)
+            adj = compute_adj(backbone, ctx, self.imts, out_central)
+            # Shift the first branch last since its slot holds the backbone.
+            for g, gsim in reversed(g_gsim_pairs):
                 branch = out[:, g, :, slc]
-                branch[:] = central
+                if g != first:
+                    branch[:] = out_central
                 run_adjustment(gsim, ctx, self.imts, branch, adj,
                                apply_adj, names)
             start = slc.stop
