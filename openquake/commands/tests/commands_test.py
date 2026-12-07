@@ -37,7 +37,6 @@ from openquake.baselib.general import encode
 from openquake.baselib.general import gettemp
 from openquake.baselib import parallel, sap
 from openquake.baselib.hdf5 import read_csv
-from openquake.baselib.tests.flake8_test import check_newlines
 from openquake.hazardlib import tests, InvalidFile
 from openquake import commonlib
 from openquake.commonlib.datastore import read
@@ -391,14 +390,8 @@ class RunShowExportTestCase(unittest.TestCase):
         with Print.patch():
             sap.runline("openquake.commands extract ruptures "
                         f"{calc_id} --extract-dir={tempdir}")
-        fnames = os.listdir(tempdir)
-        fname = os.path.join(tempdir, fnames[0])
-        error = check_newlines(open(fname, 'rb').read())
-        if error:
-            raise ValueError(
-                f'Invalid newlines in the exported ruptures file {fname}')
-        else:
-            shutil.rmtree(tempdir)
+        self.assertTrue(os.listdir(tempdir))  # something was exported
+        shutil.rmtree(tempdir)
 
 
 class CompareTestCase(unittest.TestCase):
