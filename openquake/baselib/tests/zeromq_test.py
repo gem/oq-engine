@@ -18,6 +18,7 @@
 import os
 import pickle
 import shutil
+import sys
 import tempfile
 import threading
 import unittest
@@ -26,6 +27,9 @@ from unittest import mock
 from openquake.baselib import zeromq as z
 
 KEY = b'k' * 32
+
+# the zmq keys are used only in zmq and slurm mode, on Linux servers
+NO_KEYS = sys.platform != 'linux'
 
 # recorded by the payload of a forged message, if it is ever unpickled
 RECORDED = []
@@ -50,6 +54,7 @@ def _echo_once(rep):
 
 class ZmqTestCase(unittest.TestCase):
 
+    @unittest.skipIf(NO_KEYS, 'no zmq key in non-cluster mode')
     def test_zmq_key(self):
         datadir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, datadir)
@@ -83,6 +88,7 @@ class ZmqTestCase(unittest.TestCase):
             self.assertNotEqual(z.zmq_key(), key)
         self.assertEqual(os.listdir(datadir), ['zmq.key'])
 
+    @unittest.skipIf(NO_KEYS, 'no zmq key in non-cluster mode')
     def test_zmq_key_rejected(self):
         # a key readable by others, a symlink or a wrong size are refused
         datadir = tempfile.mkdtemp()
