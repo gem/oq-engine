@@ -19,11 +19,11 @@
 """
 Utilities for sharing central GSIM computations across branches.
 
-A shifted GSIM class declares two methods. ``compute_adj(self, ctx, imts)``
-computes the central part, which is shared by the branches with the same
-constructor options. It returns a pair ``(mean_stds, adj)``: ``mean_stds`` is
-an array of shape (4, M, N) holding the mean, sig, tau and phi, and ``adj``
-is a dictionary term -> array, which is empty when there is nothing to share.
+A shifted GSIM class declares two methods. ``compute_adj(self, ctx, imts,
+mean_stds)`` computes the central part, which is shared by the branches with
+the same constructor options. It fills ``mean_stds``, the mean, sig, tau and
+phi arrays, in place and returns a dictionary term -> array, which is
+empty when there is nothing to share.
 ``apply_adj(self, ctx, imts, mean_stds, adj, *options)`` applies the
 adjustment of a single branch, where ``options`` are the constructor options
 that vary by branch and ``mean_stds`` holds the mean, sig, tau and phi
@@ -74,9 +74,7 @@ def generate_compute(compute_adj, apply_adj):
 
     def compute(self, ctx: numpy.recarray, imts, mean, sig, tau, phi):
         mean_stds = (mean, sig, tau, phi)
-        central, adj = compute_adj(self, ctx, imts)
-        for out, arr in zip(mean_stds, central):
-            out[:] = arr
+        adj = compute_adj(self, ctx, imts, mean_stds)
         run_adjustment(self, ctx, imts, mean_stds, adj, apply_adj, names)
 
     compute.__doc__ = ("Compute mean, sig, tau and phi: the central "

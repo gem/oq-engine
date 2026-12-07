@@ -98,13 +98,11 @@ class NSHMP2014(base.GMPE):
 
     apply_adj = _apply_shift
 
-    def compute_adj(self, ctx: np.recarray, imts):
+    def compute_adj(self, ctx: np.recarray, imts, mean_stds):
         """Compute mean, sig, tau and phi, and return the adjustment."""
-        mean_stds = np.zeros((4, len(imts), len(ctx)))
         mean, sig, tau, phi = mean_stds
         self.gsim.compute(ctx, imts, mean, sig, tau, phi)
-        shift = nga_west2_epistemic_adjustment(ctx.mag, ctx.rrup)
-        return mean_stds, {'shift': shift}
+        return {'shift': nga_west2_epistemic_adjustment(ctx.mag, ctx.rrup)}
 
 
 # populate gsim_aliases

@@ -119,11 +119,11 @@ If your model uses the NSHM epistemic shift, set
 ``self.sigma_mu_epsilon`` from the constructor, then declare two methods on
 the class:
 
-- ``compute_adj(self, ctx, imts)`` computes the central part, which is
-  shared by the branches with the same options. It returns a pair
-  ``(mean_stds, adj)``: ``mean_stds`` is an array of shape ``(4, M, N)``
-  holding ``(mean, sig, tau, phi)``, and ``adj`` is a dictionary mapping
-  names to arrays, which is empty when there is nothing to share.
+- ``compute_adj(self, ctx, imts, mean_stds)`` computes the central part,
+  which is shared by the branches with the same options. It fills
+  ``mean_stds`` in place, which holds the arrays ``(mean, sig, tau, phi)``,
+  and returns a dictionary mapping names to arrays, which is empty when
+  there is nothing to share.
 - ``apply_adj(self, ctx, imts, mean_stds, adj, sigma_mu_epsilon)`` applies
   the adjustment of a single branch. Its final argument names the branch
   option that changes the result:
@@ -132,11 +132,10 @@ the class:
 from openquake.hazardlib.gsim.abrahamson_2014 import get_epistemic_sigma
 
 class MyGMPE(GMPE):
-    def compute_adj(self, ctx: np.recarray, imts):
-        mean_stds = np.zeros((4, len(imts), len(ctx)))
+    def compute_adj(self, ctx: np.recarray, imts, mean_stds):
         mean, sig, tau, phi = mean_stds
         ...  # fill the central mean and standard deviations
-        return mean_stds, {}  # the central adjustments, term -> array
+        return {}  # the central adjustments, as a dictionary term -> array
 
     def apply_adj(self, ctx: np.recarray, imts, mean_stds, adj,
                    sigma_mu_epsilon):

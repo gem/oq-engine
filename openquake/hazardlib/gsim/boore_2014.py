@@ -347,13 +347,12 @@ class BooreEtAl2014(GMPE):
 
     apply_adj = apply_nshm_shift
 
-    def compute_adj(self, ctx: np.recarray, imts):
+    def compute_adj(self, ctx: np.recarray, imts, mean_stds):
         """
         See :meth:`superclass method
         <.base.GroundShakingIntensityModel.compute>`
         for spec of input and result values.
         """
-        mean_stds = np.zeros((4, len(imts), len(ctx)))
         mean, sig, tau, phi = mean_stds
         if self.usgs_basin_scaling and self.region == 'nobasin':
             raise ValueError('USGS basin scaling requires a '
@@ -372,7 +371,7 @@ class BooreEtAl2014(GMPE):
                                   self.usgs_basin_scaling,
                                   self.cybershake_basin_adj))
             sig[m], tau[m], phi[m] = _get_stddevs(self.kind, C, ctx)
-        return mean_stds, {}
+        return {}
 
     COEFFS = CoeffsTable(sa_damping=5, table="""\
     IMT            e0          e1          e2          e3         e4          e5          e6         Mh          c1         c2          c3          h        Dc3           c            Vc          f4          f5          f6          f7           R1           R2        DfR        DfV         f1         f2       tau1       tau2
