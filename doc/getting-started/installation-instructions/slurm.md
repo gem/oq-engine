@@ -116,8 +116,9 @@ prepend-path    PATH            $root/bin
 prepend-path    PKG_CONFIG_PATH $root/lib64/pkgconfig
 prepend-path    XDG_DATA_DIRS   $root/share
 ```
-After installing the engine, the sysadmin has to edit the file
-`/opt/openquake/venv/openquake.cfg` and set a few parameters:
+After installing the engine, the sysadmin has to create the file
+`/apps/openquake/3.21/openquake.cfg` (`install.py` does not create it for
+user installations) and set a few parameters:
 ```
 [distribution]
 oq_distribute = slurm
