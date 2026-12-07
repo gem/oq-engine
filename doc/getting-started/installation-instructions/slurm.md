@@ -13,7 +13,7 @@ Let's consider a user with ssh access to a SLURM cluster. The only
 thing the user has to do after logging in is to load the openquake
 libraries with the command
 ```
-$ load module openquake
+$ module load openquake
 ```
 Then running a calculation is quite trivial. The user has two choices:
 to run the calculation on a single node with the command
