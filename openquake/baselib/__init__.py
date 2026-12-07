@@ -150,24 +150,5 @@ def use_server():
     return is_server_installation() and getpass.getuser() != 'openquake'
 
 
-def get_datadir():
-    """
-    Extracts the path of the directory where the openquake data are stored
-    from the environment ($OQ_DATADIR) or from the shared_dir in the
-    configuration file.
-    """
-    datadir = os.environ.get('OQ_DATADIR')
-    if not datadir:
-        shared_dir = config.directory.shared_dir
-        if shared_dir:
-            user = getpass.getuser()
-            # special case for /opt/openquake/openquake -> /opt/openquake
-            datadir = os.path.join(shared_dir, user, 'oqdata').replace(
-                'openquake/openquake', 'openquake')
-        else:  # use the home of the user
-            datadir = os.path.join(os.path.expanduser('~'), 'oqdata')
-    return datadir
-
-
 # the version is managed by the universal installer
 __version__ = '3.27.0'

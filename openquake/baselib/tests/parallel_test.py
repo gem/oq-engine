@@ -86,7 +86,7 @@ class StallDiagnosticsTestCase(unittest.TestCase):
         sock.zsocket = mock.Mock(closed=True)
         sock.zsocket.poll.side_effect = [
             False, True, False, zeromq.zmq.ZMQError()]
-        sock.zsocket.recv_json.return_value = 'recovered'
+        sock.zsocket.recv_pyobj.return_value = 'recovered'
         with mock.patch.object(zeromq.time, 'monotonic',
                                side_effect=[0, 200, 201, 401]), \
                 mock.patch.object(zeromq.logging, 'debug') as log:
@@ -182,7 +182,7 @@ class StallDiagnosticsTestCase(unittest.TestCase):
                     worker.send.side_effect = reply
                     sock = mock.Mock(zsocket=receiver)
                     self.smap._zmq_stall_report(sock)
-                self.assertEqual(receiver.recv_json(),
+                self.assertEqual(receiver.recv_pyobj(),
                                  'completed task result')
 
 

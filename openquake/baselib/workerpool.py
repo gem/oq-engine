@@ -19,24 +19,15 @@ import os
 import sys
 import time
 import socket
-import pickle
 import signal
-import shutil
-import logging
 import getpass
-import functools
 import subprocess
 from datetime import timezone
 from concurrent.futures import ProcessPoolExecutor
 import psutil
 from openquake.baselib import (
-    DotDict, zeromq as z, general, performance, parallel, config, sap,
-    get_datadir)
-try:
-    from setproctitle import setproctitle
-except ImportError:
-    def setproctitle(title):
-        "Do nothing"
+    DotDict, zeromq as z, general, performance, parallel, config, sap)
+from setproctitle import setproctitle
 
 UTC = timezone.utc
 
@@ -211,22 +202,17 @@ class WorkerMaster(object):
         Start the workers, run a debug job, print some info and stop
         """
         self.start()
-        fname = parallel.throwaway_fname()
-        objdir = parallel.new_objdir(fname, 'zmq-debug')
         try:
             mon = performance.Monitor(
                 'zmq-debug', database_host=config.server.host)
             mon.inject = True
-            mon.objdir = objdir
             rec_host = (config.server.receiver_host or config.server.host
                         or '127.0.0.1')
             receiver = 'tcp://%s:%s' % (
                 rec_host, config.server.receiver_ports)
             ntasks = len(self.host_cores) * 2
             task_no = 0
-            decoder = functools.partial(parallel.read_pik, objdir)
-            with z.Socket(receiver, z.zmq.PULL, 'bind',
-                          decoder=decoder) as pull:
+            with z.Socket(receiver, z.zmq.PULL, 'bind') as pull:
                 mon.backurl = 'tcp://%s:%s' % (rec_host, pull.port)
                 for host, port, _ in self.host_cores:
                     url = 'tcp://%s:%s' % (host, port)
@@ -234,15 +220,12 @@ class WorkerMaster(object):
                     with z.Socket(url, z.zmq.REQ, 'connect') as sock:
                         for i in range(2):
                             msg = 'executing task #%d' % task_no
-                            task = (debug_task, (msg,), task_no, mon)
-                            sock.send(['task', parallel.write_pik(
-                                objdir, task)])
+                            sock.send((debug_task, (msg,), task_no, mon))
                             task_no += 1
                 results = list(get_results(pull, ntasks))
                 print(f'{results=}')
         finally:
             self.stop()
-            shutil.rmtree(fname[:-5], ignore_errors=True)
         return 'debugged'
 
 
@@ -262,25 +245,6 @@ def debug_task(msg, mon):
     print(socket.gethostname(), msg)
     # while True: pass
     return mon.task_no
-
-
-# the tasks are pickle files in the object directories of the data directory,
-# i.e. <datadir>/calc_*/<name>_<uuid>/<uuid>.pik; the name comes from the
-# socket, so only this layout is accepted, and the file is removed after use
-def _read_task(path):
-    root = os.path.realpath(get_datadir())
-    parts = []
-    if isinstance(path, str) and os.path.isabs(path):
-        parts = os.path.relpath(os.path.realpath(path), root).split(os.sep)
-    if (len(parts) != 3 or not parts[0].startswith('calc_') or
-            not parts[2].endswith('.pik')):
-        raise ValueError('invalid task file: %r' % (path,))
-    real = os.path.realpath(path)
-    # Users with write access to oqdata are trusted to submit pickle files.
-    with open(real, 'rb') as f:
-        task = pickle.load(f)
-    os.remove(real)
-    return task
 
 
 class WorkerPool(object):
@@ -328,14 +292,42 @@ class WorkerPool(object):
         try:
             with z.Socket(ctrl_url, z.zmq.REP, 'bind') as ctrlsock:
                 for cmd in ctrlsock:
-                    try:
-                        reply = self._handle_command(cmd)
-                    except (IndexError, TypeError, ValueError, OSError) as exc:
-                        logging.warning('Rejected worker command: %s', exc)
-                        reply = 'invalid command'
-                    ctrlsock.send(reply)
-                    if cmd == 'stop' and reply.startswith('stopping'):
+                    if cmd == 'stop':
+                        # ZMQ expects a reply, we have to send a dummy
+                        # message to avoid zombies
+                        ctrlsock.send(f'stopping pid={self.pid}')
                         break
+                    elif cmd == 'restart':
+                        self.stop()
+                        self.pool = ProcessPoolExecutor(
+                            self.num_workers, general.mp,
+                            parallel.init_worker, ('oq-zworker',))
+                        self.futures.clear()
+                        ctrlsock.send('restarted')
+                    elif cmd == 'getpid':
+                        ctrlsock.send(self.pid)
+                    elif cmd == 'get_num_workers':
+                        ctrlsock.send(self.num_workers)
+                    elif cmd == 'get_executing':
+                        ctrlsock.send(
+                            ' '.join(sorted(f.task_id for f in self.futures)))
+                    elif cmd == 'run_jobs':
+                        pik = os.path.join(self.calc_dir, 'jobs.pik')
+                        lst = ['python', '-m', 'openquake.engine.engine', pik]
+                        subprocess.Popen(lst)
+                        ctrlsock.send("started %d" % self.job_id)
+                    elif cmd == 'memory_gb':
+                        ctrlsock.send(performance.memory_gb(
+                            self.pool._processes))
+                    elif isinstance(cmd, tuple):
+                        _func, _args, taskno, mon = cmd
+                        fut = self.pool.submit(parallel.safely_call, *cmd)
+                        fut.task_id = f'{mon.calc_id}-{taskno}'
+                        self.futures.add(fut)
+                        fut.add_done_callback(self.futures.discard)
+                        ctrlsock.send('submitted')
+                    else:
+                        ctrlsock.send('unknown command')
         finally:
             self.stop()
 
@@ -349,41 +341,6 @@ class WorkerPool(object):
         self.pool.shutdown()
         self.futures.clear()
         return 'WorkerPool on %s stopped' % self.hostname
-
-    def _handle_command(self, cmd):
-        # Validate task requests before indexing or submitting their payload.
-        if cmd == 'stop':
-            return f'stopping pid={self.pid}'
-        if cmd == 'restart':
-            self.stop()
-            self.pool = ProcessPoolExecutor(
-                self.num_workers, general.mp, parallel.init_worker,
-                ('oq-zworker',))
-            return 'restarted'
-        if cmd == 'getpid':
-            return self.pid
-        if cmd == 'get_num_workers':
-            return self.num_workers
-        if cmd == 'get_executing':
-            return ' '.join(sorted(f.task_id for f in self.futures))
-        if cmd == 'run_jobs':
-            pik = os.path.join(self.calc_dir, 'jobs.pik')
-            subprocess.Popen(['python', '-m', 'openquake.engine.engine', pik])
-            return 'started %d' % self.job_id
-        if cmd == 'memory_gb':
-            return performance.memory_gb(self.pool._processes)
-        if (isinstance(cmd, list) and len(cmd) == 2 and
-                cmd[0] == 'task' and isinstance(cmd[1], str)):
-            task = _read_task(cmd[1])
-            if not isinstance(task, (tuple, list)) or len(task) != 4:
-                raise ValueError('invalid task payload')
-            _func, _args, taskno, mon = task
-            fut = self.pool.submit(parallel.safely_call, *task)
-            fut.task_id = f'{mon.calc_id}-{taskno}'
-            self.futures.add(fut)
-            fut.add_done_callback(self.futures.discard)
-            return 'submitted'
-        return 'unknown command'
 
 
 def workerpool(num_workers: int=-1, job_id: int=0, *, ctrl_port: int=0):
