@@ -580,9 +580,9 @@ def install_engine(inst, opt_deps, pycmd, version, noupgrade):
             subprocess.check_call(
                 [pycmd, "-m", "pip", "install"] + upgrade
                 + ["--no-index", "--no-cache-dir",
-                   "--find-links", GEM_WHEELS_URL, "-e", "openquake.engine"
+                   "--find-links", GEM_WHEELS_URL, "openquake.engine"
                    + ( "[" + opt_deps + "]" ) if opt_deps else ""
-                   + " @ " + git_zip_url(commit), "--no-clean"], env=custom_env)
+                   + "@" + git_zip_url(commit), "--no-clean"], env=custom_env)
 
         fix_version(commit, inst.VENV)
     subprocess.check_call([pycmd, "-m", "pip", "check"])
