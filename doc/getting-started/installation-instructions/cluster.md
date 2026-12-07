@@ -16,7 +16,7 @@ The _shared directory_ must be exported from the master node to the workers via 
 
 Starting from OpenQuake 2.3 the software and all its libraries are located in `/opt/openquake`. Also that folder must be exported from the master node to the workers.
 
-As soon as the shared export is in place, the `shared_dir` config parameter in `openquake.cfg` must be configured to point to the path of the exported dir on the _master_ node and to where the export is mounted on each _worker_ node.
+As soon as the shared export is in place, the `shared_dir` config parameter in `openquake.cfg` must be configured to point to the path of the exported dir on the _master_ node. The export must be mounted on each _worker_ node at the same absolute path: the workers open the files at the paths sent by the master, so a different mount point makes the calculation fail.
 
 ```
 [directory]
@@ -49,13 +49,17 @@ It is not necessary to configure `openquake.cfg` for `/opt/openquake/venv`
 
 ### Network and security considerations
 
-The worker nodes should be isolated from the external network using
-either a dedicated internal network or a firewall. Also the WebUI
-is meant to be used internally and should not face the public directly.
+The messages between the **master node** and the **worker nodes** are
+Python pickles, so any host that can connect to the ports listed below
+can run code on the master or on the workers. The worker nodes and the
+master must therefore be isolated from the external network using either
+a dedicated internal network or a firewall, which must allow those ports
+only from the cluster nodes. Also the WebUI is meant to be used
+internally and should not face the public directly.
 
 The following ports must be open on the **master node**:
 
-* 1912-1920 for ZeroMQ receivers
+* 1912-1930 for ZeroMQ receivers (the default of `receiver_ports`)
 * 8800 for the API/WebUI (optional)
 
 The following port must be open on the **workers node**:
@@ -103,6 +107,10 @@ Python code in the folder `/opt/openquake/venv`. Since
 `/opt/openquake` is exported to the workers via NFS there will be no
 need to install anything on the worker nodes except Python.
 
+The master and the workers must run the same version of the engine,
+since they exchange pickles of engine objects: the shared `/opt/openquake`
+installation guarantees it.
+
 ## OpenQuake Engine 'master' node configuration File
 
 ```{warning}
@@ -136,7 +144,7 @@ oq_distribute = zmq
 # on multi-node cluster it must be the IP or hostname
 # of the master node (on the master node cfg too)
 host = < IP address of master>
-receiver_ports = 1912-1920
+receiver_ports = 1912-1930
 
 [zworkers]
 host_cores = < IP address of worker1> -1, < IP address of worker2> -1
@@ -165,9 +173,9 @@ The required systemd service is configured by the universal installer into the f
 
 ```
 $ oq workers status
-[('192.168.2.1', 1, 64), ('192.168.2.2', 7, 64), ('192.168.2.3', 7, 64)]
+[('192.168.2.1:1909', 1, 64), ('192.168.2.2:1909', 7, 64), ('192.168.2.3:1909', 7, 64)]
 ```
-For each worker in the cluster you can see its IP and the cores which are
+For each worker in the cluster you can see its IP and port (`host:port`) and the cores which are
 currently running with respect to the number of cores available (for instance
 on the host 192.168.2.1 only 1 core of 64 is running, while in the other
 two workers 7 cores are running each).
