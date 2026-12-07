@@ -1,14 +1,11 @@
   [Michele Simionato]
-  * Better task distribution in classical calculations with GMPEs sharing
-    a central computation, like the CEUS model of USA: in the weights of
-    the sources the other GMPEs sharing it count as 1/4 of a GMPE
-  * Faster classical calculations with many GMPEs, like the CEUS model of
-    USA: the contexts are passed to the GMPEs in batches of 16 MB, and the
-    GMPEs are called on chunks with at most 64 MB of mean_stds
   * Faster classical calculations with the NGA East GMPEs of the CEUS
     model of USA: the branches share the computation of the standard
     deviations and of the Vs30 terms, and the cache of the GMPE tables
     holds all the combinations of GMPEs, magnitudes and IMTs
+  * Faster classical calculations with many GMPEs: the contexts are passed
+    to the GMPEs in batches of 16 MB, and the GMPEs are called on chunks
+    with at most 64 MB of mean_stds
   * Fixed the investigation time counted twice in the occurrence rates
     of multi-fault sources with infer_occur_rates = true
 
