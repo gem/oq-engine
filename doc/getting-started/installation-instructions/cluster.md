@@ -109,7 +109,8 @@ need to install anything on the worker nodes except Python.
 
 The master and the workers must run the same version of the engine,
 since they exchange pickles of engine objects: the shared `/opt/openquake`
-installation guarantees it.
+installation guarantees it. The workers also refuse the tasks of a master
+running another version.
 
 ## OpenQuake Engine 'master' node configuration File
 
@@ -136,14 +137,16 @@ The following file (on all nodes) should be modified to enable
 
 ```
 [distribution]
-# enable celery only if you have a cluster
+# run the calculations on the workers listed in [zworkers]
 oq_distribute = zmq
 
 [server]
-# address of the dbserver
-# on multi-node cluster it must be the IP or hostname
-# of the master node (on the master node cfg too)
+# address of the master node: it must be the same on the master and on all
+# the workers, since the workers refuse the tasks if it differs
 host = < IP address of master>
+# address the workers use to send the results back to the master; if empty,
+# the IP address of the hostname of the master node is used
+receiver_host =
 receiver_ports = 1912-1930
 
 [zworkers]
@@ -155,9 +158,26 @@ Notice that the -1 in `< IP address of worker1> -1` means that all the
 cores in that worker will be used. You can use a number between 0 and
 the maximum number of available core to limit the resource usage. The
 engine will automatically start and stop zmq processes on the worker
-nodes at each new calculation, *provided the user openquake has ssh
-access to the workers*.  Please note that you must list explicitly the
-workers that you want to use.
+nodes at each new calculation, *provided the user openquake, who runs the
+WebUI, has ssh access to the workers* (see the section below).  Please note
+that you must list explicitly the workers that you want to use.
+
+### Users and the WebUI
+
+On a server installation the calculation of a regular user runs in the
+user's own process, with the data in `shared_dir/<user>/oqdata`, while the
+workers run as the user `openquake`. The database and the workers are
+reached through the WebUI: the engine of a regular user calls the internal
+API of the WebUI, at the address `server` of the `[webapi]` section of
+`openquake.cfg` (by default `http://localhost:8800`), with the key `authkey`
+of the same section, which the installer sets on the master node. Therefore:
+
+- the `openquake-webui` service must be running on the master node, also
+  when the calculations are launched from the command line;
+- on every other node from which the users run calculations, `[webapi] server`
+  must be the address of the WebUI of the master node, and `authkey` must be
+  the same key;
+- the WebUI starts and stops the workers as the user `openquake`, over ssh.
 
 ### Configuring the WebUI service
 
