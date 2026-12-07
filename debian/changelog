@@ -1,8 +1,7 @@
   [Michele Simionato]
-  * Signed the zmq messages in zmq and slurm mode with a key derived from
-    the authkey in openquake.cfg or, if not set, from $OQ_DATADIR/zmq.key,
-    created automatically and readable only by its owner; unsigned zmq
-    sockets are accepted only on 127.0.0.1
+  * Signed the zmq messages in zmq with a key derived from the authkey
+    in openquake.cfg for zmq clusters or from $OQ_DATADIR/zmq.key for
+    slurm clusters
   * Fixed the investigation time counted twice in the occurrence rates
     of multi-fault sources with infer_occur_rates = true
 
@@ -48,7 +47,7 @@
     GMM for France. Experimental status will be removed once implementation
     can be validated against independent test results provided by the model
     authors (for now unit tests are circular). QA test added to classical/case_21.
-  
+
   [Michele Simionato]
   * Fixed scenario calculations with a `rupture_dict`, a region grid, a site
     model and an exposure: the complete site collection was not associated
