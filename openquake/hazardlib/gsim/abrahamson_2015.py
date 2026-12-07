@@ -383,12 +383,13 @@ class AbrahamsonEtAl2015SInter(GMPE):
 
     apply_adj = apply_sigma_mu
 
-    def compute_adj(self, ctx: np.recarray, imts, mean_stds):
+    def compute_adj(self, ctx: np.recarray, imts):
         """
         See :meth:`superclass method
         <.base.GroundShakingIntensityModel.compute>`
         for spec of input and result values.
         """
+        mean_stds = np.zeros((4, len(imts), len(ctx)))
         mean, sig, tau, phi = mean_stds
         C_PGA = self.COEFFS[PGA()]
         dc1_pga = self.delta_c1 or self.COEFFS_MAG_SCALE[PGA()]["dc1"]
@@ -415,7 +416,7 @@ class AbrahamsonEtAl2015SInter(GMPE):
             tau[m] = C['tau']
             phi[m] = C["phi"] if self.ergodic else np.sqrt(
                 C["sigma_ss"] ** 2. - C["tau"] ** 2.)
-        return {}
+        return mean_stds, {}
 
     # Period-dependent coefficients (Table 3)
     COEFFS = CoeffsTable(sa_damping=5, table="""\

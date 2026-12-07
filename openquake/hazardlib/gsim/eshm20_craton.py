@@ -248,10 +248,11 @@ class ESHM20Craton(GMPE):
 
     apply_adj = apply_sigma_mu
 
-    def compute_adj(self, ctx: np.recarray, imts, mean_stds):
+    def compute_adj(self, ctx: np.recarray, imts):
         """
         Returns the mean and standard deviations
         """
+        mean_stds = np.zeros((4, len(imts), len(ctx)))
         mean, sig, tau, phi = mean_stds
         C_ROCK = self.COEFFS[PGA()]
         pga_r = get_hard_rock_mean(C_ROCK, ctx)
@@ -273,7 +274,7 @@ class ESHM20Craton(GMPE):
             sig[m], tau[m], phi[m] = get_stddevs(
                 self.ergodic, self.tau_model, self.TAU, self.PHI_SS,
                 imt, ctx)
-        return {}
+        return mean_stds, {}
 
     COEFFS = CoeffsTable(sa_damping=5, table="""\
     imt                    e1                 b1                    b2                  b3                  c1                   c2                    c3            sigma_mu

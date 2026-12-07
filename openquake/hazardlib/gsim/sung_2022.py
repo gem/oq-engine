@@ -375,9 +375,11 @@ class SungEtAl2022NonErgodic(SungEtAl2022):
     # non-ergodic backbone derives phi from total sigma and tau.
     apply_adj = apply_branch_shift
 
-    def compute_adj(self, ctx: np.recarray, imts, mean_stds):
+    def compute_adj(self, ctx: np.recarray, imts):
         """Compute the non-ergodic backbone and resolve adjustment indices."""
-        return compute_central(self, ctx, imts, mean_stds)
+        mean_stds = np.zeros((4, len(imts), len(ctx)))
+        adj = compute_central(self, ctx, imts, mean_stds)
+        return mean_stds, adj
 
     # The Coefficients used here are the same of the ergodic model BUT the
     # standard deviations differ given they are for the non-ergodic variant

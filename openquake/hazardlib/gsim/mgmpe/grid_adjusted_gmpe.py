@@ -670,6 +670,13 @@ def compute_central(gsim, ctx: np.recarray, imts, mean_stds):
     return adj
 
 
+# the buffer of the central part is created here, see compute_central
+def _compute_adj(gsim, ctx, imts):
+    mean_stds = np.zeros((4, len(imts), len(ctx)))
+    adj = compute_central(gsim, ctx, imts, mean_stds)
+    return mean_stds, adj
+
+
 def apply_epsilons(gsim, ctx, imts, mean_stds, adj, epsilons, path_cap):
     """
     Add this branch's eps * mean_se shift to the central mean.
@@ -933,4 +940,4 @@ class GridAdjustedGMPE(GMPE):
 
     apply_adj = apply_epsilons
 
-    compute_adj = compute_central
+    compute_adj = _compute_adj

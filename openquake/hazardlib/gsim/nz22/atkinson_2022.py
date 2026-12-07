@@ -331,7 +331,8 @@ class Atkinson2022Crust(GMPE):
 
     apply_adj = _apply_epistemic_shift
 
-    def compute_adj(self, ctx: np.recarray, imts, mean_stds):
+    def compute_adj(self, ctx: np.recarray, imts):
+        mean_stds = np.zeros((4, len(imts), len(ctx)))
         mean, sig, tau, phi = mean_stds
         trt = self.DEFINED_FOR_TECTONIC_REGION_TYPE
         C_PGA = self.COEFFS[PGA()]
@@ -359,7 +360,7 @@ class Atkinson2022Crust(GMPE):
                     self.suffix, C, C_PGA, imt, pga_rock, ctx.vs30)
             else:
                 sig[m], tau[m], phi[m] = get_stddevs(self.suffix, C)
-        return {}
+        return mean_stds, {}
 
     # periods given by 1 / 10 ** COEFFS['f']
     with Atk22_COEFFS.open() as coefs_file:

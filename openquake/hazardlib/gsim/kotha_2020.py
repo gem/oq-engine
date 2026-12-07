@@ -535,12 +535,13 @@ class KothaEtAl2020(GMPE):
 
     apply_adj = _apply_mean_shift
 
-    def compute_adj(self, ctx: np.recarray, imts, mean_stds):
+    def compute_adj(self, ctx: np.recarray, imts):
         """
         See :meth:`superclass method
         <.base.GroundShakingIntensityModel.compute>`
         for spec of input and result values.
         """
+        mean_stds = np.zeros((4, len(imts), len(ctx)))
         mean, sig, tau, phi = mean_stds
         # Point-in-polygon assignments do not depend on IMT, so compute them
         # once per compute call and reuse across all IMTs.
@@ -581,7 +582,8 @@ class KothaEtAl2020(GMPE):
                 mean[m] -= np.log(100.0 * g)
             sig[m], tau[m], phi[m] = get_stddevs(
                 self.kind, self.ergodic, phi_s2s, C, ctx, imt)
-        return {} if tec_feat_idx is None else {'tec_feat_idx': tec_feat_idx}
+        adj = {} if tec_feat_idx is None else {'tec_feat_idx': tec_feat_idx}
+        return mean_stds, adj
 
     # Coefficients obtained direclty from the regression outputs of
     # Kotha et al. (2020)

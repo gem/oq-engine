@@ -755,12 +755,13 @@ class ChiouYoungs2014(GMPE):
 
     apply_adj = apply_nshm_shift
 
-    def compute_adj(self, ctx: np.recarray, imts, mean_stds):
+    def compute_adj(self, ctx: np.recarray, imts):
         """
         See :meth:`superclass method
         <.base.GroundShakingIntensityModel.compute>`
         for spec of input and result values.
         """
+        mean_stds = np.zeros((4, len(imts), len(ctx)))
         mean, sig, tau, phi = mean_stds
         # Reference to page 1144, PSA might need PGA value
         self.conf['imt'] = PGA()
@@ -793,7 +794,7 @@ class ChiouYoungs2014(GMPE):
                 
 
                 sig[m], tau[m], phi[m] = imt_sig, imt_tau, imt_phi
-        return {}
+        return mean_stds, {}
 
     #: Coefficient tables are constructed from values in tables 1 - 5
     COEFFS = CoeffsTable(sa_damping=5, table="""\

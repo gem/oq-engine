@@ -489,15 +489,17 @@ class ModifiableGMPE(GMPE):
         self.rock_vs30 = 0.
         self.adjustments = _build_adjustments(self, options)
 
-    def compute_adj(self, ctx: np.recarray, imts, mean_stds):
+    def compute_adj(self, ctx: np.recarray, imts):
         """Compute the base predictions before applying output adjustments."""
         if self.rock_vs30:
             ctx = ctx.copy()
             ctx.vs30 = self.rock_vs30
+        mean_stds = np.zeros((4, len(imts), len(ctx)))
         if self.conditional_model is not None:
-            return self.conditional_model.compute_base(ctx, imts, mean_stds)
+            adj = self.conditional_model.compute_base(ctx, imts, mean_stds)
+            return mean_stds, adj
         self.gmpe.compute(ctx, imts, *mean_stds)
-        return {}
+        return mean_stds, {}
 
     def apply_adj(self, ctx, imts, mean_stds, adj):
         """Apply each adjustment to all its IMTs in declaration order."""

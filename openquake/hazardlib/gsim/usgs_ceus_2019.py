@@ -376,13 +376,15 @@ class NGAEastUSGSGMPE(NGAEastGMPE):
         # NGAEastGMPE.__init__ reads the gmpe_table and the models
         super().__init__(gmpe_table)
 
-    def compute_adj(self, ctx: np.recarray, imts, mean_stds):
+    def compute_adj(self, ctx: np.recarray, imts):
         """
         Computes the standard deviations and the terms of the site
         amplification which do not depend on the gmpe_table, i.e. the ones
         shared by the branches with the same options (see apply_adj)
         """
         [mag] = np.unique(np.round(ctx.mag, 2))
+        # the central part, of shape (4, M, N), is returned with adj
+        mean_stds = np.zeros((4, len(imts), len(ctx)))
         adj = {}  # term -> array of shape (M, N), see apply_adj
         for m, imt in enumerate(imts):
             u_adj, cstl = _get_adjs(self, ctx, imt)
@@ -410,7 +412,7 @@ class NGAEastUSGSGMPE(NGAEastGMPE):
                 if term not in adj:
                     adj[term] = np.zeros((len(imts), len(ctx)))
                 adj[term][m] = value
-        return adj
+        return mean_stds, adj
 
     def apply_adj(self, ctx: np.recarray, imts, mean_stds, adj):
         """

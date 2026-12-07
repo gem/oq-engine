@@ -687,12 +687,13 @@ class AbrahamsonGulerce2020SInter(GMPE):
 
     apply_adj = apply_sigma_mu
 
-    def compute_adj(self, ctx: np.recarray, imts, mean_stds):
+    def compute_adj(self, ctx: np.recarray, imts):
         """
         See :meth:`superclass method
         <.base.GroundShakingIntensityModel.compute>`
         for spec of input and result values.
         """
+        mean_stds = np.zeros((4, len(imts), len(ctx)))
         mean, sig, tau, phi = mean_stds
         trt = self.DEFINED_FOR_TECTONIC_REGION_TYPE
         C_PGA = self.COEFFS[PGA()]
@@ -721,7 +722,7 @@ class AbrahamsonGulerce2020SInter(GMPE):
             phi[m] = phi_m
 
         sig[:] = np.sqrt(tau ** 2.0 + phi ** 2.0)
-        return {}
+        return mean_stds, {}
 
     # Coefficients taken from digital files supplied by Norm Abrahamson
     COEFFS = CoeffsTable(sa_damping=5, table="""\
