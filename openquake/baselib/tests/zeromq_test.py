@@ -15,7 +15,10 @@
 #
 # You should have received a copy of the GNU Affero General Public License
 # along with OpenQuake.  If not, see <http://www.gnu.org/licenses/>.
+import os
 import pickle
+import shutil
+import tempfile
 import threading
 import unittest
 from unittest import mock
@@ -47,18 +50,40 @@ def _echo_once(rep):
 
 class ZmqTestCase(unittest.TestCase):
 
-    def test_get_zmq_key(self):
-        with mock.patch.dict(z.config.webapi, authkey=''):
-            self.assertIsNone(z.get_zmq_key({}))
-            # the forbidden key is treated as no key
-            self.assertIsNone(z.get_zmq_key({'OQ_API_KEY': z.FORBID_KEY}))
-            key = z.get_zmq_key({'OQ_API_KEY': 'secret'})
+    def test_zmq_key(self):
+        datadir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, datadir)
+        fname = os.path.join(datadir, 'zmq.key')
+        with mock.patch.dict(os.environ, OQ_DATADIR=datadir), \
+                mock.patch.dict(z._KEYS, clear=True):
+            key = z.zmq_key()  # creates the key file
             self.assertEqual(len(key), 32)
-            self.assertNotEqual(key, b'secret')
-            self.assertEqual(key, z.get_zmq_key({'OQ_API_KEY': 'secret'}))
-        with mock.patch.dict(z.config.webapi, authkey='from_cfg'):
-            self.assertEqual(z.get_zmq_key({}),
-                             z.get_zmq_key({'OQ_API_KEY': 'from_cfg'}))
+            self.assertEqual(os.stat(fname).st_mode & 0o777, 0o600)
+            z._KEYS.clear()
+            self.assertEqual(z.zmq_key(), key)  # read from the file
+            self.assertEqual(os.listdir(datadir), ['zmq.key'])
+
+    def test_zmq_key_rejected(self):
+        # a key readable by others, a symlink or a wrong size are refused
+        datadir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, datadir)
+        fname = os.path.join(datadir, 'zmq.key')
+        other = os.path.join(datadir, 'other')
+        with open(other, 'wb') as f:
+            f.write(KEY)
+        os.chmod(other, 0o600)
+        os.symlink(other, fname)
+        self.assertRaises(PermissionError, z._read_key, fname)
+        os.remove(fname)
+        with open(fname, 'wb') as f:
+            f.write(KEY)
+        os.chmod(fname, 0o640)
+        self.assertRaises(PermissionError, z._read_key, fname)
+        os.chmod(fname, 0o600)
+        self.assertEqual(z._read_key(fname), KEY)
+        with open(fname, 'wb') as f:
+            f.write(b'short')
+        self.assertRaises(ValueError, z._read_key, fname)
 
     def test_mac_detects_tampering(self):
         # a 10 MB message
@@ -81,32 +106,30 @@ class ZmqTestCase(unittest.TestCase):
         self.assertFalse(z.is_loopback('tcp://0.0.0.0:1909'))
         self.assertFalse(z.is_loopback('tcp://10.0.0.5:1909'))
 
-    def test_remote_endpoint_requires_key(self):
-        with mock.patch.object(z, 'get_zmq_key', return_value=None):
-            sock = z.Socket('tcp://0.0.0.0:20300-20399', z.zmq.REP, 'bind')
-            with self.assertRaises(ValueError):
-                sock.__enter__()
+    def test_unsigned_remote_endpoint(self):
+        sock = z.Socket('tcp://0.0.0.0:20300-20399', z.zmq.REP, 'bind')
+        with self.assertRaises(ValueError):
+            sock.__enter__()
 
     def test_unsigned_loopback(self):
-        with mock.patch.object(z, 'get_zmq_key', return_value=None):
-            rep = z.Socket('tcp://127.0.0.1:20000-20099', z.zmq.REP, 'bind',
-                           timeout=5)
-            with rep:
-                req = z.Socket('tcp://127.0.0.1:%d' % rep.port,
-                               z.zmq.REQ, 'connect', timeout=5)
-                with req:
-                    thread = threading.Thread(target=_echo_once, args=(rep,))
-                    thread.start()
-                    self.assertEqual(req.send(('hi', 1)), ('hi', 1))
-                    thread.join()
+        rep = z.Socket('tcp://127.0.0.1:20000-20099', z.zmq.REP, 'bind',
+                       timeout=5)
+        with rep:
+            req = z.Socket('tcp://127.0.0.1:%d' % rep.port,
+                           z.zmq.REQ, 'connect', timeout=5)
+            with req:
+                thread = threading.Thread(target=_echo_once, args=(rep,))
+                thread.start()
+                self.assertEqual(req.send(('hi', 1)), ('hi', 1))
+                thread.join()
 
     def test_signed_round_trip(self):
-        with mock.patch.object(z, 'get_zmq_key', return_value=KEY):
+        with mock.patch.object(z, 'zmq_key', return_value=KEY):
             rep = z.Socket('tcp://127.0.0.1:20100-20199', z.zmq.REP, 'bind',
-                           timeout=5)
+                           timeout=5, signed=True)
             with rep:
                 req = z.Socket('tcp://127.0.0.1:%d' % rep.port,
-                               z.zmq.REQ, 'connect', timeout=5)
+                               z.zmq.REQ, 'connect', timeout=5, signed=True)
                 with req:
                     thread = threading.Thread(target=_echo_once, args=(rep,))
                     thread.start()
@@ -115,12 +138,12 @@ class ZmqTestCase(unittest.TestCase):
 
     def test_signed_push_pull(self):
         # the results of the workers travel on PUSH/PULL sockets
-        with mock.patch.object(z, 'get_zmq_key', return_value=KEY):
+        with mock.patch.object(z, 'zmq_key', return_value=KEY):
             pull = z.Socket('tcp://127.0.0.1:20300-20399', z.zmq.PULL, 'bind',
-                            timeout=5)
+                            timeout=5, signed=True)
             with pull:
                 push = z.Socket('tcp://127.0.0.1:%d' % pull.port,
-                                z.zmq.PUSH, 'connect', timeout=5)
+                                z.zmq.PUSH, 'connect', timeout=5, signed=True)
                 with push:
                     # a big message, like the results of the tasks
                     big = b'x' * (12 * 2 ** 20)
@@ -130,9 +153,9 @@ class ZmqTestCase(unittest.TestCase):
         self.assertEqual(msg, ('result', big))
 
     def test_forged_message_is_rejected(self):
-        with mock.patch.object(z, 'get_zmq_key', return_value=KEY):
+        with mock.patch.object(z, 'zmq_key', return_value=KEY):
             rep = z.Socket('tcp://127.0.0.1:20200-20299', z.zmq.REP, 'bind',
-                           timeout=5)
+                           timeout=5, signed=True)
             with rep:
                 url = 'tcp://127.0.0.1:%d' % rep.port
                 got = []
@@ -155,7 +178,8 @@ class ZmqTestCase(unittest.TestCase):
                 self.assertEqual(raw.recv_multipart(), [b'', b''])
                 raw.close()
                 # then a valid message
-                req = z.Socket(url, z.zmq.REQ, 'connect', timeout=5)
+                req = z.Socket(url, z.zmq.REQ, 'connect', timeout=5,
+                               signed=True)
                 with req:
                     self.assertEqual(req.send('valid'), 'valid')
                 thread.join()

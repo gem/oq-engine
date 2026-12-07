@@ -77,10 +77,6 @@ class StallDiagnosticsTestCase(unittest.TestCase):
         self.smap.calc_id = 42
         self.result_socket = mock.Mock()
         self.result_socket.zsocket.poll.return_value = 0
-        # these tests mock the raw zmq sockets, so messages are unsigned
-        patch = mock.patch.object(zeromq, 'get_zmq_key', return_value=None)
-        patch.start()
-        self.addCleanup(patch.stop)
 
     def test_socket_recovery(self):
         smap = mock.Mock()

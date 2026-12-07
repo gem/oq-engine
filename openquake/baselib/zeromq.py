@@ -31,13 +31,17 @@ with Socket('tcp://127.0.0.1:8000', zmq.REP, 'bind') as sock:
 """
 import os
 import re
+import sys
 import zmq
+import stat
 import time
 import hmac
+import uuid
 import pickle
+import secrets
 import logging
 
-from openquake.baselib import config
+from openquake.baselib import get_datadir
 
 context = zmq.Context()
 
@@ -49,9 +53,7 @@ SOCKTYPE = {zmq.REQ: 'REQ', zmq.REP: 'REP',
             zmq.PUSH: 'PUSH', zmq.PULL: 'PULL',
             zmq.ROUTER: 'ROUTER', zmq.DEALER: 'DEALER'}
 
-# placeholder key shipped in the old openquake.cfg files: since it is
-# published, it is forbidden and treated as no key
-FORBID_KEY = 'changeme'
+_KEYS = {}  # path of the key file -> key, see zmq_key
 
 
 class TimeoutError(RuntimeError):
@@ -62,16 +64,52 @@ class BadSignature(RuntimeError):
     pass
 
 
-def get_zmq_key(environ=os.environ):
+def zmq_key():
     """
     :returns:
-        the HMAC key derived from the authkey (same precedence as the
-        internal API) or None if no key is set or it is the FORBID_KEY
+        the 32 bytes key signing the zmq messages in zmq and slurm mode,
+        read from <datadir>/zmq.key, which is created at the first call
     """
-    key = environ.get('OQ_API_KEY') or config.webapi.get('authkey') or ''
-    if not key or key == FORBID_KEY:
-        return None
-    return hmac.digest(key.encode(), b'oq-zmq', 'sha256')
+    fname = os.path.join(get_datadir(), 'zmq.key')
+    if fname not in _KEYS:
+        if not os.path.exists(fname):
+            _create_key(fname)
+        _KEYS[fname] = _read_key(fname)
+    return _KEYS[fname]
+
+
+def _create_key(fname):
+    # the key is written in a temporary file and then hard-linked, so that
+    # the key file appears atomically even if several processes race
+    # (also on NFS); the loser of the race simply reads the winner's key
+    os.makedirs(os.path.dirname(fname), exist_ok=True)
+    tmp = '%s.%s' % (fname, uuid.uuid4().hex)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, 'wb') as f:
+        f.write(secrets.token_bytes(32))
+    try:
+        os.link(tmp, fname)
+    except FileExistsError:
+        pass
+    finally:
+        os.remove(tmp)
+
+
+def _read_key(fname):
+    # the key must be a regular file readable only by its owner, i.e.
+    # the user running the master and the workerpools
+    st = os.lstat(fname)
+    if not stat.S_ISREG(st.st_mode):
+        raise PermissionError('%s is not a regular file' % fname)
+    if sys.platform != 'win32' and (
+            st.st_uid != os.getuid() or st.st_mode & 0o077):
+        raise PermissionError('%s must belong to the current user and be '
+                              'readable only by its owner' % fname)
+    with open(fname, 'rb') as f:
+        key = f.read()
+    if len(key) != 32:
+        raise ValueError('%s does not contain a 32 bytes key' % fname)
+    return key
 
 
 def is_loopback(end_point):
@@ -135,14 +173,15 @@ class Socket(object):
     :param mode: default 'bind', accepts also 'connect'
     :param timeout: default 30s, used when polling the underlying socket
     :param starmap: associated Starmap (the regular case) or None
+    :param signed: if True, sign the messages with the key in zmq.key
 
-    If the authkey is set, the messages are signed (see get_zmq_key); a
-    key is mandatory for end points which are not on 127.0.0.1.
+    The messages are signed in zmq and slurm mode (see zmq_key); unsigned
+    sockets are accepted only on 127.0.0.1.
     """
     # NB: the timeout has to be large since starting a workerpool can be
     # slow due to numba compiling everything, so you have to wait
     def __init__(self, end_point, socket_type, mode, timeout=30,
-                 starmap=None):
+                 starmap=None, signed=False):
         assert socket_type in (zmq.REP, zmq.REQ, zmq.PULL, zmq.PUSH)
         assert mode in ('bind', 'connect'), mode
         if mode == 'bind':
@@ -153,14 +192,14 @@ class Socket(object):
         self.timeout = timeout * 1000  # milliseconds
         self.starmap = starmap
         self.running = False
-        self.key = get_zmq_key()  # None means unsigned messages
+        self.key = zmq_key() if signed else None
 
     def __enter__(self):
         """Instantiate the underlying zmq socket"""
         # unsigned messages are unpickled without any check, so they
         # are accepted only on the local machine
         if self.key is None and not is_loopback(self.end_point):
-            raise ValueError('Set the authkey in openquake.cfg to use %s'
+            raise ValueError('Unsigned socket not on 127.0.0.1: %s'
                              % self.end_point)
         # first check if the end_point ends in :<min_port>-<max_port>
         port_range = re.search(r':(\d+)-(\d+)$', self.end_point)
