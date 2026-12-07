@@ -22,6 +22,7 @@ import socket
 import pickle
 import signal
 import shutil
+import logging
 import getpass
 import functools
 import subprocess
