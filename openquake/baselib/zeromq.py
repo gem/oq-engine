@@ -41,7 +41,7 @@ import pickle
 import secrets
 import logging
 
-from openquake.baselib import get_datadir
+from openquake.baselib import config, get_datadir
 
 context = zmq.Context()
 
@@ -55,6 +55,10 @@ SOCKTYPE = {zmq.REQ: 'REQ', zmq.REP: 'REP',
 
 _KEYS = {}  # path of the key file -> key, see zmq_key
 
+# default authkey of the old configuration files: since it is public, it is
+# treated as no key
+PUBLIC_KEY = 'changeme'
+
 
 class TimeoutError(RuntimeError):
     pass
@@ -67,9 +71,18 @@ class BadSignature(RuntimeError):
 def zmq_key():
     """
     :returns:
-        the 32 bytes key signing the zmq messages in zmq and slurm mode,
-        read from <datadir>/zmq.key, which is created at the first call
+        the 32 bytes key signing the zmq messages in zmq and slurm mode:
+        derived from the authkey in openquake.cfg, if set, otherwise read
+        from <datadir>/zmq.key, which is created at the first call
     """
+    # in a server installation (where install.py sets the authkey) the
+    # workers run as the user openquake and receive the tasks of all the
+    # users, so they need a key shared by all; the environment variable
+    # OQ_API_KEY is not used, since the workers started via ssh do not see it
+    authkey = config.webapi.get('authkey')
+    if authkey and authkey != PUBLIC_KEY:
+        return hmac.digest(authkey.encode(), b'oq-zmq', 'sha256')
+    # otherwise the master and the workers run as the same user
     fname = os.path.join(get_datadir(), 'zmq.key')
     if fname not in _KEYS:
         if not os.path.exists(fname):

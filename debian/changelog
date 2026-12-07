@@ -1,7 +1,8 @@
   [Michele Simionato]
-  * Signed the zmq messages in zmq and slurm mode with a key in
-    $OQ_DATADIR/zmq.key, created automatically and readable only by its
-    owner; unsigned zmq sockets are accepted only on 127.0.0.1
+  * Signed the zmq messages in zmq and slurm mode with a key derived from
+    the authkey in openquake.cfg or, if not set, from $OQ_DATADIR/zmq.key,
+    created automatically and readable only by its owner; unsigned zmq
+    sockets are accepted only on 127.0.0.1
   * Fixed the investigation time counted twice in the occurrence rates
     of multi-fault sources with infer_occur_rates = true
 

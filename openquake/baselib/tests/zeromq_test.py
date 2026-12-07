@@ -55,6 +55,7 @@ class ZmqTestCase(unittest.TestCase):
         self.addCleanup(shutil.rmtree, datadir)
         fname = os.path.join(datadir, 'zmq.key')
         with mock.patch.dict(os.environ, OQ_DATADIR=datadir), \
+                mock.patch.dict(z.config.webapi, authkey=''), \
                 mock.patch.dict(z._KEYS, clear=True):
             key = z.zmq_key()  # creates the key file
             self.assertEqual(len(key), 32)
@@ -62,6 +63,25 @@ class ZmqTestCase(unittest.TestCase):
             z._KEYS.clear()
             self.assertEqual(z.zmq_key(), key)  # read from the file
             self.assertEqual(os.listdir(datadir), ['zmq.key'])
+
+    def test_zmq_key_from_authkey(self):
+        # in server installations the key is derived from the authkey,
+        # so that the processes of all the users share it
+        with mock.patch.dict(z.config.webapi, authkey='secret'), \
+                mock.patch.object(z, '_read_key') as read:
+            key = z.zmq_key()
+            self.assertEqual(len(key), 32)
+            self.assertNotIn(b'secret', key)
+            self.assertEqual(key, z.zmq_key())
+        read.assert_not_called()
+        # the public default key is ignored: the key file is used
+        datadir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, datadir)
+        with mock.patch.dict(os.environ, OQ_DATADIR=datadir), \
+                mock.patch.dict(z.config.webapi, authkey=z.PUBLIC_KEY), \
+                mock.patch.dict(z._KEYS, clear=True):
+            self.assertNotEqual(z.zmq_key(), key)
+        self.assertEqual(os.listdir(datadir), ['zmq.key'])
 
     def test_zmq_key_rejected(self):
         # a key readable by others, a symlink or a wrong size are refused
