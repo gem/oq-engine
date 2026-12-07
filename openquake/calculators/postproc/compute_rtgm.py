@@ -970,18 +970,6 @@ def compute_asce07(dstore, mce_df, sitecol, custom_ids):
     return asce07
 
 
-def get_mce_of_site(mce_df, sid):
-    """
-    :param mce_df: DataFrame with the MCE of all the sites
-    :param sid: ID of the site
-    :returns: the MCE values of the site, one per IMT
-
-    The rows are selected by sid, not by custom_site_id, since several
-    sites can share the same custom_site_id (same location and site class)
-    """
-    return mce_df[mce_df['sid'] == sid]['MCE']
-
-
 def compute_asce41(dstore, mce_dfs, sitecol, facts, locs, custom_ids,
                    ASCE_version):
     # 1) get spectra asce41 for each sid and each Vs30
@@ -990,7 +978,7 @@ def compute_asce41(dstore, mce_dfs, sitecol, facts, locs, custom_ids,
         mce_df = dstore.read_df('mce')
     sa_asce41 = []  # list to collect DataFrames for each site
     for s, csi in enumerate(custom_ids):
-        mce_df_site = get_mce_of_site(mce_df, sitecol.sids[s])
+        mce_df_site = mce_df[mce_df['custom_site_id'] == csi]['MCE']
         # get single valuecs
         # Get the spectra for this site
         uhs_asce41 = get_spectra(dstore, s, csi, mce_df_site, facts)
