@@ -61,14 +61,14 @@ class ZmqTestCase(unittest.TestCase):
                              z.get_zmq_key({'OQ_API_KEY': 'from_cfg'}))
 
     def test_mac_detects_tampering(self):
-        # a message of 2.5 chunks, hashed in parallel threads
-        data = bytearray(z.MAC_CHUNK * 5 // 2)
+        # a 10 MB message
+        data = bytearray(10 * 2 ** 20)
         mac = z._mac(KEY, bytes(data))
         self.assertEqual(len(mac), 32)
         self.assertEqual(mac, z._mac(KEY, bytes(data)))
         self.assertNotEqual(mac, z._mac(b'x' * 32, bytes(data)))
-        # one byte changed in the second chunk
-        data[z.MAC_CHUNK + 1] = 1
+        # one byte changed in the middle
+        data[5 * 2 ** 20 + 1] = 1
         self.assertNotEqual(mac, z._mac(KEY, bytes(data)))
         # truncated message
         self.assertNotEqual(mac, z._mac(KEY, bytes(data[:-1])))
@@ -122,8 +122,8 @@ class ZmqTestCase(unittest.TestCase):
                 push = z.Socket('tcp://127.0.0.1:%d' % pull.port,
                                 z.zmq.PUSH, 'connect', timeout=5)
                 with push:
-                    # big enough to be hashed in parallel chunks
-                    big = b'x' * (3 * z.MAC_CHUNK)
+                    # a big message, like the results of the tasks
+                    big = b'x' * (12 * 2 ** 20)
                     push.send(('result', big))
                     for msg in pull:
                         break

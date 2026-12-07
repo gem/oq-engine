@@ -35,9 +35,7 @@ import zmq
 import time
 import hmac
 import pickle
-import hashlib
 import logging
-from concurrent.futures import ThreadPoolExecutor
 
 from openquake.baselib import config
 
@@ -54,10 +52,6 @@ SOCKTYPE = {zmq.REQ: 'REQ', zmq.REP: 'REP',
 # placeholder key shipped in the old openquake.cfg files: since it is
 # published, it is forbidden and treated as no key
 FORBID_KEY = 'changeme'
-
-# size of the chunks of a message hashed in parallel by _mac
-MAC_CHUNK = 4 * 2 ** 20
-_POOL = {}  # keys 'pid' and 'pool', see _get_pool
 
 
 class TimeoutError(RuntimeError):
@@ -86,33 +80,11 @@ def is_loopback(end_point):
     return host == '127.0.0.1'
 
 
-def _sha256(part):
-    # SHA-256 digest of a chunk of bytes
-    return hashlib.sha256(part).digest()
-
-
-def _get_pool():
-    # thread pool for hashing, recreated after a fork
-    pid = os.getpid()
-    if _POOL.get('pid') != pid:
-        _POOL['pid'] = pid
-        _POOL['pool'] = ThreadPoolExecutor(min(8, os.cpu_count() or 1))
-    return _POOL['pool']
-
-
 def _mac(key, pik):
-    # HMAC-SHA256 of the length and of the SHA-256 digests of the 4 MB
-    # chunks of a pickled message (32 bytes); the chunks of big messages
-    # are hashed in parallel threads, since hashlib releases the GIL: a
-    # plain HMAC of the whole message would halve the throughput
-    view = memoryview(pik)
-    parts = [view[i:i + MAC_CHUNK] for i in range(0, len(view), MAC_CHUNK)]
-    if len(parts) > 1:
-        digests = _get_pool().map(_sha256, parts)
-    else:
-        digests = map(_sha256, parts)
-    head = len(view).to_bytes(8, 'little')
-    return hmac.digest(key, head + b''.join(digests), 'sha256')
+    # HMAC-SHA256 of a pickled message (32 bytes); with SHA-NI it runs at
+    # ~1.8 GB/s, much faster than the rate at which the master receives
+    # the results of a real calculation
+    return hmac.digest(key, pik, 'sha256')
 
 
 def bind(end_point, socket_type):
