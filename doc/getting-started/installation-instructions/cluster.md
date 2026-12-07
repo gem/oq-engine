@@ -50,12 +50,17 @@ It is not necessary to configure `openquake.cfg` for `/opt/openquake/venv`
 ### Network and security considerations
 
 The messages between the **master node** and the **worker nodes** are
-Python pickles, so any host that can connect to the ports listed below
-can run code on the master or on the workers. The worker nodes and the
-master must therefore be isolated from the external network using either
-a dedicated internal network or a firewall, which must allow those ports
-only from the cluster nodes. Also the WebUI is meant to be used
-internally and should not face the public directly.
+Python pickles signed with a shared key. The signature is checked before
+unpickling, so a host without the key cannot submit arbitrary messages.
+Keep the key secret: a host with the key can send messages that execute
+code on the master or workers.
+
+Signing does not encrypt messages or prevent replay of captured messages.
+The master and workers should therefore be isolated from the external
+network using a dedicated internal network or a firewall that allows the
+ZeroMQ ports only from cluster nodes. This also limits exposure to unwanted
+connections. The WebUI is meant to be used internally and should not face
+the public directly.
 
 The following ports must be open on the **master node**:
 

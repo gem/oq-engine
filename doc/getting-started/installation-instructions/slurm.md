@@ -66,11 +66,12 @@ nodes to use. The `shared_dir` must therefore be mounted read-write on all
 the nodes, unlike the read-only mounts recommended for the ZeroMQ workers
 in the [cluster page](cluster.md).
 
-The nodes exchange Python pickles over ZeroMQ: anyone who can connect to
-port 1909 on the compute nodes, or to the receiver ports of the master
-(1912-1930 by default), can run code on the nodes or on the master. The
-nodes must be isolated from the external network, using a firewall or a
-dedicated internal network, as described in the [cluster page](cluster.md).
+The nodes exchange signed Python pickles over ZeroMQ. Signing protects
+against messages from hosts without the shared key, but it does not encrypt
+the messages or prevent replay. Restrict port 1909 on the compute nodes and
+the receiver ports on the master (1912-1930 by default) to cluster nodes,
+using a firewall or a dedicated internal network, as described in the
+[cluster page](cluster.md).
 All the nodes must run the same release of the engine, i.e. the same module.
 
 ## Installing on HPC
