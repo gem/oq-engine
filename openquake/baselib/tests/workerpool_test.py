@@ -84,7 +84,7 @@ class WorkerPoolTestCase(unittest.TestCase):
         expected = set()
         for port in self.ports:
             url = 'tcp://127.0.0.1:%d' % port
-            with z.Socket(url, z.zmq.REQ, 'connect') as sock:
+            with z.Socket(url, z.zmq.REQ, 'connect', signed=True) as sock:
                 expected.add(sock.send('getpid'))
         self.assertEqual(pids, expected)
 
