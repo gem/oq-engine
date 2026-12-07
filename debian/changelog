@@ -1,4 +1,7 @@
   [Michele Simionato]
+  * Better task distribution in classical calculations with GMPEs sharing
+    a central computation, like the CEUS model of USA: in the weights of
+    the sources the other GMPEs sharing it count as 1/4 of a GMPE
   * Faster classical calculations with the NGA East GMPEs of the CEUS
     model of USA: the branches share the computation of the standard
     deviations and of the Vs30 terms, and the cache of the GMPE tables
