@@ -16,7 +16,7 @@ The _shared directory_ must be exported from the master node to the workers via 
 
 Starting from OpenQuake 2.3 the software and all its libraries are located in `/opt/openquake`. Also that folder must be exported from the master node to the workers.
 
-As soon as the shared export is in place, the `shared_dir` config parameter in `openquake.cfg` must be configured to point to the path of the exported dir on the _master_ node and to where the export is mounted on each _worker_ node.
+As soon as the shared export is in place, the `shared_dir` config parameter in `openquake.cfg` must be configured to point to the path of the exported dir on the _master_ node. The export must be mounted on each _worker_ node at the same absolute path: the workers open the files at the paths sent by the master, so a different mount point makes the calculation fail.
 
 ```
 [directory]
@@ -49,13 +49,17 @@ It is not necessary to configure `openquake.cfg` for `/opt/openquake/venv`
 
 ### Network and security considerations
 
-The worker nodes should be isolated from the external network using
-either a dedicated internal network or a firewall. Also the WebUI
-is meant to be used internally and should not face the public directly.
+The messages between the **master node** and the **worker nodes** are
+Python pickles, so any host that can connect to the ports listed below
+can run code on the master or on the workers. The worker nodes and the
+master must therefore be isolated from the external network using either
+a dedicated internal network or a firewall, which must allow those ports
+only from the cluster nodes. Also the WebUI is meant to be used
+internally and should not face the public directly.
 
 The following ports must be open on the **master node**:
 
-* 1912-1920 for ZeroMQ receivers
+* 1912-1930 for ZeroMQ receivers (the default of `receiver_ports`)
 * 8800 for the API/WebUI (optional)
 
 The following port must be open on the **workers node**:
@@ -103,6 +107,11 @@ Python code in the folder `/opt/openquake/venv`. Since
 `/opt/openquake` is exported to the workers via NFS there will be no
 need to install anything on the worker nodes except Python.
 
+The master and the workers must run the same version of the engine,
+since they exchange pickles of engine objects: the shared `/opt/openquake`
+installation guarantees it. The workers also refuse the tasks of a master
+running another version.
+
 ## OpenQuake Engine 'master' node configuration File
 
 ```{warning}
@@ -128,15 +137,17 @@ The following file (on all nodes) should be modified to enable
 
 ```
 [distribution]
-# enable celery only if you have a cluster
+# run the calculations on the workers listed in [zworkers]
 oq_distribute = zmq
 
 [server]
-# address of the dbserver
-# on multi-node cluster it must be the IP or hostname
-# of the master node (on the master node cfg too)
+# address of the master node: it must be the same on the master and on all
+# the workers, since the workers refuse the tasks if it differs
 host = < IP address of master>
-receiver_ports = 1912-1920
+# address the workers use to send the results back to the master; if empty,
+# the IP address of the hostname of the master node is used
+receiver_host =
+receiver_ports = 1912-1930
 
 [zworkers]
 host_cores = < IP address of worker1> -1, < IP address of worker2> -1
@@ -147,13 +158,31 @@ Notice that the -1 in `< IP address of worker1> -1` means that all the
 cores in that worker will be used. You can use a number between 0 and
 the maximum number of available core to limit the resource usage. The
 engine will automatically start and stop zmq processes on the worker
-nodes at each new calculation, *provided the user openquake has ssh
-access to the workers*.  Please note that you must list explicitly the
-workers that you want to use.
+nodes at each new calculation, *provided the user openquake, who runs the
+WebUI, has ssh access to the workers* (see the section below).  Please note
+that you must list explicitly the workers that you want to use.
+
+### Users and the WebUI
+
+On a server installation the calculation of a regular user runs in the
+user's own process, with the data in `shared_dir/<user>/oqdata`, while the
+workers run as the user `openquake`. The database and the workers are
+reached through the WebUI: the engine of a regular user calls the internal
+API of the WebUI, at the address `server` of the `[webapi]` section of
+`openquake.cfg` (by default `http://localhost:8800`), with the key `authkey`
+of the same section, which the installer sets on the master node. Therefore:
+
+- the `openquake-webui` service must be running on the master node, also
+  when the calculations are launched from the command line;
+- on every other node from which the users run calculations, `[webapi] server`
+  must be the address of the WebUI of the master node, and `authkey` must be
+  the same key;
+- the WebUI starts and stops the workers as the user `openquake`, over ssh.
 
 ### Configuring the WebUI service
 
-The required systemd service is configured by the universal installer into the folder /etc/systemd/system/
+The required systemd service is configured by the universal installer into the folder /etc/systemd/system/.
+In a `server` or `devel_server` installation on a machine running systemd, `install.py` also creates or upgrades the database and then enables and starts the service, so the WebUI is running as soon as the installation is complete.
 
 #### Master node
 
@@ -165,9 +194,9 @@ The required systemd service is configured by the universal installer into the f
 
 ```
 $ oq workers status
-[('192.168.2.1', 1, 64), ('192.168.2.2', 7, 64), ('192.168.2.3', 7, 64)]
+[('192.168.2.1:1909', 1, 64), ('192.168.2.2:1909', 7, 64), ('192.168.2.3:1909', 7, 64)]
 ```
-For each worker in the cluster you can see its IP and the cores which are
+For each worker in the cluster you can see its IP and port (`host:port`) and the cores which are
 currently running with respect to the number of cores available (for instance
 on the host 192.168.2.1 only 1 core of 64 is running, while in the other
 two workers 7 cores are running each).
