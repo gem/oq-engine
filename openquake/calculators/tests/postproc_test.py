@@ -36,7 +36,8 @@ from openquake.hazardlib import source_reader
 from openquake.calculators.tests import CalculatorTestCase, strip_calc_id
 from openquake.calculators.export import export
 from openquake.calculators.views import view
-from openquake.calculators.postproc.compute_rtgm import get_seismicity_class
+from openquake.calculators.postproc.compute_rtgm import (
+    get_seismicity_class, get_mce_of_site)
 from openquake.calculators.postproc.compute_mrd import get_gid_weights
 from openquake.qa_tests_data.postproc import (
     case_mrd, case_rtgm, case_median_spectrum)
@@ -321,3 +322,20 @@ class SeismicityClassTestCase(unittest.TestCase):
                                  'custom_site_id': self.csid})
         Ss_seismicity, S1_seismicity = get_seismicity_class(mce_site, 530)
         assert Ss_seismicity == S1_seismicity =='n.a.'
+
+
+class GetMceOfSiteTestCase(unittest.TestCase):
+
+    def test_sites_sharing_custom_site_id(self):
+        # sites 0 and 1 share the custom_site_id, site 2 has its own
+        imts = ['PGA', 'SA(0.1)', 'SA(1.0)']
+        mce_df = pd.DataFrame({
+            'IMT': imts * 3,
+            'MCE': [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9],
+            'sid': [0] * 3 + [1] * 3 + [2] * 3,
+            'custom_site_id': ['520:CD'] * 6 + ['520:C'] * 3})
+        for sid, expected in [(0, [0.1, 0.2, 0.3]),
+                              (1, [0.4, 0.5, 0.6]),
+                              (2, [0.7, 0.8, 0.9])]:
+            mce = get_mce_of_site(mce_df, sid)
+            assert list(mce) == expected, (sid, list(mce))
