@@ -1,4 +1,15 @@
   [Michele Simionato]
+  * Signed the zmq messages in zmq with a key derived from the authkey
+    in openquake.cfg for zmq clusters or from $OQ_DATADIR/zmq.key for
+    slurm clusters
+  * Fixed the investigation time counted twice in the occurrence rates
+    of multi-fault sources with infer_occur_rates = true
+
+  [Yen-Shin Chen]
+  * Added the distributed fault displacement model of Takao et al. (2016)
+    as Takao2016SecondaryFD in probabilistic fault displacement (PFD)
+
+  [Michele Simionato]
   * Correct Docker environment variable names and configuration examples.
   * Fixed the extraction of `losses_by_site` in rupture-based impact
     calculations, where the sites with assets are a subset of the grid
@@ -36,7 +47,7 @@
     GMM for France. Experimental status will be removed once implementation
     can be validated against independent test results provided by the model
     authors (for now unit tests are circular). QA test added to classical/case_21.
-  
+
   [Michele Simionato]
   * Fixed scenario calculations with a `rupture_dict`, a region grid, a site
     model and an exposure: the complete site collection was not associated

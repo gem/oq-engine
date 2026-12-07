@@ -294,6 +294,7 @@ class EngineServerAeloModeTestCase(EngineServerTestCase):
         resp_dict = json.loads(resp.content.decode('utf8'))
         print(resp_dict)
         self.assertIn(expected_error, resp_dict['error_msg'])
+        return resp_dict
 
     def test_aelo_invalid_latitude(self):
         params = dict(lon='-86', lat='100', vs30='800', site_name='CCA_SITE')
@@ -310,6 +311,32 @@ class EngineServerAeloModeTestCase(EngineServerTestCase):
         params = dict(lon='-86', lat='12', vs30='4000', site_name='CCA_SITE')
         self.aelo_invalid_input(
             params, 'vs30 4000.0 is bigger than the maximum (1525)')
+
+    def test_aelo_invalid_site_class(self):
+        params = dict(lon='-86', lat='12', vs30='760', site_name='CCA_SITE',
+                      asce_version='ASCE7-22', site_class='unknown')
+        data = self.aelo_invalid_input(params, 'unknown')
+        self.assertEqual(data['invalid_inputs'], ['site_class'])
+
+    def test_aelo_non_numeric_vs30_with_site_class(self):
+        params = dict(lon='-86', lat='12', vs30='not-a-number',
+                      site_name='CCA_SITE', asce_version='ASCE7-22',
+                      site_class='BC')
+        data = self.aelo_invalid_input(params, 'not-a-number')
+        self.assertEqual(data['invalid_inputs'], ['vs30'])
+
+    def test_aelo_site_class_unsupported_by_asce_version(self):
+        params = dict(lon='-86', lat='12', vs30='530', site_name='CCA_SITE',
+                      asce_version='ASCE7-16', site_class='C')
+        data = self.aelo_invalid_input(
+            params, 'C is not a site class of ASCE7-16')
+        self.assertEqual(data['invalid_inputs'], ['site_class'])
+
+    def test_aelo_invalid_asce_version_with_site_class(self):
+        params = dict(lon='-86', lat='12', vs30='760', site_name='CCA_SITE',
+                      asce_version='unknown', site_class='BC')
+        data = self.aelo_invalid_input(params, 'unknown')
+        self.assertEqual(data['invalid_inputs'], ['asce_version'])
 
     def test_aelo_invalid_site_name(self):
         site_name = 'a' * (settings.MAX_AELO_SITE_NAME_LEN + 1)

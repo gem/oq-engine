@@ -561,6 +561,12 @@ def calc_abort(calc_id):
 
 def calc_remove(calc_id, username):
     """Remove a calculation on behalf of its owner."""
+    job = logs.dbcmd('get_job', calc_id)
+    if job is not None and job.status in ('submitted', 'executing'):
+        # a running job would keep writing its files, and once removed from
+        # the list it could not be aborted from the WebUI anymore
+        return {'error': 'Job %s is running: abort it before removing it'
+                % job.id}
     message = logs.dbcmd('del_calc', calc_id, username)
     if 'success' in message or 'error' in message:
         return message
@@ -735,8 +741,11 @@ def impact_get_rupture_data(form):
 def calc_list_count(params, valid_users, acl_on):
     """Count the calculations matching the filters of the list view."""
     params = dict(params, count_only='1')
-    return logs.dbcmd(
-        'get_calcs', params, valid_users, valid.boolean(acl_on or '1'))
+    try:
+        return logs.dbcmd(
+            'get_calcs', params, valid_users, valid.boolean(acl_on or '1'))
+    except ValueError as exc:  # a malformed filter, like limit=abc
+        raise ApiError(400, str(exc)) from exc
 
 
 def calc_filter_values(valid_users, acl_on):
@@ -780,6 +789,20 @@ def calc_result(result_id, export_type=None):
     return response
 
 
+def _check_aelo_site_vs30(asce_version, site_class, vs30):
+    # Check the Vs30 against a site class defined for this ASCE version.
+    valid_vs30 = oqvalidation.SITE_CLASSES[asce_version][site_class]['vs30']
+    if isinstance(valid_vs30, list):
+        expected_vs30 = ' '.join(str(float(value)) for value in valid_vs30)
+    else:
+        expected_vs30 = str(float(valid_vs30))
+    if vs30 != expected_vs30:
+        # NOTE: this should never happen when using the web form, but it
+        # could happen calling the 'aelo_run' API endpoint programmatically
+        raise ValueError(f'For site class {site_class} the expected Vs30 is'
+                         f' {expected_vs30} instead of {vs30}')
+
+
 def aelo_validate(request):
     validation_errs = {}
     invalid_inputs = []
@@ -815,6 +838,12 @@ def aelo_validate(request):
     try:
         site_class = request.POST.get('site_class')
         oqvalidation.OqParam.site_class.validator(site_class)
+        # A valid site class may not exist for the chosen ASCE version.
+        if ('asce_version' not in invalid_inputs and
+                site_class not in (None, 'custom') and
+                site_class not in oqvalidation.SITE_CLASSES[asce_version]):
+            raise ValueError(
+                f'{site_class} is not a site class of {asce_version}')
     except Exception as exc:
         validation_errs[AELO_FORM_LABELS['site_class']] = str(exc)
         invalid_inputs.append('site_class')
@@ -830,19 +859,15 @@ def aelo_validate(request):
     except Exception as exc:
         validation_errs[AELO_FORM_LABELS['vs30']] = str(exc)
         invalid_inputs.append('vs30')
-    if site_class is not None and site_class != 'custom':
-        valid_vs30 = oqvalidation.SITE_CLASSES[
-            asce_version][site_class]['vs30']
-        if isinstance(valid_vs30, list):
-            expected_vs30 = ' '.join(str(float(value)) for value in valid_vs30)
-        else:
-            expected_vs30 = str(float(valid_vs30))
-        if vs30 != expected_vs30:
-            # NOTE: this should never happen when using the web form, but it
-            # could happen calling the 'aelo_run' API endpoint programmatically
-            err_msg = (f'For site class {site_class} the expected Vs30 is'
-                       f' {expected_vs30} instead of {vs30}')
-            validation_errs[AELO_FORM_LABELS['vs30']] = err_msg
+    # Compare the Vs30 with the site class only if the ASCE version,
+    # the site class and the Vs30 are valid.
+    if (site_class not in (None, 'custom') and
+            not {'asce_version', 'site_class', 'vs30'}.intersection(
+                invalid_inputs)):
+        try:
+            _check_aelo_site_vs30(asce_version, site_class, vs30)
+        except ValueError as exc:
+            validation_errs[AELO_FORM_LABELS['vs30']] = str(exc)
             invalid_inputs.append('vs30')
     if validation_errs:
         err_msg = 'Invalid input value'

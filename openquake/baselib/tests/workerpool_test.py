@@ -17,6 +17,7 @@
 # along with OpenQuake.  If not, see <http://www.gnu.org/licenses/>.
 
 import os
+import sys
 import unittest
 from openquake.baselib import config, parallel, zeromq as z
 from openquake.baselib.workerpool import WorkerMaster, ssh_args
@@ -83,9 +84,26 @@ class WorkerPoolTestCase(unittest.TestCase):
         expected = set()
         for port in self.ports:
             url = 'tcp://127.0.0.1:%d' % port
-            with z.Socket(url, z.zmq.REQ, 'connect') as sock:
+            with z.Socket(url, z.zmq.REQ, 'connect', signed=True) as sock:
                 expected.add(sock.send('getpid'))
         self.assertEqual(pids, expected)
+
+    def test_receiver_is_reachable_by_workers(self):
+        # on Linux the zmq workers may run on other machines of the
+        # cluster and send their results to the address of the
+        # receiver_host, so the receiver must listen on every network
+        # interface; elsewhere the workers send their results to 127.0.0.1
+        expected = '0.0.0.0' if sys.platform == 'linux' else '127.0.0.1'
+        smap = Starmap(whoami, [(i,) for i in range(4)], distribute='zmq')
+        results = iter(smap)
+        # the receiver socket is open while the results arrive
+        first = next(results)
+        endpoint = smap.socket.zsocket.getsockopt(
+            z.zmq.LAST_ENDPOINT).decode('ascii')
+        rest = list(results)
+        self.assertTrue(endpoint.startswith('tcp://%s:' % expected),
+                        endpoint)
+        self.assertEqual(len([first] + rest), 4)
 
     def test_status(self):
         self.assertEqual(

@@ -274,6 +274,7 @@ class Monitor(object):
         self.username = getpass.getuser()
         self.task_no = -1  # overridden in parallel
         self.database_host = database_host
+        self.signed = False  # overridden in parallel in zmq and slurm mode
 
     @property
     def mem(self):
