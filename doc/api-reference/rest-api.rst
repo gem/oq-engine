@@ -286,7 +286,7 @@ user level, are described in the section of each route.
      - ✓
      - ✓
      - ✓
-     - ✓
+     - 
      - ✓
      - 
    * - ``/v1/calc/create_tag/:tag_name``
@@ -295,7 +295,7 @@ user level, are described in the section of each route.
      - ✓
      - ✓
      - ✓
-     - ✓
+     - 
      - ✓
      - 
    * - ``/v1/calc/delete_tag/:tag_name``
@@ -304,7 +304,7 @@ user level, are described in the section of each route.
      - ✓
      - ✓
      - ✓
-     - ✓
+     - 
      - ✓
      - 
    * - ``/v1/calc/:calc_id/add_tag/:tag_name``
@@ -313,7 +313,7 @@ user level, are described in the section of each route.
      - ✓
      - ✓
      - ✓
-     - ✓
+     - 
      - ✓
      - 
    * - ``/v1/calc/:calc_id/remove_tag/:tag_name``
@@ -322,7 +322,7 @@ user level, are described in the section of each route.
      - ✓
      - ✓
      - ✓
-     - ✓
+     - 
      - ✓
      - 
    * - ``/v1/calc/:calc_id/set_preferred_job_for_tag/:tag_name``
@@ -331,7 +331,7 @@ user level, are described in the section of each route.
      - ✓
      - ✓
      - ✓
-     - ✓
+     - 
      - ✓
      - 
    * - ``/v1/calc/unset_preferred_job_for_tag/:tag_name``
@@ -340,7 +340,7 @@ user level, are described in the section of each route.
      - ✓
      - ✓
      - ✓
-     - ✓
+     - 
      - ✓
      - 
    * - ``/v1/calc/get_preferred_job_for_tag/:tag_name``
@@ -349,7 +349,7 @@ user level, are described in the section of each route.
      - ✓
      - ✓
      - ✓
-     - ✓
+     - 
      - ✓
      - 
    * - ``/v1/calc/:calc_id/abort``
