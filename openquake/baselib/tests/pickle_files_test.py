@@ -44,8 +44,8 @@ class SocketTestCase(unittest.TestCase):
             self.addCleanup(push.close, 0)
             push.connect('tcp://127.0.0.1:%d' % pull.port)
             push.send(pickle.dumps(Evil(marker)))
-            with self.assertRaises(ValueError):  # not JSON
-                next(iter(pull))
+            push.send_json('valid JSON')
+            self.assertEqual(next(iter(pull)), 'valid JSON')
         self.assertFalse(os.path.exists(marker))
 
 
