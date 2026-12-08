@@ -1,4 +1,6 @@
   [Michele Simionato]
+  * Experimental: with OQ_GPU=1 and wgpu installed, classical calculations
+    compute the PoEs and the rates on the GPU (Vulkan, Metal or DirectX 12)
   * Better task distribution in classical calculations with GMPEs sharing
     a central computation, like the CEUS model of USA: in the weights of
     the sources the other GMPEs sharing it count as 1/4 of a GMPE

@@ -25,7 +25,7 @@ from openquake.baselib.general import (
     AccumDict, getsizeof)
 from openquake.baselib.general import decode
 from openquake.baselib.hdf5 import vfloat32
-from openquake.hazardlib import valid, InvalidFile
+from openquake.hazardlib import valid, InvalidFile, gpu
 from openquake.hazardlib.tom import PoissonTOM
 from openquake.hazardlib.calc.filters import (
     SourceFilter, FilteredAway)
@@ -139,6 +139,8 @@ class RmapMaker(object):
         pnemap = MapArray(
             sids, self.cmaker.imtls.size, len(self.cmaker.gsims),
             not self.cluster).fill(self.cluster)
+        # with OQ_GPU=1 the rates are accumulated on the GPU, if possible
+        gpu.attach(pnemap)
         for src in self.sources:
             nctxs = 0
             for ctx in self.gen_ctxs(src):
@@ -155,6 +157,9 @@ class RmapMaker(object):
             # all sources have the same tom by construction
             cm.update(pnemap, concat(allctxs))
             allctxs.clear()
+        # wait for the GPU, if any, and add the rates accumulated there
+        with cm.poe_mon:
+            gpu.detach(pnemap)
 
         dt = (time.time() - t0) / len(self.sources)
         for src, nctxs in zip(self.sources, source_nctxs):
