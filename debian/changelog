@@ -1,4 +1,6 @@
   [Michele Simionato]
+  * Experimental: with OQ_GPU=1 and wgpu installed, classical calculations
+    compute the PoEs and the rates on the GPU (Vulkan, Metal or DirectX 12)
   * Optimized AtkinsonBoore2006, NRCan15SiteTerm, PezeshkEtAl2011 and the
     BA08 non-linear site term, used by many GMPEs: computing the
     mean_stds is ~2x faster for the stable crust models of South America

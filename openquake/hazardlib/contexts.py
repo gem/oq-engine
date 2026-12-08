@@ -35,6 +35,7 @@ from openquake.hazardlib import imc_conversion
 from openquake.hazardlib.tom import NegativeBinomialTOM, PoissonTOM
 from openquake.hazardlib.stats import ndtr
 from openquake.hazardlib import truncnorm
+from openquake.hazardlib.gpu import get_gpu_rates
 from openquake.hazardlib.site import SiteCollection, site_param_dt
 from openquake.hazardlib.calc.filters import (
     SourceFilter, IntegrationDistance, magdepdist,
@@ -1636,6 +1637,11 @@ class ContextMaker(object):
             if len(groups) > 1:
                 self._update_by_group(pmap, ctx, groups)
                 return
+        acc = getattr(pmap, 'gpu_acc', None)  # see hazardlib.gpu.attach
+        if (acc is not None and not rup_mutex and not self.cluster and
+                self._gpu_ok(ctx)):
+            self._update_gpu(acc, pmap, ctx)
+            return
         # Independent ruptures accept float32 PoEs: parametric arithmetic uses
         # float64 rates, and nonparametric PoEs are converted before get_pnes.
         dtype = F64 if rup_mutex or self.cluster else F32
@@ -1649,6 +1655,42 @@ class ContextMaker(object):
                     pmap.array[sidx] *= 1. - poe
             else:
                 pmap.update_indep(poes, ctxt, self.tom.time_span)
+
+    # True if the GPU kernel can replace _gen_chunk_poes + update_pmap_r:
+    # regular gsims, parametric ruptures and truncation level >= 0.675
+    # (for narrow truncations the float32 formula loses precision)
+    def _gpu_ok(self, ctx):
+        return (self.phi_b >= .75 and not self.oq.af and
+                ctx.probs_occur.shape[1] == 0 and
+                all(_is_regular(gsim) for gsim in self.gsims))
+
+    # compute the PoEs and update the rates on the GPU, with the same loops
+    # on the magnitudes and the chunks of gen_poes and _gen_poes; the
+    # means and stddevs are computed on the CPU while the GPU processes
+    # the previous chunk, since the kernels are asynchronous
+    def _update_gpu(self, acc, pmap, ctx):
+        gpu = get_gpu_rates()
+        M, L1 = self.loglevels.array.shape
+        G = len(self.gsims)
+        # the PoEs of the IMTs with zero weight are skipped, see zero_weight
+        wmask = numpy.ones((G, M), F32)
+        for g, gsim in enumerate(self.gsims):
+            zero_weight(gsim, self.imtls, 1, wmask[g:g + 1])
+        itime = self.tom.time_span
+        sidx = pmap.sidx
+        step = min(MAX_CTX, MAX_MS_BYTES // (32 * G * len(self.imtls)))
+        ctx.mag = numpy.round(ctx.mag, 3)
+        for mag in numpy.unique(ctx.mag):
+            ctxt = ctx[ctx.mag == mag]
+            self.cfactor[0] += len(ctxt)
+            for start in range(0, len(ctxt), step):
+                c = ctxt[start:start + step]
+                with self.gmf_mon:
+                    mean_stds = self.get_mean_stds([c], split_by_mag=False)
+                with self.poe_mon:
+                    gpu.update(acc, mean_stds, self.loglevels.array,
+                               self.phi_b, wmask, sidx[c.sids],
+                               c.occurrence_rate * itime)
 
     def _gsim_groups(self):
         # group the gsims requiring the same rupture parameters and
