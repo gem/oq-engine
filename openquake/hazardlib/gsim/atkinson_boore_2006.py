@@ -51,6 +51,23 @@ R2 = 140.0
 # v2 = 300.0
 # Vref = 760.0
 
+# logarithms of v1, v2 and Vref, the breakpoints of the non-linear slope
+LOG_V = np.log([180.0, 300.0, 760.0])
+
+# constants of the non-linear term, equations (8a) to (8c), pag 108;
+# KC and KD are the coefficients c and d of equation (8b) divided by bnl
+A1 = 0.03
+A2 = 0.09
+PGA_LOW = 0.06
+LOG_A1 = np.log(A1)
+LOG_A2 = np.log(A2)
+LOG_01 = np.log(0.1)
+LOG_LOW = np.log(PGA_LOW / 0.1)
+DX = np.log(A2 / A1)
+_DY = np.log(A2 / PGA_LOW)
+KC = (3 * _DY - DX) / DX ** 2
+KD = -(2 * _DY - DX) / DX ** 3
+
 
 def _clip_distances(rrup):
     """
@@ -110,24 +127,25 @@ def _compute_magnitude_scaling(ctx, C):
     return _compute_ms(ctx, C)
 
 
-def _compute_mean(C, f0, f1, f2, SC, mag, rrup, idxs, mean, scale_fac):
+def _compute_mean(C, f0, f1, f2, sda, mag, rrup, idxs, mean):
     """
     Compute mean value (for a set of indexes) without site amplification
-    terms. This is equation (5), p. 2191, without S term.
+    terms. This is equation (5), p. 2191, without S term; sda is the
+    stress drop adjustment for all the sites.
     """
-    if idxs.sum() == 0:  # no effect
+    if not idxs.any():  # no effect
         return
-    if isinstance(scale_fac, np.ndarray):
-        scale_fac = scale_fac[idxs]
-    mag = mag[idxs]
-    sda = _compute_stress_drop_adjustment(SC, mag, scale_fac)
-    mean[idxs] = (C['c1'] +
-                  C['c2'] * mag +
-                  C['c3'] * (mag ** 2) +
-                  (C['c4'] + C['c5'] * mag) * f1[idxs] +
-                  (C['c6'] + C['c7'] * mag) * f2[idxs] +
-                  (C['c8'] + C['c9'] * mag) * f0[idxs] +
-                  C['c10'] * rrup[idxs] + sda)
+    # when all the indexes are selected a full slice avoids copying the
+    # arrays, which is the common case (no hard rock sites)
+    sel = slice(None) if idxs.all() else idxs
+    mag = mag[sel]
+    mean[sel] = (C['c1'] +
+                 C['c2'] * mag +
+                 C['c3'] * (mag ** 2) +
+                 (C['c4'] + C['c5'] * mag) * f1[sel] +
+                 (C['c6'] + C['c7'] * mag) * f2[sel] +
+                 (C['c8'] + C['c9'] * mag) * f0[sel] +
+                 C['c10'] * rrup[sel] + sda[sel])
 
 
 def _compute_ms(ctx, C):
@@ -146,25 +164,14 @@ def _compute_non_linear_slope(vs30, C):
     Compute non-linear slope factor,
     equations (13a) to (13d), pag 108-109.
     """
-    V1 = 180.0
-    V2 = 300.0
-    Vref = 760.0
+    return _nl_slope(np.log(vs30), C)
 
-    # equation (13d), values are zero for vs30 >= Vref = 760.0
-    bnl = np.zeros(vs30.shape)
 
-    # equation (13a)
-    bnl[vs30 <= V1] = C['b1']
-
-    # equation (13b)
-    idx = np.where((vs30 > V1) & (vs30 <= V2))
-    bnl[idx] = (C['b1'] - C['b2']) * \
-        np.log(vs30[idx] / V2) / np.log(V1 / V2) + C['b2']
-
-    # equation (13c)
-    idx = np.where((vs30 > V2) & (vs30 < Vref))
-    bnl[idx] = C['b2'] * np.log(vs30[idx] / Vref) / np.log(V2 / Vref)
-    return bnl
+# non-linear slope as a function of log(vs30): b1 for vs30 <= V1 = 180
+# (13a), zero for vs30 >= Vref = 760 (13d) and linear in log(vs30) in
+# between, from b1 to b2 at V2 = 300 (13b) and from b2 to zero (13c)
+def _nl_slope(log_vs30, C):
+    return np.interp(log_vs30, LOG_V, [C['b1'], C['b2'], 0.])
 
 
 def _compute_non_linear_term(pga4nl, bnl):
@@ -172,32 +179,19 @@ def _compute_non_linear_term(pga4nl, bnl):
     Compute non-linear term,
     equation (8a) to (8c), pag 108.
     """
-    fnl = np.zeros(pga4nl.shape)
-    if len(bnl) < len(fnl):  # single site case, fix shape
-        bnl = np.repeat(bnl, len(fnl))
-    a1 = 0.03
-    a2 = 0.09
-    pga_low = 0.06
+    # pga4nl is clipped to a1 to avoid the logarithm of zero: the term
+    # is constant below a1 anyway; bnl can be a single value
+    return bnl * _nl_factor(np.log(np.maximum(pga4nl, A1)))
 
-    # equation (8a)
-    idx = pga4nl <= a1
-    fnl[idx] = bnl[idx] * np.log(pga_low / 0.1)
 
-    # equation (8b)
-    idx = np.where((pga4nl > a1) & (pga4nl <= a2))
-    delta_x = np.log(a2 / a1)
-    delta_y = bnl[idx] * np.log(a2 / pga_low)
-    c = (3 * delta_y - bnl[idx] * delta_x) / delta_x ** 2
-    d = -(2 * delta_y - bnl[idx] * delta_x) / delta_x ** 3
-    fnl[idx] = bnl[idx] * np.log(pga_low / 0.1) +\
-        c * (np.log(pga4nl[idx] / a1) ** 2) + \
-        d * (np.log(pga4nl[idx] / a1) ** 3)
-
-    # equation (8c)
-    idx = pga4nl > a2
-    fnl[idx] = np.squeeze(bnl[idx]) * np.log(pga4nl[idx] / 0.1)
-
-    return fnl
+# non-linear term divided by bnl, as a function of log(pga4nl); this is
+# possible since delta_y, c and d in equation (8b) are proportional to bnl:
+# the function is constant below a1 (8a), cubic in log(pga4nl / a1)
+# between a1 and a2 (8b) and equal to log(pga4nl / 0.1) above a2 (8c)
+def _nl_factor(log_pga4nl):
+    x = np.clip(log_pga4nl - LOG_A1, 0., DX)
+    return np.where(log_pga4nl > LOG_A2, log_pga4nl - LOG_01,
+                    LOG_LOW + x * x * (KC + KD * x))
 
 
 def _compute_soil_amplification(C, vs30, pga_bc, mean):
@@ -211,7 +205,9 @@ def _compute_soil_amplification(C, vs30, pga_bc, mean):
     sanl = _get_site_amplification_non_linear(vs30, pga_bc, C) / LOG10
 
     idxs = vs30 < 2000.0
-    mean[idxs] = mean[idxs] + sal[idxs] + sanl[idxs]
+    # a full slice avoids copying the arrays when there is no hard rock
+    sel = slice(None) if idxs.all() else idxs
+    mean[sel] = mean[sel] + sal[sel] + sanl[sel]
 
 
 def _compute_stress_drop_adjustment(SC, mag, scale_fac):
@@ -250,28 +246,37 @@ def _extract_coeffs(self, imt):
     return C_HR, C_BC, C_SR, SC
 
 
-def _get_mean(self, vs30, mag, rrup, imt, scale_fac):
-    """
-    Compute and return mean
-    """
-    C_HR, C_BC, C_SR, SC = _extract_coeffs(self, imt)
-
+# return the clipped distances and the factors f0, f1, f2, which do not
+# depend on the IMT
+def _get_dist_terms(rrup):
     rrup = _clip_distances(rrup)
-
     f0 = _compute_f0_factor(rrup)
     f1 = _compute_f1_factor(rrup)
     f2 = _compute_f2_factor(rrup)
+    return rrup, f0, f1, f2
+
+
+def _get_mean(self, vs30, mag, rrup, imt, scale_fac, dist_terms=None):
+    """
+    Compute and return mean; dist_terms, if given, must be the output of
+    _get_dist_terms(rrup), which is computed only once for all the IMTs
+    """
+    C_HR, C_BC, C_SR, SC = _extract_coeffs(self, imt)
+
+    if dist_terms is None:
+        dist_terms = _get_dist_terms(rrup)
+    rrup, f0, f1, f2 = dist_terms
+    # the stress drop adjustment is the same for the three means below
+    sda = _compute_stress_drop_adjustment(SC, mag, scale_fac)
 
     pga_bc = _get_pga_bc(
-        self.COEFFS_BC[PGA()], f0, f1, f2, SC, mag, rrup, vs30, scale_fac)
+        self.COEFFS_BC[PGA()], f0, f1, f2, sda, mag, rrup, vs30)
 
     # compute mean values for hard-rock sites (vs30 >= 2000), and
     # non-hard-rock sites (vs30 < 2000) and add soil amplification term
     mean = np.zeros_like(vs30)
-    _compute_mean(C_HR, f0, f1, f2, SC, mag, rrup,
-                  vs30 >= 2000.0, mean, scale_fac)
-    _compute_mean(C_BC, f0, f1, f2, SC, mag, rrup,
-                  vs30 < 2000.0, mean, scale_fac)
+    _compute_mean(C_HR, f0, f1, f2, sda, mag, rrup, vs30 >= 2000.0, mean)
+    _compute_mean(C_BC, f0, f1, f2, sda, mag, rrup, vs30 < 2000.0, mean)
     _compute_soil_amplification(C_SR, vs30, pga_bc, mean)
 
     # convert from base 10 to base e
@@ -284,13 +289,13 @@ def _get_mean(self, vs30, mag, rrup, imt, scale_fac):
     return mean
 
 
-def _get_pga_bc(C_pga_bc, f0, f1, f2, SC, mag, rrup, vs30, scale_fac):
+def _get_pga_bc(C_pga_bc, f0, f1, f2, sda, mag, rrup, vs30):
     """
     Compute and return PGA on BC boundary
     """
     pga_bc = np.zeros_like(vs30)
-    _compute_mean(C_pga_bc, f0, f1, f2, SC, mag,
-                  rrup, vs30 < 2000.0, pga_bc, scale_fac)
+    _compute_mean(C_pga_bc, f0, f1, f2, sda, mag,
+                  rrup, vs30 < 2000.0, pga_bc)
 
     return (10 ** pga_bc) * 1e-2 / g
 
@@ -428,25 +433,26 @@ class AtkinsonBoore2006(GMPE):
         if self.CUTOFF_RRUP:  # for SGS subclass
             ctx = ctx.copy()
             ctx.rrup[ctx.rrup <= self.CUTOFF_RRUP] = self.CUTOFF_RRUP
-        for m, imt in enumerate(imts):
-            if self.mag_eq == "NA":
-                if 'Modified' in self.__class__.__name__:
-                    # stress drop scaling factor is now a property of magnitude
-                    scale_fac = _get_stress_drop_scaling_factor(ctx.mag)
-                else:
-                    scale_fac = 0
-                mean[m] = _get_mean(
-                    self, ctx.vs30, ctx.mag, ctx.rrup, imt,
-                    scale_fac=scale_fac)
-                set_sig(self.kind, None, sig[m], tau[m], phi[m])
+        # the magnitudes, the stress drop scaling factor and the distance
+        # terms do not depend on the IMT, so they are computed only once
+        if self.mag_eq == "NA":
+            mag = ctx.mag
+            if 'Modified' in self.__class__.__name__:
+                # stress drop scaling factor is now a property of magnitude
+                scale_fac = _get_stress_drop_scaling_factor(mag)
             else:
-                mag = _convert_magnitude(self.mag_eq, ctx.mag)
-                # stress drop scaling factor defined in subroutine getAB06
-                mean[m] = _get_mean(
-                    self, ctx.vs30, mag, ctx.rrup, imt,
-                    scale_fac=self.scale_fac)
+                scale_fac = 0
+        else:
+            mag = _convert_magnitude(self.mag_eq, ctx.mag)
+            # stress drop scaling factor defined in subroutine getAB06
+            scale_fac = self.scale_fac
+        dist_terms = _get_dist_terms(ctx.rrup)
+        for m, imt in enumerate(imts):
+            mean[m] = _get_mean(self, ctx.vs30, mag, ctx.rrup, imt,
+                                scale_fac, dist_terms)
+            if self.mag_eq != "NA":
                 mean[m] = clip_mean(imt, mean[m])
-                set_sig(self.kind, None, sig[m], tau[m], phi[m])
+            set_sig(self.kind, None, sig[m], tau[m], phi[m])
 
     # notice the presence of a dummy parameter `C` to keep the same
     # interface as the base class BooreAtkinson2008

@@ -28,32 +28,43 @@ from openquake.hazardlib.imt import PGA, SA
 
 
 LOG10 = np.log(10.0)
+LOG70 = np.log10(70.)
+LOG140 = np.log10(140.)
+LOG2 = np.log10(140. / 70.)
 
 
-def _compute_attenuation(ctx, imt, C):
+def _compute_attenuation(mag, distance, C):
     """
     Compute the second term of the equation described on p. 1866:
 
     " [(c4 + c5 * M) * min{ log10(R), log10(70.) }] +
     [(c4 + c5 * M) * max{ min{ log10(R/70.), log10(140./70.) }, 0.}] +
     [(c8 + c9 * M) * max{ log10(R/140.), 0}] "
+
+    where R is the distance returned by _get_distance
     """
-    distance = np.sqrt(ctx.rrup ** 2.0 + C['c11'] ** 2.0)
-    first = np.minimum(np.log10(distance), np.log10(70.))
-    second = np.clip(np.log10(distance / 70.), 0., np.log10(140. / 70.))
-    third = np.maximum(np.log10(distance / 140.), 0.)
-    return ((C['c4'] + C['c5'] * ctx.mag) * first +
-            (C['c6'] + C['c7'] * ctx.mag) * second +
-            (C['c8'] + C['c9'] * ctx.mag) * third)
+    # the logarithm is computed only once
+    logr = np.log10(distance)
+    first = np.minimum(logr, LOG70)
+    second = np.clip(logr - LOG70, 0., LOG2)
+    third = np.maximum(logr - LOG140, 0.)
+    return ((C['c4'] + C['c5'] * mag) * first +
+            (C['c6'] + C['c7'] * mag) * second +
+            (C['c8'] + C['c9'] * mag) * third)
 
 
-def _compute_distance(ctx, imt, C):
+# return the distance R = sqrt(rrup**2 + c11**2), given rrup**2
+def _get_distance(rrup2, C):
+    return np.sqrt(rrup2 + C['c11'] ** 2.0)
+
+
+def _compute_distance(distance, C):
     """
     Compute the third term of the equation described on p. 1866:
 
     " c10 * R "
     """
-    return (C['c10'] * np.sqrt(ctx.rrup ** 2.0 + C['c11'] ** 2.0))
+    return C['c10'] * distance
 
 
 def _compute_magnitude(ctx, C):
@@ -129,11 +140,14 @@ class PezeshkEtAl2011(GMPE):
         <.base.GroundShakingIntensityModel.compute>`
         for spec of input and result values.
         """
+        # rrup**2 does not depend on the IMT
+        rrup2 = ctx.rrup ** 2.0
         for m, imt in enumerate(imts):
             C = self.COEFFS[imt]
+            distance = _get_distance(rrup2, C)
             imean = (_compute_magnitude(ctx, C) +
-                     _compute_attenuation(ctx, imt, C) +
-                     _compute_distance(ctx, imt, C))
+                     _compute_attenuation(ctx.mag, distance, C) +
+                     _compute_distance(distance, C))
             mean[m] = imean * LOG10
             sig[m] = _get_stddev(C, ctx, imt) * LOG10
 

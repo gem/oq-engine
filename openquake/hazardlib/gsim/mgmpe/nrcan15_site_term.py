@@ -26,11 +26,13 @@ from openquake.hazardlib import const
 from openquake.hazardlib.gsim.base import CoeffsTable
 from openquake.hazardlib.gsim.base import GMPE, registry
 from openquake.hazardlib.gsim.atkinson_boore_2006 import (
-    _get_site_amplification_non_linear, _get_site_amplification_linear)
+    _get_site_amplification_non_linear, _get_site_amplification_linear,
+    _nl_slope, _nl_factor, A1)
 from openquake.baselib.general import CallableDict
 
 
 BA08_AB06 = CallableDict()
+LOG_VREF = np.log(760.)
 
 
 @BA08_AB06.add("base")
@@ -52,42 +54,33 @@ def BA08_AB06_base(kind, C, C2, vs30, imt, pgar):
         A scalar or a :class:`~numpy.ndarray` instance with the
         amplification factor.
     """
-    fa = np.ones_like(vs30)
-    if np.isscalar(vs30):
-        vs30 = np.array([vs30])
-    if np.isscalar(pgar):
-        pgar = np.array([pgar])
-    #
-    # Fixing vs30 for hard rock to 1999 m/s. Beyond this threshold the
-    # motion will not be deamplified further
-    vs = copy.copy(vs30)
-    vs[vs >= 2000] = 1999.
-    #
-    # Computing motion on rock
-    idx = np.where(vs30 > 760)
-    if np.size(idx) > 0:
-        """
-        # This is the original implementation - Since this code is
-        # experimental we keep it for possible further developments
-        # For values of Vs30 greater than 760 a linear interpolation is
-        # used between the gm factor at 2000 m/s and 760 m/s
-        fa[idx] = 10**(np.interp(np.log10(vs[idx]),
-                                 np.log10([760.0, 2000.0]),
-                                 np.log10([1.0, C2['c']])))
-        """
-        nl = _get_site_amplification_non_linear(vs[idx], pgar[idx], C)
-        lin = _get_site_amplification_linear(vs[idx], C)
-        tmp = np.exp(nl+lin)
-        fa[idx] = tmp
-    #
-    # For values of Vs30 lower than 760 the amplification is computed
-    # using the site term of Boore and Atkinson (2008)
-    idx = np.where(vs < 760.)
-    if np.size(idx) > 0:
-        nl = _get_site_amplification_non_linear(vs[idx], pgar[idx], C)
-        lin = _get_site_amplification_linear(vs[idx], C)
-        fa[idx] = np.exp(nl+lin)
-    return fa
+    vs30 = np.asarray(vs30, float)
+    return np.exp(_log_fa_base(C, np.log(_clip_vs30(vs30)),
+                               np.log(np.maximum(pgar, A1))))
+
+
+# Fixing vs30 for hard rock to 1999 m/s. Beyond this threshold the
+# motion will not be deamplified further
+def _clip_vs30(vs30):
+    return np.where(vs30 >= 2000, 1999., vs30)
+
+
+# logarithm of the amplification factor computed by BA08_AB06_base, given
+# the logarithm of the clipped vs30 and the logarithm of the motion on rock
+# (only its values above A1 matter); there is no need to distinguish the
+# sites, since the non-linear term is zero for vs30 >= 760, so that the
+# factor is 1 for vs30 = 760.
+# For values of Vs30 greater than 760 the original implementation, kept
+# here since this code is experimental, used a linear interpolation between
+# the gm factor at 2000 m/s and 760 m/s:
+# fa[idx] = 10**(np.interp(np.log10(vs[idx]),
+#                          np.log10([760.0, 2000.0]),
+#                          np.log10([1.0, C2['c']])))
+# For values of Vs30 lower than 760 the amplification is computed
+# using the site term of Boore and Atkinson (2008)
+def _log_fa_base(C, log_vs, log_pgar):
+    return (C['blin'] * (log_vs - LOG_VREF) +
+            _nl_slope(log_vs, C) * _nl_factor(log_pgar))
 
 
 @BA08_AB06.add("linear")
@@ -184,10 +177,23 @@ class NRCan15SiteTerm(GMPE):
         <.base.GroundShakingIntensityModel.compute>`
         for spec of input and result values.
         """
-        # compute mean and standard deviations on rock
-        ctx_rock = copy.copy(ctx)
-        ctx_rock.vs30 = np.full_like(ctx.vs30, 760.)
+        # compute mean and standard deviations on rock; the copy of the
+        # context is needed only if the underlying gmpe uses vs30
+        if 'vs30' in self.gmpe.REQUIRES_SITES_PARAMETERS:
+            ctx_rock = copy.copy(ctx)
+            ctx_rock.vs30 = np.full_like(ctx.vs30, 760.)
+        else:
+            ctx_rock = ctx
         self.gmpe.compute(ctx_rock, imts, mean, sig, tau, phi)
+        if self.kind == 'base':
+            # the mean on rock is already the logarithm of the motion
+            # on rock, so the logarithm of the amplification factor can
+            # be added directly, without computing exp(mean) and log(fa)
+            log_vs = np.log(_clip_vs30(ctx.vs30))
+            for m, imt in enumerate(imts):
+                C = self.COEFFS_BA08[imt]
+                mean[m] += _log_fa_base(C, log_vs, mean[m])
+            return
         for m, imt in enumerate(imts):
             C = self.COEFFS_BA08[imt]
             C2 = self.COEFFS_AB06r[imt]

@@ -114,9 +114,10 @@ class SilvaEtAl2002MblgAB1987NSHMP2008(GMPE):
         <.base.GroundShakingIntensityModel.compute>`
         for spec of input and result values.
         """
+        # the magnitude conversion does not depend on the IMT
+        mag = _convert_magnitude(self.kind, ctx.mag)
         for m, imt in enumerate(imts):
             C = self.COEFFS[imt]
-            mag = _convert_magnitude(self.kind, ctx.mag)
             mean[m] = (
                 C['c1'] + C['c2'] * mag + C['c10'] * (mag - 6) ** 2 +
                 (C['c6'] + C['c7'] * mag) * np.log(ctx.rjb + np.exp(C['c4'])))
@@ -169,9 +170,10 @@ class SilvaEtAl2002DoubleCornerSaturation(SilvaEtAl2002MwNSHMP2008):
     kind = "Mw"
 
     def compute(self, ctx: np.recarray, imts, mean, sig, tau, phi):
+        # the magnitude conversion does not depend on the IMT
+        mag = _convert_magnitude(self.kind, ctx.mag)
         for m, imt in enumerate(imts):
             C = self.COEFFS[imt]
-            mag = _convert_magnitude(self.kind, ctx.mag)
             mean[m] = (
                 C['c1'] + C['c2'] * mag + C['c10'] * (mag - 6) ** 2 +
                 (C['c6'] + C['c7'] * mag) * np.log(ctx.rjb + np.exp(C['c4'])))

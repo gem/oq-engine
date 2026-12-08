@@ -1,4 +1,7 @@
   [Michele Simionato]
+  * Optimized AtkinsonBoore2006, NRCan15SiteTerm, PezeshkEtAl2011 and the
+    BA08 non-linear site term, used by many GMPEs: computing the
+    mean_stds is ~2x faster for the stable crust models of South America
   * Faster classical calculations with many GMPEs, like the CEUS model of
     USA: the contexts are passed to the GMPEs in batches of 16 MB, and the
     GMPEs are called on chunks with at most 64 MB of mean_stds
