@@ -1246,9 +1246,8 @@ class HazardCalculator(BaseCalculator):
 
             if oq.override_vs30:
                 self._override_vs30()
-
-            # the custom_site_id identify the sites, so they must be unique
-            self.sitecol.check_custom_site_id()
+                # the copies of each site must have unique custom_site_id
+                self.sitecol.check_custom_site_id()
 
             # NaN check on core params after final site-model association:
             # catches silent zero hazard from missing z1pt4 and similar
