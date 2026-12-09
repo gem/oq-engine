@@ -368,3 +368,56 @@ class SitePickleTestCase(unittest.TestCase):
         site1 = Site(point, 760.0, 100.0, 5.0)
         site2 = pickle.loads(pickle.dumps(site1))
         self.assertEqual(site1, site2)
+
+
+
+class MultiplyTestCase(unittest.TestCase):
+    def test_custom_site_id_is_unique(self):
+        # the sites are multiplied by three vs30 values, and their
+        # custom_site_ids differ since they end with the index of the vs30
+        s1 = Site(location=Point(10, 20), vs30=760., vs30measured=True,
+                  z1pt0=3.4, z2pt5=5.6)
+        s2 = Site(location=Point(-1.2, -3.4), vs30=760., vs30measured=False,
+                  z1pt0=66.7, z2pt5=88.9)
+        sitecol = SiteCollection([s1, s2])
+        sitecol.array['vs30'] = -999.  # the sites to multiply
+        sitecol = sitecol.multiply([425., 365., 530.])
+        csi = [c.decode('ascii') for c in sitecol.custom_site_id]
+        self.assertEqual(csi, ['0:0', '0:1', '0:2', '1:0', '1:1', '1:2'])
+        self.assertEqual(len(set(csi)), len(csi))
+
+    def test_max_length_site_id(self):
+        # 6 bytes plus the ':0' suffix fill the 8 bytes of custom_site_id
+        s1 = Site(location=Point(10, 20), vs30=760., vs30measured=True,
+                  z1pt0=3.4, z2pt5=5.6)
+        sitecol = SiteCollection([s1])
+        sitecol.add_col('custom_site_id', 'S8', ['ABCDEF'])
+        sitecol.array['vs30'] = -999.
+        sitecol = sitecol.multiply([425., 365.])
+        csi = [c.decode('ascii') for c in sitecol.custom_site_id]
+        self.assertEqual(csi, ['ABCDEF:0', 'ABCDEF:1'])
+
+    def test_too_long_site_id(self):
+        # 7 bytes plus the ':0' suffix do not fit in custom_site_id
+        s1 = Site(location=Point(10, 20), vs30=760., vs30measured=True,
+                  z1pt0=3.4, z2pt5=5.6)
+        sitecol = SiteCollection([s1])
+        sitecol.add_col('custom_site_id', 'S8', ['ABCDEFG'])
+        sitecol.array['vs30'] = -999.
+        with self.assertRaises(ValueError):
+            sitecol.multiply([425., 365.])
+
+
+class CheckCustomSiteIdTestCase(unittest.TestCase):
+    def test_duplicates(self):
+        s1 = Site(location=Point(10, 20), vs30=760., vs30measured=True,
+                  z1pt0=3.4, z2pt5=5.6)
+        s2 = Site(location=Point(-1.2, -3.4), vs30=760., vs30measured=False,
+                  z1pt0=66.7, z2pt5=88.9)
+        sitecol = SiteCollection([s1, s2])
+        sitecol.add_col('custom_site_id', 'S8', ['520', '520'])
+        with self.assertRaises(ValueError) as ctx:
+            sitecol.check_custom_site_id()
+        self.assertIn('520', str(ctx.exception))
+        sitecol.array['custom_site_id'] = [b'520', b'521']
+        sitecol.check_custom_site_id()  # no error
