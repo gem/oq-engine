@@ -397,15 +397,30 @@ class MultiplyTestCase(unittest.TestCase):
         csi = [c.decode('ascii') for c in sitecol.custom_site_id]
         self.assertEqual(csi, ['ABCDEF:0', 'ABCDEF:1'])
 
-    def test_too_long_site_id(self):
-        # 7 bytes plus the ':0' suffix do not fit in custom_site_id
+    def test_truncated_site_id(self):
+        # 8 bytes do not leave room for the ':0' suffix, so the ID is
+        # stripped of its last characters
         s1 = Site(location=Point(10, 20), vs30=760., vs30measured=True,
                   z1pt0=3.4, z2pt5=5.6)
         sitecol = SiteCollection([s1])
-        sitecol.add_col('custom_site_id', 'S8', ['ABCDEFG'])
+        sitecol.add_col('custom_site_id', 'S8', ['ABCDEFGH'])
         sitecol.array['vs30'] = -999.
+        sitecol = sitecol.multiply([425., 365.])
+        csi = [c.decode('ascii') for c in sitecol.custom_site_id]
+        self.assertEqual(csi, ['ABCDEF:0', 'ABCDEF:1'])
+
+    def test_truncated_site_id_collision(self):
+        # the stripped IDs of the two sites are equal, which is an error
+        s1 = Site(location=Point(10, 20), vs30=760., vs30measured=True,
+                  z1pt0=3.4, z2pt5=5.6)
+        s2 = Site(location=Point(-1.2, -3.4), vs30=760., vs30measured=False,
+                  z1pt0=66.7, z2pt5=88.9)
+        sitecol = SiteCollection([s1, s2])
+        sitecol.add_col('custom_site_id', 'S8', ['ABCDEFGH', 'ABCDEFGI'])
+        sitecol.array['vs30'] = -999.
+        sitecol = sitecol.multiply([425., 365.])
         with self.assertRaises(ValueError):
-            sitecol.multiply([425., 365.])
+            sitecol.check_custom_site_id()
 
     def test_single_vs30_keeps_site_id(self):
         # with a single vs30 each site has a single copy, so its ID is kept
