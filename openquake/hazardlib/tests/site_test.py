@@ -407,6 +407,18 @@ class MultiplyTestCase(unittest.TestCase):
         with self.assertRaises(ValueError):
             sitecol.multiply([425., 365.])
 
+    def test_single_vs30_keeps_site_id(self):
+        # with a single vs30 each site has a single copy, so its ID is kept
+        # even if it fills all the 8 bytes of custom_site_id
+        s1 = Site(location=Point(10, 20), vs30=760., vs30measured=True,
+                  z1pt0=3.4, z2pt5=5.6)
+        sitecol = SiteCollection([s1])
+        sitecol.add_col('custom_site_id', 'S8', ['ASCESITE'])
+        sitecol.array['vs30'] = -999.
+        sitecol = sitecol.multiply([760.])
+        csi = [c.decode('ascii') for c in sitecol.custom_site_id]
+        self.assertEqual(csi, ['ASCESITE'])
+
 
 class CheckCustomSiteIdTestCase(unittest.TestCase):
     def test_duplicates(self):

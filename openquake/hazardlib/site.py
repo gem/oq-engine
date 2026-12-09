@@ -356,10 +356,13 @@ def add(string, suffix, maxlen):
     return string + suffix[:maxlen-n]
 
 
-def _custom_site_id(csi, k, maxlen=8):
+def _custom_site_id(csi, k, multi, maxlen=8):
     # custom_site_id is a fixed-length field, so the index k of the vs30 is
     # appended to the site ID without truncating it: an ID too long to fit
-    # is an error
+    # is an error. With a single vs30 each site has a single copy, so its ID
+    # is kept as it is
+    if not multi:
+        return csi
     suffix = b':%d' % k
     if len(csi) + len(suffix) > maxlen:
         raise ValueError('Cannot add the index %d to the site ID %r: the '
@@ -573,7 +576,8 @@ class SiteCollection(object):
         Multiply a site collection with the given vs30 values.
         NB: if there are multiple values the sites with vs30 = -999. are
         multiplied, otherwise the given value is applied to all sites.
-        The custom_site_id of each copy ends with the index of its vs30.
+        If there are several vs30 values, the custom_site_id of each copy
+        ends with the index of its vs30.
         """
         n = len(vs30s)
         N = len(self)
@@ -612,10 +616,11 @@ class SiteCollection(object):
                     if name == 'custom_site_id' and new_csi:
                         # tested in classical/case_08
                         csi = f'{i}'.encode('ascii')
-                        rec[name] = _custom_site_id(csi, k)
+                        rec[name] = _custom_site_id(csi, k, multi_vs30)
                     elif name == 'custom_site_id':
                         # tested in classical/case_38
-                        rec[name] = _custom_site_id(orig_rec[name], k)
+                        rec[name] = _custom_site_id(orig_rec[name], k,
+                                                    multi_vs30)
                     elif name == 'vs30':
                         rec[name] = vs30
                     elif name == 'sids':
