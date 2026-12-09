@@ -358,17 +358,14 @@ def add(string, suffix, maxlen):
 
 def _custom_site_id(csi, k, multi, maxlen=8):
     # custom_site_id is a fixed-length field, so the index k of the vs30 is
-    # appended to the site ID without truncating it: an ID too long to fit
-    # is an error. With a single vs30 each site has a single copy, so its ID
-    # is kept as it is
+    # appended to the site ID, stripping characters from the end of the ID
+    # if needed to make it fit. With a single vs30 each site has a single
+    # copy, so its ID is kept as it is. The IDs may become duplicated after
+    # the stripping: check_custom_site_id catches it
     if not multi:
         return csi
     suffix = b':%d' % k
-    if len(csi) + len(suffix) > maxlen:
-        raise ValueError('Cannot add the index %d to the site ID %r: the '
-                         'custom_site_id has %d bytes at most' %
-                         (k, csi, maxlen))
-    return csi + suffix
+    return csi[:maxlen - len(suffix)] + suffix
 
 
 class SiteCollection(object):
