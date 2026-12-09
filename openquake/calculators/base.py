@@ -665,7 +665,7 @@ class HazardCalculator(BaseCalculator):
                 raise MemoryError('You have only %.1f GB available' % avail)
         self._read_risk1()
         self._read_risk2()
-        self._read_risk3()
+        self._finalize_sitecol()
         self._set_amplifier()
 
         if (oq.calculation_mode == 'event_based' and
@@ -1191,7 +1191,7 @@ class HazardCalculator(BaseCalculator):
                         f'in the target exposure model'
                     )
                 
-    def _read_risk3(self):
+    def _finalize_sitecol(self):
         oq = self.oqparam
         station_sids = set()
         if 'station_data' in oq.inputs:
@@ -1245,16 +1245,9 @@ class HazardCalculator(BaseCalculator):
                                                     station_sids=station_sids)
 
             if oq.override_vs30:
-                # override vs30, z1pt0 and z2pt5
-                if len(self.sitecol) == 1:
-                    # tested in classical/case_08
-                    self.sitecol.array['vs30'] = -999
-                self.sitecol = self.sitecol.multiply(oq.override_vs30)
-                names = self.sitecol.array.dtype.names
-                if 'z1pt0' in names:
-                    self.sitecol.calculate_z1pt0()
-                if 'z2pt5' in names:
-                    self.sitecol.calculate_z2pt5()
+                self._override_vs30()
+                # the copies of each site must have unique custom_site_id
+                self.sitecol.check_custom_site_id()
 
             # NaN check on core params after final site-model association:
             # catches silent zero hazard from missing z1pt4 and similar
@@ -1271,6 +1264,18 @@ class HazardCalculator(BaseCalculator):
             elif 'complete' in self.datastore.parent:
                 # fix: the sitecol is not complete
                 self.sitecol.complete = self.datastore.parent['complete']
+
+    def _override_vs30(self):
+        # override vs30, z1pt0 and z2pt5
+        if len(self.sitecol) == 1:
+            # tested in classical/case_08
+            self.sitecol.array['vs30'] = -999
+        self.sitecol = self.sitecol.multiply(self.oqparam.override_vs30)
+        names = self.sitecol.array.dtype.names
+        if 'z1pt0' in names:
+            self.sitecol.calculate_z1pt0()
+        if 'z2pt5' in names:
+            self.sitecol.calculate_z2pt5()
 
     def _set_amplifier(self):
         """
