@@ -20,14 +20,84 @@ Module :mod:`openquake.hazardlib.mgmp.nrcan15_site_term` implements
 """
 
 import copy
+import math
 import numpy as np
 
 from openquake.hazardlib import const
 from openquake.hazardlib.gsim.base import CoeffsTable
 from openquake.hazardlib.gsim.base import GMPE, registry
-from openquake.hazardlib.gsim.atkinson_boore_2006 import (
-    _get_site_amplification_non_linear, _get_site_amplification_linear)
 from openquake.baselib.general import CallableDict
+
+
+# Precomputed constants for _log_site_amplification (see below).
+# bnl is piecewise linear in log(vs30) through these points and
+# constant outside them, so np.interp reproduces equations (13a)-(13d)
+# of Boore & Atkinson (2008) in a single call.
+_LOG760 = math.log(760.)
+_BNL_LOGVS = np.array([math.log(180.), math.log(300.), _LOG760])
+_LOG1999 = math.log(1999.)
+_LOG2000 = math.log(2000.)
+# Nonlinear term (equations 8a-8c): with L = log(pga/0.03) it is
+# bnl * g, where g is log(0.06/0.1) for pga<=0.03, cubic in L for
+# 0.03<pga<=0.09 and log(pga/0.1) for pga>0.09.  The cubic
+# coefficients below are (3*dy-dx)/dx^2 and (dx-2*dy)/dx^3 with
+# dx = log(0.09/0.03) and dy = log(0.09/0.06), bnl factored out.
+_LOG_A1 = math.log(0.03)
+_LOG_A2 = math.log(0.09)
+_LOG_01 = math.log(0.1)
+_LOG_06 = math.log(0.06 / 0.1)
+_DX = math.log(3.)
+_DY = math.log(1.5)
+_G_C = (3. * _DY - _DX) / _DX ** 2
+_G_D = (_DX - 2. * _DY) / _DX ** 3
+_LOG_2000_760 = math.log(2000. / 760.)
+
+
+def _nonlinear_g(logpgar):
+    # g(logpgar) such that the nonlinear term is bnl * g; working on
+    # log(pgar) directly avoids exp/log round-trips on the ground motion.
+    # The cubic branch (with L clipped to [0, dx]) dominates the high
+    # branch log(pgar/0.1) up to pga=0.09 -- their difference is
+    # (dx-L)^2 * (D*L + log(2)/dx^2) >= 0 on the middle interval --
+    # while beyond it the line exceeds the cubic's end value, and
+    # before it the line is at most log(0.3) < log(0.6).  Hence the
+    # piecewise definition is exactly max(cubic, log(pgar/0.1)).
+    L = np.clip(logpgar, _LOG_A1, _LOG_A2)
+    L -= _LOG_A1
+    g = np.multiply(L, _G_D)
+    g += _G_C
+    g *= L
+    g *= L
+    g += _LOG_06
+    np.maximum(g, logpgar - _LOG_01, out=g)
+    return g
+
+
+def _log_site_amplification(kind, C, C2, vs30, logpgar):
+    # Log of the amplification factor for the whole array at once:
+    # linear term blin*log(vs30/760) plus nonlinear term bnl*g.  For
+    # vs30>=760 bnl is 0, so the base kind gives blin*log(vs30/760)
+    # with vs30>=2000 capped at 1999, while the linear kind replaces it
+    # with -log(c)/log(2000/760)*log(vs30/760), vs30 capped at 2000
+    # (closed form of the log10 interpolation used previously).
+    vs30 = np.atleast_1d(np.asarray(vs30, dtype=float))
+    logpgar = np.atleast_1d(np.asarray(logpgar, dtype=float))
+    vs30, logpgar = np.broadcast_arrays(vs30, logpgar)
+    logvs = np.log(vs30)
+    if kind == 'base':
+        # as in the original code, only vs30>=2000 is capped (to 1999)
+        np.copyto(logvs, _LOG1999, where=vs30 >= 2000.)
+    else:
+        np.minimum(logvs, _LOG2000, out=logvs)
+    logratio = logvs - _LOG760
+    bnl = np.interp(logvs, _BNL_LOGVS, [C['b1'], C['b2'], 0.])
+    logfa = C['blin'] * logratio
+    np.multiply(bnl, _nonlinear_g(logpgar), out=bnl)
+    logfa += bnl
+    if kind == 'linear':
+        slope = -math.log(C2['c']) / _LOG_2000_760
+        np.copyto(logfa, slope * logratio, where=logvs > _LOG760)
+    return logfa
 
 
 BA08_AB06 = CallableDict()
@@ -52,42 +122,10 @@ def BA08_AB06_base(kind, C, C2, vs30, imt, pgar):
         A scalar or a :class:`~numpy.ndarray` instance with the
         amplification factor.
     """
-    fa = np.ones_like(vs30)
-    if np.isscalar(vs30):
-        vs30 = np.array([vs30])
-    if np.isscalar(pgar):
-        pgar = np.array([pgar])
-    #
-    # Fixing vs30 for hard rock to 1999 m/s. Beyond this threshold the
-    # motion will not be deamplified further
-    vs = copy.copy(vs30)
-    vs[vs >= 2000] = 1999.
-    #
-    # Computing motion on rock
-    idx = np.where(vs30 > 760)
-    if np.size(idx) > 0:
-        """
-        # This is the original implementation - Since this code is
-        # experimental we keep it for possible further developments
-        # For values of Vs30 greater than 760 a linear interpolation is
-        # used between the gm factor at 2000 m/s and 760 m/s
-        fa[idx] = 10**(np.interp(np.log10(vs[idx]),
-                                 np.log10([760.0, 2000.0]),
-                                 np.log10([1.0, C2['c']])))
-        """
-        nl = _get_site_amplification_non_linear(vs[idx], pgar[idx], C)
-        lin = _get_site_amplification_linear(vs[idx], C)
-        tmp = np.exp(nl+lin)
-        fa[idx] = tmp
-    #
-    # For values of Vs30 lower than 760 the amplification is computed
-    # using the site term of Boore and Atkinson (2008)
-    idx = np.where(vs < 760.)
-    if np.size(idx) > 0:
-        nl = _get_site_amplification_non_linear(vs[idx], pgar[idx], C)
-        lin = _get_site_amplification_linear(vs[idx], C)
-        fa[idx] = np.exp(nl+lin)
-    return fa
+    # vs30 is capped at 1999 m/s for hard rock; see
+    # _log_site_amplification for the computation
+    logfa = _log_site_amplification(kind, C, C2, vs30, np.log(pgar))
+    return np.exp(logfa)
 
 
 @BA08_AB06.add("linear")
@@ -108,32 +146,10 @@ def BA08_AB06_linear(kind, C, C2, vs30, imt, pgar):
         A scalar or a :class:`~numpy.ndarray` instance with the
         amplification factor.
     """
-    fa = np.ones_like(vs30)
-    if np.isscalar(vs30):
-        vs30 = np.array([vs30])
-    if np.isscalar(pgar):
-        pgar = np.array([pgar])
-    #
-    # Fixing vs30 for hard rock to 1999 m/s. Beyond this threshold the
-    # motion will not be modified
-    vs = copy.copy(vs30)
-    vs[vs >= 2000] = 2000.
-    #
-    # Computing motion on rock
-    idx = np.where(vs30 > 760)
-    if np.size(idx) > 0:
-        fa[idx] = 1. / 10**(np.interp(np.log10(vs[idx]),
-                                      np.log10([760.0, 2000.0]),
-                                      np.log10([1.0, C2['c']])))
-    #
-    # For values of Vs30 lower than 760 the amplification is computed
-    # using the site term of Boore and Atkinson (2008)
-    idx = np.where(vs < 760.)
-    if np.size(idx) > 0:
-        nl = _get_site_amplification_non_linear(vs[idx], pgar[idx], C)
-        lin = _get_site_amplification_linear(vs[idx], C)
-        fa[idx] = np.exp(nl+lin)
-    return fa
+    # vs30 is capped at 2000 m/s for hard rock; see
+    # _log_site_amplification for the computation
+    logfa = _log_site_amplification(kind, C, C2, vs30, np.log(pgar))
+    return np.exp(logfa)
 
 
 class NRCan15SiteTerm(GMPE):
@@ -191,8 +207,9 @@ class NRCan15SiteTerm(GMPE):
         for m, imt in enumerate(imts):
             C = self.COEFFS_BA08[imt]
             C2 = self.COEFFS_AB06r[imt]
-            fa = BA08_AB06(self.kind, C, C2, ctx.vs30, imt, np.exp(mean[m]))
-            mean[m] = mean[m] + np.log(fa)
+            logfa = _log_site_amplification(
+                self.kind, C, C2, ctx.vs30, mean[m])
+            mean[m] += logfa
 
     COEFFS_AB06r = CoeffsTable(sa_damping=5, table="""\
     IMT  c
