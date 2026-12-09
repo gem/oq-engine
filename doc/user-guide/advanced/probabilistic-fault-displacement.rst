@@ -42,8 +42,8 @@ The PFD models are epistemic-regression models ported from the
 them through the rate kernel in
 :mod:`openquake.hazardlib.calc.displacement`. Unlike the ground-shaking
 machinery there are no ground motion prediction equations (GMPEs): the
-hazard levels are displacement thresholds in meters, and the output
-rates are annual.
+hazard levels are displacement thresholds in meters, and the kernel
+computes annual rates.
 
 Inputs
 -------
@@ -215,10 +215,11 @@ The displacement calculator produces the same kind of outputs as the
 classical calculator, with displacement levels in place of intensity
 measure levels:
 
-- hazard curves: the annual exceedance rate of each displacement
-  level for each site, stored as ``hcurves-stats`` (statistics over
-  the realizations, e.g. the mean) and, when there is a single
-  realization or ``individual_rlzs = true``, as ``hcurves-rlzs``.
+- hazard curves: the probability of exceedance of each displacement
+  level in the investigation time for each site, stored as
+  ``hcurves-stats`` (statistics over the realizations, e.g. the mean)
+  and, when there is a single realization or
+  ``individual_rlzs = true``, as ``hcurves-rlzs``.
   The export key is ``hcurves`` and produces files
   ``hazard_curve-<stat>-Disp_<id>.csv`` with one
   ``poe-<level>`` column per displacement level, e.g.::
@@ -237,10 +238,13 @@ measure levels:
   the number of contexts, ruptures and the computation time per
   source
 
-The rates are annual rates of exceedence: with
-``investigation_time = 1.0`` they can be used directly; with a
-different investigation time the engine divides by it, as in the
-classical calculator.
+As in the classical calculator, the hazard curves are probabilities of
+exceedence in the investigation time, :math:`1 - \exp(-\lambda\,T)`
+with :math:`\lambda` the annual rate and :math:`T` the
+``investigation_time``, and the hazard maps refer to the ``poes`` in
+that time (or to the ``return_periods``). With
+``investigation_time = 1.0`` the curves are close to the annual rates
+where these are small. ``mean_rates_by_src`` contains annual rates.
 
 Caveats
 --------
