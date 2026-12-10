@@ -75,10 +75,7 @@ def _check_in_cbd_polygon(lons, lats):
     in the Christchurch District Plan. See Figure 4.4 of Van Houtte and
     Abbott (2019).
     """
-    points = [shapely.geometry.Point(lons[ind], lats[ind])
-              for ind in np.arange(len(lons))]
-    in_cbd = np.array([cbd_polygon.contains(point) for point in points])
-    return in_cbd
+    return shapely.contains_xy(cbd_polygon, lons, lats)
 
 
 def _get_SRF_phi(imt_per):
