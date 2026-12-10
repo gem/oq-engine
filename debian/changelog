@@ -1,4 +1,8 @@
   [Christopher Brooks]
+  * Fixed HassaniAtkinson2018 mixing log10 and natural-log values when
+    combining the rock term with the Seyhan-Stewart (2014) site term:
+    the rock mean is now converted to ln before adding the site term,
+    and the input PGA on rock is in g
   * Fixed YoungsEtAl1997 SA(4 s) rock mean: the SA(3 s) -> SA(4 s)
     scaling of 1/0.399 was being applied as a division of the ln-mean
     rather than a subtraction of ln(0.399), raising the amplitude to a
