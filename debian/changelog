@@ -1,4 +1,7 @@
   [Christopher Brooks]
+  * Fixed GridAdjustedGMPE replace-action sigma adjustment overwriting
+    sites outside the grid with the lookup zero; it now keeps the
+    original sigma where no cell matched
   * Fixed BaylessSomerville2024 basin term mixing metres and kilometres
     for z1pt0: dz1 was ~1000x too large whenever z1pt0 was supplied, so
     the basin term saturated at b7 for every T >= 0.65 s
