@@ -1,9 +1,9 @@
   [Christopher Brooks]
   * Fixed BindiEtAl2011Rhypo total sigma: compute now returns the
-    published total-sigma column from the coefficient table (0.710)
-    instead of sqrt(be^2 + we^2) = 0.437; Bindi et al. (2011) Table 1
-    reports total, between- and within-event sigmas that are not
-    mutually consistent
+    published total sigma (0.710) from Bindi et al. (2011) Table 1
+    instead of sqrt(be^2 + we^2) = 0.437; dropped the spurious be and
+    we coefficient columns and INTER/INTRA stddev declarations (the
+    paper publishes only a total sigma for this model)
 
   [Michele Simionato]
   * Signed the zmq messages in zmq with a key derived from the authkey
