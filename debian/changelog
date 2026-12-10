@@ -1,3 +1,7 @@
+  [Christopher Brooks]
+  * Fixed the distance measure in ArtetaEtAl2023 and ArtetaEtAl2023_Vs30:
+    both now correctly use rrup instead of rhypo, matching the paper
+
   [Michele Simionato]
   * Fixed minor bugs not affecting the mosaic models in Zhang_Zhao2005SInter,
     Zhang_Zhao2005SSlab, Zhang_Zhao2005Crust and YoudEtAl2002
