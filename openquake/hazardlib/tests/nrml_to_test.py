@@ -52,10 +52,7 @@ class TestCase(unittest.TestCase):
         gmodel = CD / 'data/sections/sections_mix.xml'
         smodel = CD / 'data/sections/sources.xml'
         convert_to('csv', [smodel], geometry=gmodel, outdir=self.tmpdir)
-        try:
-            convert_to('gpkg', [smodel], geometry=gmodel, outdir=self.tmpdir)
-        except ImportError as exc:  # missing fiona
-            raise unittest.SkipTest(str(exc))
+        convert_to('gpkg', [smodel], geometry=gmodel, outdir=self.tmpdir)
 
     def test_gridded_and_kite(self):
         # the planar, gridded and kite sources are exported, each one in
@@ -75,10 +72,7 @@ class TestCase(unittest.TestCase):
         self.assertTrue(rows[1].startswith('003,Kite source,'))
         self.assertIn('MULTILINESTRING Z((-65.00000 -0.10000 50.00000, '
                       '-65.00000 0.10000 50.00000), ', rows[1])
-        try:
-            convert_to('gpkg', [smodel], outdir=self.tmpdir)
-        except ImportError as exc:  # missing fiona
-            raise unittest.SkipTest(str(exc))
+        convert_to('gpkg', [smodel], outdir=self.tmpdir)
 
     def test_roundtrip(self):
         # gpkg -> nrml -> csv gives the same characteristic sources, for
@@ -88,10 +82,7 @@ class TestCase(unittest.TestCase):
                         'sections/characteristic.xml']:
             smodel = CD / 'data' / fixture
             name = smodel.stem
-            try:
-                convert_to('gpkg', [smodel], outdir=self.tmpdir)
-            except ImportError as exc:  # missing fiona
-                raise unittest.SkipTest(str(exc))
+            convert_to('gpkg', [smodel], outdir=self.tmpdir)
             rt = tmp / ('rt_' + name)
             rt.mkdir()
             GeoPackager(str(tmp / (name + '.gpkg'))).to_nrml(
@@ -113,10 +104,7 @@ class TestCase(unittest.TestCase):
         source.write_text(fixture.read_text().replace(
             'name="group1"', 'name="group1" src_interdep="mutex" '
             'srcs_weights="0.1 0.2 0.3 0.4"'))
-        try:
-            convert_to('gpkg', [source], outdir=self.tmpdir)
-        except ImportError as exc:
-            raise unittest.SkipTest(str(exc))
+        convert_to('gpkg', [source], outdir=self.tmpdir)
         output = tmp / 'restored.xml'
         GeoPackager(str(tmp / 'mutex.gpkg')).to_nrml(str(output))
         original = nrml.read(source).sourceModel[0]
