@@ -170,16 +170,10 @@ def calculate_psa_TEA24_offshore(Mw, Rjb, Depth, FM, ort_session):
 
 def rake_to_fm(rake):
     """Convert rake angle to fault mechanism"""
-    rake = rake % 360
-    if rake > 180:
-        rake -= 360
-
-    if 60 <= rake <= 120:
-        return 0
-    elif -120 <= rake <= -60:
-        return 1
-    else:
-        return 0
+    rake = np.asarray(rake) % 360
+    rake = np.where(rake > 180, rake - 360, rake)
+    # 1 for rakes between -120 and -60, 0 otherwise
+    return ((rake >= -120) & (rake <= -60)).astype(int)
 
 
 def create_interpolators(periods_sorted, mean_sorted, sigma_sorted,
@@ -254,7 +248,7 @@ class Taherian2024Offshore(GMPE):
 
     def compute(self, ctx: np.recarray, imts, mean, sig, tau, phi):
         """Compute ground motion using cached ONNX session"""
-        FM = np.array([rake_to_fm(r) for r in np.atleast_1d(ctx.rake)])
+        FM = rake_to_fm(np.atleast_1d(ctx.rake))
         Mw = np.atleast_1d(ctx.mag)
         Rjb = np.atleast_1d(ctx.rjb)
         Depth = np.atleast_1d(ctx.hypo_depth)
