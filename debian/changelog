@@ -1,4 +1,8 @@
   [Christopher Brooks]
+  * Fixed NGAEastUSGSGMPE z_sed scaling firing on any instance whenever
+    ctx.z_sed was present (e.g. a logic tree with two NGAEastUSGSGMPE
+    branches of mixed z_sed_scaling settings) instead of only when the
+    instance's own flag was True
   * Fixed Bradley2013bChchMaps _adjust_mean_model aliasing dL2L and dS2S
     onto the same array, so CBD sites lost the dL2L term and received
     dS2S twice; added direct unit test for _adjust_mean_model
