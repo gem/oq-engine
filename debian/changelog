@@ -1,3 +1,9 @@
+  [Christopher Brooks]
+  * Fixed HassaniAtkinson2018 mixing log10 and natural-log values when
+    combining the rock term with the Seyhan-Stewart (2014) site term:
+    the rock mean is now converted to ln before adding the site term,
+    and the input PGA on rock is in g
+
   [Michele Simionato]
   * Signed the zmq messages in zmq with a key derived from the authkey
     in openquake.cfg for zmq clusters or from $OQ_DATADIR/zmq.key for
