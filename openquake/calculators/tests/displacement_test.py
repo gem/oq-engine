@@ -196,6 +196,14 @@ class DisplacementTestCase(CalculatorTestCase):
         [fname2] = export(('hcurves/mean', 'csv'), dstore)
         self.assertTrue(os.path.exists(fname2))
 
+    def test_case_3_investigation_time(self):
+        self.run_calc(case_3.__file__, 'job.ini', investigation_time='50')
+        dstore = self.calc.datastore
+        annual = dstore['mean_rates_by_src'][:].sum(axis=-1, dtype=float)
+        numpy.testing.assert_allclose(
+            dstore['hcurves-stats'][:, 0], -numpy.expm1(-50 * annual),
+            rtol=1E-6)
+
     def test_case_4(self):
         # a multiFaultSource built from kite sections: the PFD distances
         # come from the multi-surface 'segments' reference line

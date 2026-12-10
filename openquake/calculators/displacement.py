@@ -49,6 +49,7 @@ from openquake.baselib.general import humansize, block_splitter
 from openquake.hazardlib import valid, source_reader
 from openquake.hazardlib.calc.displacement import (
     calc_rates, DEFAULT_RED_CFG)
+from openquake.hazardlib.calc.mean_rates import to_probs
 from openquake.hazardlib.map_array import (
     MapArray, compute_hazard_maps, rates_dt)
 from openquake.hazardlib.pfd_lt import (
@@ -58,7 +59,8 @@ from openquake.pfd.registry import get_available
 from openquake.pfd.visini import VisiniSecondaryCalculator
 from openquake.calculators import base
 from openquake.calculators.classical import _store
-from openquake.calculators.getters import MapGetter, build_stat_curve, slice_dt
+from openquake.calculators.getters import (
+    MapGetter, build_stat_curve_from_rates, slice_dt)
 
 F32 = numpy.float32
 F64 = numpy.float64
@@ -332,8 +334,9 @@ class DisplacementCalculator(base.HazardCalculator):
             if P:
                 hmaps_stats = numpy.zeros((N, S, M, P), F32)
         for idx, sid in enumerate(sids):
-            hcurve = getter.get_hcurve(sid)  # shape (L, R), probabilities
+            rates = getter.get_rates(sid)  # shape (L, R), integrated rates
             if store_rlzs:
+                hcurve = to_probs(rates)
                 for r in range(R):
                     hcurves_rlzs[idx, r] = hcurve[:, r].reshape(M, L1)
                     if P:
@@ -343,8 +346,8 @@ class DisplacementCalculator(base.HazardCalculator):
                                 hcurve[slc, r].reshape(1, L1),
                                 oq.imtls[imt], oq.poes)
             for s, stat in enumerate(hstats.values()):
-                arr = build_stat_curve(
-                    hcurve, oq.imtls, stat, wget, use_rates=True)
+                arr = build_stat_curve_from_rates(
+                    rates, oq.imtls, stat, wget)
                 hcurves_stats[idx, s] = arr.reshape(M, L1)
                 if P:
                     for m, imt in enumerate(imts):

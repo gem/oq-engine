@@ -75,6 +75,13 @@ def build_stat_curve(hcurve, imtls, stat, wget, use_rates=False):
     return array
 
 
+def build_stat_curve_from_rates(rates, imtls, stat, wget):
+    """
+    Build a statistic from integrated rates without a round trip via PoEs.
+    """
+    return to_probs(build_stat_curve(rates, imtls, stat, wget))
+
+
 def sig_eps_dt(imts):
     """
     :returns: a composite data type for the sig_eps output
@@ -408,10 +415,10 @@ class MapGetter(object):
                 # fancy-index += would drop duplicates
                 numpy.add.at(self.array, (idxs, lid, gid), rate)
 
-    def get_hcurve(self, sid):  # used in classical
+    def get_rates(self, sid):
         """
         :param sid: a site ID
-        :returns: an array of shape (L, R) for the given site ID
+        :returns: integrated rates of shape (L, R) for the given site ID
         """
         array = self.init()
         r0 = numpy.zeros((self.L, self.R))
@@ -421,7 +428,11 @@ class MapGetter(object):
             rates = array[idx, :, g]
             for rlz in rlzs:
                 r0[:, rlz] += rates
-        return to_probs(r0)
+        return r0
+
+    def get_hcurve(self, sid):
+        """Return the probabilities of exceedance of shape (L, R)."""
+        return to_probs(self.get_rates(sid))
 
     def get_fast_mean(self):
         """
