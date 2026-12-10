@@ -1,4 +1,7 @@
   [Christopher Brooks]
+  * Fixed clip_mean in openquake.hazardlib.gsim.utils capping PGV at
+    1.5 cm/s: PGV shares period 0 with PGA, so the PGA cap was applied
+    to PGV incorrectly
   * Fixed McVerry2006ChchAdditionalSigma ignoring its 0.35 additional
     sigma term: the extra uncertainty is now added in quadrature to the
     total sigma (with half the variance on each of tau and phi), as in
