@@ -1,4 +1,7 @@
   [Christopher Brooks]
+  * Fixed YenierAtkinson2015BSSA (and YenierAtkinson2015ACME2019)
+    computing the PGA-on-rock term of the nonlinear site amplification
+    with the coefficients of the current SA/PGV IMT instead of PGA
   * Fixed clip_mean in openquake.hazardlib.gsim.utils capping PGV at
     1.5 cm/s: PGV shares period 0 with PGA, so the PGA cap was applied
     to PGV incorrectly
