@@ -138,7 +138,9 @@ class YoungsEtAl1997SInter(GMPE):
                     get(ctx.mag, idx_rock), 0, 8.)
 
                 if imt == SA(period=4.0, damping=5.0):
-                    mean[m] /= 0.399
+                    # SA(4s) rock = SA(3s) / 0.399 in linear space;
+                    # mean is in ln-units so subtract ln(0.399)
+                    mean[m] -= np.log(0.399)
 
             if idx_soil.any():
                 C = self.COEFFS_SOIL[imt]
@@ -152,11 +154,7 @@ class YoungsEtAl1997SInter(GMPE):
 
             if (self.DEFINED_FOR_TECTONIC_REGION_TYPE ==
                     const.TRT.SUBDUCTION_INTRASLAB):  # sslab correction
-                if imt.period == 4.0:
-                    mean[m, idx_rock] += 0.3846 / 0.399
-                else:
-                    mean[m, idx_rock] += 0.3846
-
+                mean[m, idx_rock] += 0.3846
                 mean[m, idx_soil] += 0.3643
 
         mean += self.delta
