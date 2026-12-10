@@ -1,4 +1,7 @@
   [Christopher Brooks]
+  * Fixed BaylessSomerville2024 basin term mixing metres and kilometres
+    for z1pt0: dz1 was ~1000x too large whenever z1pt0 was supplied, so
+    the basin term saturated at b7 for every T >= 0.65 s
   * Fixed AtkinsonBoore2003 SA(4 s) rock mean: the SA(3 s) -> SA(4 s)
     scaling of 1/0.550 was being applied as a division of the ln-mean
     rather than a subtraction of ln(0.550), affecting both SInter and
