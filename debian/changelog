@@ -1,7 +1,7 @@
   [Christopher Brooks]
-  * Fixed SabettaPugliese1996 PGV being divided by g and 100 as if it
-    were an acceleration; PGV is now returned in cm/s per the
-    regression
+  * Fixed BaylessSomerville2024 basin term mixing metres and kilometres
+    for z1pt0: dz1 was ~1000x too large whenever z1pt0 was supplied, so
+    the basin term saturated at b7 for every T >= 0.65 s
 
   [Michele Simionato]
   * Signed the zmq messages in zmq with a key derived from the authkey
