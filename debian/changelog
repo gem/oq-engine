@@ -1,3 +1,9 @@
+  [Christopher Brooks]
+  * Fixed WangEtAl2025 clipping tau and phi to the magnitude breakpoints
+    (6, 6.5, 5) instead of the tabulated tau1/tau2/phi1/phi2
+    coefficients; renamed the result_type column in the std reference
+    CSVs so the sigma tests are actually executed
+
   [Michele Simionato]
   * Signed the zmq messages in zmq with a key derived from the authkey
     in openquake.cfg for zmq clusters or from $OQ_DATADIR/zmq.key for
