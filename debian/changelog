@@ -1,3 +1,8 @@
+  [Christopher Brooks]
+  * Fixed GridAdjustedGMPE replace-action sigma adjustment overwriting
+    sites outside the grid with the lookup zero; it now keeps the
+    original sigma where no cell matched
+
   [Michele Simionato]
   * Signed the zmq messages in zmq with a key derived from the authkey
     in openquake.cfg for zmq clusters or from $OQ_DATADIR/zmq.key for
