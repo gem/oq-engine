@@ -1,4 +1,8 @@
   [Christopher Brooks]
+  * Fixed WongEtAl2022 PGV sigma hardcoded to zero (failed under
+    truncation); now returns the single sigma value the paper's
+    Supplemental Tables publish for PGV (OQ coefficient column
+    param_sigma). Added PGV reference data to the Wong 2022 test suite
   * Fixed NGAEastUSGSGMPE z_sed scaling firing on any instance whenever
     ctx.z_sed was present (e.g. a logic tree with two NGAEastUSGSGMPE
     branches of mixed z_sed_scaling settings) instead of only when the
