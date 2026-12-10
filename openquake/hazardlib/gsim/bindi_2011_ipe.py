@@ -169,7 +169,11 @@ class BindiEtAl2011Rhypo(GMPE):
         for m, imt in enumerate(imts):
             C = self.COEFFS[imt]
             mean[m] = _compute_mean_rhypo(C, ctx.mag, ctx.rhypo)
-            sig[m] = np.sqrt(C['be'] ** 2 + C['we'] ** 2)
+            # Use the published total sigma from the coefficient table;
+            # Bindi et al. (2011) Table 1 reports total, between- and
+            # within-event sigmas that are not mutually consistent
+            # (0.710 != sqrt(0.373^2 + 0.227^2) = 0.437)
+            sig[m] = C['sigma']
             tau[m] = C['be']
             phi[m] = C['we']
 

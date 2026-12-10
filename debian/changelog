@@ -1,3 +1,10 @@
+  [Christopher Brooks]
+  * Fixed BindiEtAl2011Rhypo total sigma: compute now returns the
+    published total-sigma column from the coefficient table (0.710)
+    instead of sqrt(be^2 + we^2) = 0.437; Bindi et al. (2011) Table 1
+    reports total, between- and within-event sigmas that are not
+    mutually consistent
+
   [Michele Simionato]
   * Signed the zmq messages in zmq with a key derived from the authkey
     in openquake.cfg for zmq clusters or from $OQ_DATADIR/zmq.key for
