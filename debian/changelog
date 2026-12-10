@@ -1,3 +1,9 @@
+  [Christopher Brooks]
+  * Fixed NGAEastUSGSGMPE z_sed scaling firing on any instance whenever
+    ctx.z_sed was present (e.g. a logic tree with two NGAEastUSGSGMPE
+    branches of mixed z_sed_scaling settings) instead of only when the
+    instance's own flag was True
+
   [Michele Simionato]
   * Signed the zmq messages in zmq with a key derived from the authkey
     in openquake.cfg for zmq clusters or from $OQ_DATADIR/zmq.key for
