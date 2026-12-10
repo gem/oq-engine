@@ -1,4 +1,15 @@
   [Christopher Brooks]
+  * Removed an unreachable SA(4 s) /= 0.550 block from
+    CanadaSHM6_InSlab_AtkinsonBoore2003SSlabCascadia55 (and the
+    Cascadia30 variant). The class caps MAX_SA at 3.0 s, so SA(4 s)
+    is already routed through the CanadaSHM6 extrapolation path
+    before the block could execute; no behavioural change
+  * Fixed ToroEtAl2002 (and ExampleA2021) SA(3 s) and SA(4 s): the
+    SHARE period correction factors were being applied as a division
+    of the ln-mean rather than a shift by ln(0.612) and ln(0.559),
+    so the intended SA(3 s) = 0.612 * SA(2 s) and SA(4 s) =
+    0.559 * SA(2 s) scalings were not produced. Reference CSVs
+    regenerated
   * Fixed typo in TusaLanger2016RepiBA08DE sD coefficient at T = 0.20 s
     (0.666 -> 0.066), verified against Table 13 of Tusa and Langer
     (2016); regenerated the affected SA(0.20) reference values
