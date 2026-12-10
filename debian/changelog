@@ -1,10 +1,8 @@
   [Christopher Brooks]
-<<<<<<< HEAD
   * Fixed WangEtAl2025 clipping tau and phi to the magnitude breakpoints
     (6, 6.5, 5) instead of the tabulated tau1/tau2/phi1/phi2
     coefficients; renamed the result_type column in the std reference
     CSVs so the sigma tests are actually executed
-=======
   * Fixed Zhang_Zhao2005Crust indexing per-site rake and magnitude
     arrays with the IMT index: the fault-mechanism and M >= 6.5
     branches are now evaluated per site (also removed an IndexError
@@ -62,7 +60,6 @@
   * Fixed AbrahamsonSilva1997 PGA depending on the order of imts passed
     to compute: the PGA branch now uses PGA coefficients for the f5 site
     term regardless of IMT ordering
->>>>>>> d2abdabfd2db2aabbb644f60c5f51cb677e38333
 
   [Michele Simionato]
   * Signed the zmq messages in zmq with a key derived from the authkey
