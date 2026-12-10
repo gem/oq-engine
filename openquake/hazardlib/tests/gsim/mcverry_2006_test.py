@@ -16,6 +16,13 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with OpenQuake. If not, see <http://www.gnu.org/licenses/>.
 
+import unittest
+import warnings
+
+import numpy as np
+
+from openquake.hazardlib.contexts import RuptureContext
+from openquake.hazardlib.gsim.base import NotVerifiedWarning
 from openquake.hazardlib.gsim.mcverry_2006 import (
     McVerry2006Asc,
     McVerry2006SInter,
@@ -24,7 +31,10 @@ from openquake.hazardlib.gsim.mcverry_2006 import (
     McVerry2006AscSC,
     McVerry2006SInterSC,
     McVerry2006SSlabSC,
-    McVerry2006VolcSC)
+    McVerry2006VolcSC,
+    McVerry2006Chch,
+    McVerry2006ChchAdditionalSigma)
+from openquake.hazardlib.imt import PGA
 from openquake.hazardlib.tests.gsim.utils import BaseGSIMTestCase
 
 # Test data generated from MS Excel implementation from G. McVerry
@@ -117,3 +127,42 @@ class McVerry2006VolcSCTestCase(BaseGSIMTestCase):
                    'MCVERRY2006/McVerry2006VolcSC_STD_INTER.csv',
                    'MCVERRY2006/McVerry2006VolcSC_STD_TOTAL.csv',
                    max_discrep_percentage=0.1)
+
+
+class McVerry2006ChchAdditionalSigmaTestCase(unittest.TestCase):
+    # The McVerry2006ChchAdditionalSigma subclass must add its class-level
+    # additional_sigma (0.35) to the total sigma in quadrature; previously
+    # the compute branch zeroed it out and _get_stddevs ignored the argument,
+    # so the subclass returned the same sigma as the base McVerry2006Chch.
+    def _compute_pga(self, cls):
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore', NotVerifiedWarning)
+            g = cls()
+        ctx = RuptureContext()
+        ctx.mag = np.array([6.0])
+        ctx.rake = np.array([0.0])
+        ctx.rrup = np.array([20.0])
+        ctx.hypo_depth = np.array([10.0])
+        ctx.siteclass = np.array([b'C'])
+        ctx.in_cshm = np.array([True])
+        ctx.sids = np.array([0])
+        imts = [PGA()]
+        mean = np.zeros((1, 1))
+        sig = np.zeros_like(mean)
+        tau = np.zeros_like(mean)
+        phi = np.zeros_like(mean)
+        g.compute(ctx, imts, mean, sig, tau, phi)
+        return mean[0, 0], sig[0, 0], tau[0, 0], phi[0, 0]
+
+    def test_additional_sigma_in_quadrature(self):
+        _, sig_base, tau_base, phi_base = self._compute_pga(McVerry2006Chch)
+        _, sig_add, tau_add, phi_add = self._compute_pga(
+            McVerry2006ChchAdditionalSigma)
+        a = 0.35
+        self.assertAlmostEqual(
+            sig_add, np.sqrt(sig_base**2 + a**2), places=6)
+        self.assertAlmostEqual(
+            tau_add, np.sqrt(tau_base**2 + a**2 / 2), places=6)
+        self.assertAlmostEqual(
+            phi_add, np.sqrt(phi_base**2 + a**2 / 2), places=6)
+        self.assertGreater(sig_add, sig_base)
