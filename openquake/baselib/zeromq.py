@@ -19,20 +19,29 @@
 Here is the simplest client-server you can build with zeromq:
 
 # client
-with Socket('tcp://0.0.0.0:8000', zmq.REQ, 'connect') as sock:
+with Socket('tcp://127.0.0.1:8000', zmq.REQ, 'connect') as sock:
     for char in 'abc':
         sock.send(char)
 
 # server
-with Socket('tcp://0.0.0.0:8000', zmq.REP, 'bind') as sock:
+with Socket('tcp://127.0.0.1:8000', zmq.REP, 'bind') as sock:
     for msg in sock:
         print(msg)
         sock.send('ok')  # mandatory!
 """
+import os
 import re
+import sys
 import zmq
+import stat
 import time
+import hmac
+import uuid
+import pickle
+import secrets
 import logging
+
+from openquake.baselib import config, get_datadir
 
 context = zmq.Context()
 
@@ -44,9 +53,89 @@ SOCKTYPE = {zmq.REQ: 'REQ', zmq.REP: 'REP',
             zmq.PUSH: 'PUSH', zmq.PULL: 'PULL',
             zmq.ROUTER: 'ROUTER', zmq.DEALER: 'DEALER'}
 
+_KEYS = {}  # path of the key file -> key, see zmq_key
+
+# default authkey of the old configuration files: since it is public, it is
+# treated as no key
+PUBLIC_KEY = 'changeme'
+
 
 class TimeoutError(RuntimeError):
     pass
+
+
+class BadSignature(RuntimeError):
+    pass
+
+
+def zmq_key():
+    """
+    :returns:
+        the 32 bytes key signing the zmq messages in zmq and slurm mode:
+        derived from the authkey in openquake.cfg, if set, otherwise read
+        from <datadir>/zmq.key, which is created at the first call
+    """
+    # in a server installation (where install.py sets the authkey) the
+    # workers run as the user openquake and receive the tasks of all the
+    # users, so they need a key shared by all; the environment variable
+    # OQ_API_KEY is not used, since the workers started via ssh do not see it
+    authkey = config.webapi.get('authkey')
+    if authkey and authkey != PUBLIC_KEY:
+        return hmac.digest(authkey.encode(), b'oq-zmq', 'sha256')
+    # otherwise the master and the workers run as the same user
+    fname = os.path.join(get_datadir(), 'zmq.key')
+    if fname not in _KEYS:
+        if not os.path.exists(fname):
+            _create_key(fname)
+        _KEYS[fname] = _read_key(fname)
+    return _KEYS[fname]
+
+
+def _create_key(fname):
+    # the key is written in a temporary file and then hard-linked, so that
+    # the key file appears atomically even if several processes race
+    # (also on NFS); the loser of the race simply reads the winner's key
+    os.makedirs(os.path.dirname(fname), exist_ok=True)
+    tmp = '%s.%s' % (fname, uuid.uuid4().hex)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, 'wb') as f:
+        f.write(secrets.token_bytes(32))
+    try:
+        os.link(tmp, fname)
+    except FileExistsError:
+        pass
+    finally:
+        os.remove(tmp)
+
+
+def _read_key(fname):
+    # the key must be a regular file readable only by its owner, i.e.
+    # the user running the master and the workerpools
+    st = os.lstat(fname)
+    if not stat.S_ISREG(st.st_mode):
+        raise PermissionError('%s is not a regular file' % fname)
+    if sys.platform != 'win32' and (
+            st.st_uid != os.getuid() or st.st_mode & 0o077):
+        raise PermissionError('%s must belong to the current user and be '
+                              'readable only by its owner' % fname)
+    with open(fname, 'rb') as f:
+        key = f.read()
+    if len(key) != 32:
+        raise ValueError('%s does not contain a 32 bytes key' % fname)
+    return key
+
+
+def is_loopback(end_point):
+    # host part of tcp://host:port or tcp://host:min-max
+    host = end_point.split('://', 1)[1].rsplit(':', 1)[0]
+    return host == '127.0.0.1'
+
+
+def _mac(key, pik):
+    # HMAC-SHA256 of a pickled message (32 bytes); with SHA-NI it runs at
+    # ~1.8 GB/s, much faster than the rate at which the master receives
+    # the results of a real calculation
+    return hmac.digest(key, pik, 'sha256')
 
 
 def bind(end_point, socket_type):
@@ -97,11 +186,15 @@ class Socket(object):
     :param mode: default 'bind', accepts also 'connect'
     :param timeout: default 30s, used when polling the underlying socket
     :param starmap: associated Starmap (the regular case) or None
+    :param signed: if True, sign the messages with the key in zmq.key
+
+    The messages are signed in zmq and slurm mode (see zmq_key); unsigned
+    sockets are accepted only on 127.0.0.1.
     """
     # NB: the timeout has to be large since starting a workerpool can be
     # slow due to numba compiling everything, so you have to wait
     def __init__(self, end_point, socket_type, mode, timeout=30,
-                 starmap=None):
+                 starmap=None, signed=False):
         assert socket_type in (zmq.REP, zmq.REQ, zmq.PULL, zmq.PUSH)
         assert mode in ('bind', 'connect'), mode
         if mode == 'bind':
@@ -112,9 +205,15 @@ class Socket(object):
         self.timeout = timeout * 1000  # milliseconds
         self.starmap = starmap
         self.running = False
+        self.key = zmq_key() if signed else None
 
     def __enter__(self):
         """Instantiate the underlying zmq socket"""
+        # unsigned messages are unpickled without any check, so they
+        # are accepted only on the local machine
+        if self.key is None and not is_loopback(self.end_point):
+            raise ValueError('Unsigned socket not on 127.0.0.1: %s'
+                             % self.end_point)
         # first check if the end_point ends in :<min_port>-<max_port>
         port_range = re.search(r':(\d+)-(\d+)$', self.end_point)
         if port_range:
@@ -168,7 +267,14 @@ class Socket(object):
             try:
                 got_something = self.zsocket.poll(self.timeout)
                 if got_something:
-                    res = self.zsocket.recv_pyobj()
+                    try:
+                        res = self._recv_obj()
+                    except BadSignature as exc:
+                        logging.warning('Rejected a message: %s', exc)
+                        if self.socket_type == zmq.REP:
+                            # a REP socket must reply before receiving
+                            self.zsocket.send_multipart([b'', b''])
+                        continue
                     t_last = time.monotonic()
                     yield res
                 else:
@@ -192,7 +298,7 @@ class Socket(object):
             the Python object to send
         """
         try:
-            self.zsocket.send_pyobj(obj)
+            self._send_obj(obj)
         except Exception as exc:
             # usual for objects bigger than 4 GB
             raise exc.__class__('%s: %r' % (exc, obj))
@@ -202,7 +308,29 @@ class Socket(object):
             if not ok:
                 raise TimeoutError('While sending %r to %s' %
                                    (obj, self.end_point))
+            return self._recv_obj()
+
+    def _send_obj(self, obj):
+        # unsigned: plain pickle; signed: the MAC is sent before the pickle
+        if self.key is None:
+            self.zsocket.send_pyobj(obj)
+        else:
+            pik = pickle.dumps(obj, pickle.HIGHEST_PROTOCOL)
+            self.zsocket.send_multipart([_mac(self.key, pik), pik])
+
+    def _recv_obj(self):
+        # if signed, the MAC is checked before unpickling anything
+        if self.key is None:
             return self.zsocket.recv_pyobj()
+        # copy=False avoids copying big messages; buffer is a memoryview
+        frames = self.zsocket.recv_multipart(copy=False)
+        if len(frames) != 2:
+            raise BadSignature('%d frames from %s' % (
+                len(frames), self.end_point))
+        mac, pik = frames[0].bytes, frames[1].buffer
+        if not hmac.compare_digest(mac, _mac(self.key, pik)):
+            raise BadSignature('wrong MAC from %s' % self.end_point)
+        return pickle.loads(pik)
 
     def __repr__(self):
         return '<%s %s %s>' % (self.__class__.__name__,

@@ -479,6 +479,17 @@ def get_hard_rock_mean(self, mag, ctx, imt):
     return np.log(mean)
 
 
+def get_period(imt):
+    """
+    :returns: the period of the IMT used by the nonlinear amplification
+    """
+    if str(imt).startswith("PGA"):
+        return 0.01
+    elif str(imt).startswith("PGV"):
+        return 0.5
+    return imt.period
+
+
 def get_site_amplification(self, imt, pga_r, vs30s, us23=False):
     """
     Returns the sum of the linear (Stewart et al., 2019) and non-linear
@@ -488,12 +499,7 @@ def get_site_amplification(self, imt, pga_r, vs30s, us23=False):
     C_LIN = COEFFS_LINEAR[imt]
     C_F760 = COEFFS_F760[imt]
     C_NL = COEFFS_NONLINEAR[imt]
-    if str(imt).startswith("PGA"):
-        period = 0.01
-    elif str(imt).startswith("PGV"):
-        period = 0.5
-    else:
-        period = imt.period
+    period = get_period(imt)
     # Get f760
     f760 = _get_f760(C_F760, vs30s, CONSTANTS)
     # Get the linear amplification factor
