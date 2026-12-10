@@ -45,13 +45,13 @@ def mblg_to_mw_atkinson_boore_87(mag):
 
 def clip_mean(imt, mean):
     """
-    Clip GMPE mean value at 1.5 g for PGA and 3 g for short periods
-    (0.02 < T < 0.55)
+    Clip GMPE mean value at 1.5 g for PGA and 3 g for short-period SA
+    (0.02 < T < 0.55). PGV also has period 0 and is not clipped.
     """
-    if imt.period == 0:
+    if imt.name == 'PGA':
         mean[mean > 0.405] = 0.405
 
-    if 0.02 < imt.period < 0.55:
+    if imt.name == 'SA' and 0.02 < imt.period < 0.55:
         mean[mean > 1.099] = 1.099
 
     return mean
