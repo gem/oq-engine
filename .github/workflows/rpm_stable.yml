@@ -145,8 +145,6 @@ jobs:
           dnf update -y
           dnf install -y dnf-plugins-core nc
           dnf copr -y enable ${COPR_TEST}
-          #install oq-python3 required from RPM of engine
-          dnf install oq-python39 -y
           dnf install python3-oq-engine -y
           sleep 5
           #
@@ -162,7 +160,7 @@ jobs:
           oq --version
           #
           echo "Add settings for login and logging on webui before to start"
-          cd /opt/openquake/venv/lib/python3.9/site-packages/openquake/server/
+          cd "$(/opt/openquake/venv/bin/python -c 'import openquake.server; print(openquake.server.__path__[0])')"
           ls -lrt
           cat > local_settings.py << EOF
           LOCKDOWN = True
@@ -180,7 +178,7 @@ jobs:
           echo "Test WebUI with curl before to test django"
           sleep 1
           # Perform migration after setup local_settings
-          cd /opt/openquake/venv/lib/python3.9/site-packages/openquake/engine/
+          cd "$(/opt/openquake/venv/bin/python -c 'import openquake.engine; print(openquake.engine.__path__[0])')"
           runuser -l openquake -c '/opt/openquake/venv/bin/oq webui migrate'
           sleep 1
           curl -L -I -X GET http://127.0.0.1:8800/accounts/login/

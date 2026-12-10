@@ -278,8 +278,8 @@ def before_checks(inst, venv, port, remove, usage):
         inst.DBPORT = int(port)
 
     # check python version
-    if PYVER < (3, 9, 0):
-        sys.exit('Error: you need at least Python 3.9, but you have %s' %
+    if PYVER < (3, 10, 0):
+        sys.exit('Error: you need at least Python 3.10, but you have %s' %
                  '.'.join(map(str, sys.version_info)))
 
     # check platform

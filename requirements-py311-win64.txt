@@ -21,7 +21,7 @@ https://wheelhouse.openquake.org/v3/windows/py311/pyproj-3.6.1-cp311-cp311-win_a
 https://wheelhouse.openquake.org/v3/windows/py311/psutil-5.9.6-cp311-abi3-win_amd64.whl
 #pp
 https://wheelhouse.openquake.org/v3/py/alpha_shapes-1.1.0-py3-none-any.whl
-https://wheelhouse.openquake.org/v3/py/asgiref-3.7.2-py3-none-any.whl
+asgiref==3.8.1
 https://wheelhouse.openquake.org/v3/py/attrs-23.1.0-py3-none-any.whl
 https://wheelhouse.openquake.org/v3/py/certifi-2023.11.17-py3-none-any.whl
 https://wheelhouse.openquake.org/v3/py/chardet-5.2.0-py3-none-any.whl
@@ -31,7 +31,7 @@ https://wheelhouse.openquake.org/v3/py/cligj-0.7.2-py3-none-any.whl
 https://wheelhouse.openquake.org/v3/py/coloredlogs-15.0.1-py2.py3-none-any.whl
 https://wheelhouse.openquake.org/v3/py/cycler-0.12.1-py3-none-any.whl
 https://wheelhouse.openquake.org/v3/py/decorator-5.1.1-py3-none-any.whl
-https://wheelhouse.openquake.org/v3/py/Django-4.2.10-py3-none-any.whl
+Django==5.2.20
 https://wheelhouse.openquake.org/v3/py/django_pam-2.1.2-py2.py3-none-any.whl
 https://wheelhouse.openquake.org/v3/py/docutils-0.20.1-py3-none-any.whl
 https://wheelhouse.openquake.org/v3/py/flake8-6.1.0-py2.py3-none-any.whl

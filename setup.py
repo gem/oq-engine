@@ -21,8 +21,8 @@ import re
 import sys
 from setuptools import setup, find_packages
 
-if sys.version_info < (3, 9):
-    sys.exit('Sorry, Python < 3.9 is not supported')
+if sys.version_info < (3, 10):
+    sys.exit('Sorry, Python < 3.10 is not supported')
 
 
 def get_version():
@@ -65,7 +65,7 @@ install_requires = [
     'shapely >=1.7',
     'docutils >=0.11',
     'decorator >=4.3',
-    'django >=4.2, <5',
+    'django >=5.2.20, <5.3',
     'matplotlib',
     'requests >=2.20',
     'toml >=0.10.2',
@@ -89,6 +89,7 @@ extras_require = {
 setup(
     name="openquake.engine",
     version=version,
+    python_requires='>=3.10',
     author="GEM Foundation",
     author_email="devops@openquake.org",
     maintainer='GEM Foundation',
@@ -104,9 +105,8 @@ setup(
         'Intended Audience :: Education',
         'Intended Audience :: Science/Research',
         'Programming Language :: Python :: 3',
-        'Programming Language :: Python :: 3.6',
-        'Programming Language :: Python :: 3.7',
-        'Programming Language :: Python :: 3.8',
+        'Programming Language :: Python :: 3.10',
+        'Programming Language :: Python :: 3.11',
         'License :: OSI Approved :: GNU Affero General Public License v3',
         'Operating System :: OS Independent',
         'Topic :: Scientific/Engineering',

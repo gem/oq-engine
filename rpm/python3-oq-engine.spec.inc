@@ -67,7 +67,7 @@ Url: http://github.com/gem/oq-engine
 
 # https://rpm-software-management.github.io/rpm/manual/boolean_dependencies.html
 
-Requires: oq-python3 >= 3.9.0
+Requires: oq-python3 >= 3.10.0
 
 Obsoletes: python-oq-hazardlib python-oq-engine
 Provides: python-oq-engine
