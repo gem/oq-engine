@@ -1,4 +1,7 @@
   [Christopher Brooks]
+  * Fixed typo in TusaLanger2016RepiBA08DE sD coefficient at T = 0.20 s
+    (0.666 -> 0.066), verified against Table 13 of Tusa and Langer
+    (2016); regenerated the affected SA(0.20) reference values
   * Fixed BindiEtAl2011Rhypo total sigma: compute now returns the
     published total sigma (0.710) from Bindi et al. (2011) Table 1
     instead of sqrt(be^2 + we^2) = 0.437; dropped the spurious be and
