@@ -1162,6 +1162,14 @@ class NPRow:
     wkt: str
 
 
+def _surface_props(surface):
+    """
+    :returns: the properties of a surface node, without the excluded ones
+    """
+    full = list(node_to_dict(surface).values())[0]
+    return {k: full[k] for k in full if k not in EXCLUDE_FROM_GEOM_PROPS}
+
+
 def _planar(surface):
     poly = []
     tl = surface.topLeft
@@ -1360,6 +1368,7 @@ class RowConverter(SourceConverter):
 
     def convert_characteristicFaultSource(self, node):
         _, kind = node.surface[0].tag.split('}')
+        geomprops = self.convert_geomprops(node.surface)
         if kind == 'simpleFaultGeometry':
             geom = 'LineString'
             coords = [(point.x, point.y) for point in self.geo_line(
@@ -1372,6 +1381,24 @@ class RowConverter(SourceConverter):
         elif kind == 'planarSurface':
             geom = '3D MultiPolygon'
             coords = [_planar(surface) for surface in node.surface]
+            # the properties of each surface, in the same order as coords
+            geomprops = str({kind: [_surface_props(s)
+                                    for s in node.surface]})
+        elif kind == 'griddedSurface':
+            # the points of the mesh, with their depth
+            geom = '3D MultiPoint'
+            mesh = self.convert_surfaces([node.surface.griddedSurface]).mesh
+            coords = numpy.column_stack([mesh.lons, mesh.lats, mesh.depths])
+        elif kind == 'kiteSurface':
+            # the profiles of all the kite surfaces, as 3D lines; the
+            # number of profiles of each surface is in its properties
+            geom = '3D MultiLineString'
+            coords = []
+            for surface in node.surface:
+                for line in self.geo_lines(surface):
+                    coords.append([(p.x, p.y, p.z) for p in line])
+            geomprops = str({kind: [_surface_props(s)
+                                    for s in node.surface]})
         else:
             raise NotImplementedError(kind)
         return Row(
@@ -1390,7 +1417,7 @@ class RowConverter(SourceConverter):
             self.convert_hypolist(node),
             self.convert_sliplist(node),
             self.convert_rake(node),
-            self.convert_geomprops(node.surface),
+            geomprops,
             geom, coords, '')
 
     def convert_nonParametricSeismicSource(self, node):
