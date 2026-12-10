@@ -1,3 +1,8 @@
+  [Christopher Brooks]
+  * Fixed YenierAtkinson2015BSSA (and YenierAtkinson2015ACME2019)
+    computing the PGA-on-rock term of the nonlinear site amplification
+    with the coefficients of the current SA/PGV IMT instead of PGA
+
   [Michele Simionato]
   * Signed the zmq messages in zmq with a key derived from the authkey
     in openquake.cfg for zmq clusters or from $OQ_DATADIR/zmq.key for
