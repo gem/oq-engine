@@ -1,4 +1,43 @@
   [Christopher Brooks]
+  * Fixed WangEtAl2025 clipping tau and phi to the magnitude breakpoints
+    (6, 6.5, 5) instead of the tabulated tau1/tau2/phi1/phi2
+    coefficients; renamed the result_type column in the std reference
+    CSVs so the sigma tests are actually executed
+  * Fixed Zhang_Zhao2005Crust indexing per-site rake and magnitude
+    arrays with the IMT index: the fault-mechanism and M >= 6.5
+    branches are now evaluated per site (also removed an IndexError
+    when there are fewer sites than IMTs)
+  * Fixed ChaoEtAl2020 finite-fault term h = 10 * exp(C4 * max(0, Mw -
+    Mc)) applied only to subduction interface events; now also applied
+    to subduction intraslab (C4 = 0.2) per Eq. 20 of Chao et al. (2020)
+  * Fixed GmpeIndirectAvgSA allocating uninitialised buffers (np.empty
+    -> np.zeros) and ChaoEtAl2020SInter accumulating into them
+  * Fixed AkkarCorrelationModel.get_correlation inverting the slope in
+    the linear interpolation between tabulated periods
+  * Fixed DowrickRhoades2005 site-class correction picking the thresholds
+    from the first site's Vs30 and applying them to every site in a
+    batch; the class is now selected per site from each site's own Vs30
+  * Fixed TromansEtAl2019 applying each IMT's sigma_mu and vs-kappa
+    shifts to every row of the mean array instead of to the current IMT
+    row only, so with multiple IMTs each row accumulated every shift
+  * Fixed MegawatiEtAl2003 azimuth correction collapsing all sites in a
+    batch to a single scalar (np.max over sites and both terms): the
+    correction is now element-wise per site
+  * Fixed GridAdjustedGMPE replace-action sigma adjustment overwriting
+    sites outside the grid with the lookup zero; it now keeps the
+    original sigma where no cell matched
+  * Fixed BaylessSomerville2024 basin term mixing metres and kilometres
+    for z1pt0: dz1 was ~1000x too large whenever z1pt0 was supplied, so
+    the basin term saturated at b7 for every T >= 0.65 s
+  * Fixed AtkinsonBoore2003 SA(4 s) rock mean: the SA(3 s) -> SA(4 s)
+    scaling of 1/0.550 was being applied as a division of the ln-mean
+    rather than a subtraction of ln(0.550), affecting both SInter and
+    SSlab
+  * Fixed ParkerEtAl2020 basin term mixing metres and kilometres for
+    z2pt5: the reference depth now matches ctx.z2pt5 (km) so the
+    log-difference and the M9 >= 6 km threshold operate consistently.
+    Regenerated the 10 basin-variant Parker reference CSVs and updated
+    the US23 adjustment utils tests.
   * Fixed HassaniAtkinson2018 mixing log10 and natural-log values when
     combining the rock term with the Seyhan-Stewart (2014) site term:
     the rock mean is now converted to ln before adding the site term,

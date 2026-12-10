@@ -261,11 +261,13 @@ class GmpeIndirectAvgSA(GMPE):
         periods_all, apply_interpolation, periods_per_avgsa_imt = _get_periods(
             self.t_low, self.t_high, self.t_num, self.max_num_per, imts)
 
-        # Get mean and stddevs for all required periods
+        # Get mean and stddevs for all required periods. Buffers must be
+        # zero-filled: GMPEs that accumulate into mean/sig with `+=` (e.g.
+        # ChaoEtAl2020) rely on this as their starting state.
         new_imts = [SA(per) for per in periods_all]
         sh = (len(new_imts), len(ctx))
         mean_sa, sigma_sa, tau_sa, phi_sa =\
-              np.empty(sh), np.empty(sh), np.empty(sh), np.empty(sh)
+              np.zeros(sh), np.zeros(sh), np.zeros(sh), np.zeros(sh)
         self.gmpe.compute(ctx, new_imts, mean_sa, sigma_sa, tau_sa, phi_sa)
         for m, imt in enumerate(imts):
             if imt.name == "AvgSA": # Only proceed for AvgSA imts
@@ -673,15 +675,15 @@ class AkkarCorrelationModel(BaseAvgSACorrelationModel):
         iloc1 = np.searchsorted(periods, t1)
         iloc2 = np.searchsorted(periods, t2)
         if iloc1:
-            rho1 = rho[iloc1 - 1, :] + (t1 - periods[iloc1 - 1]) *\
-                ((periods[iloc1] - periods[iloc1 - 1]) /
-                 (rho[iloc1, :] - rho[iloc1 - 1, :]))
+            rho1 = rho[iloc1 - 1, :] + (t1 - periods[iloc1 - 1]) * (
+                (rho[iloc1, :] - rho[iloc1 - 1, :]) /
+                (periods[iloc1] - periods[iloc1 - 1]))
         else:
             rho1 = rho[0, :]
         if iloc2:
-            rho2 = rho1[iloc2 - 1] + (t2 - periods[iloc2 - 1]) *\
-                ((periods[iloc2] - periods[iloc2 - 1]) /
-                 (rho1[iloc2] - rho1[iloc2 - 1]))
+            rho2 = rho1[iloc2 - 1] + (t2 - periods[iloc2 - 1]) * (
+                (rho1[iloc2] - rho1[iloc2 - 1]) /
+                (periods[iloc2] - periods[iloc2 - 1]))
         else:
             rho2 = rho1[0]
         return rho2
