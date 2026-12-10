@@ -1,4 +1,7 @@
   [Christopher Brooks]
+  * Fixed typo in TusaLanger2016RepiBA08DE sD coefficient at T = 0.20 s
+    (0.666 -> 0.066), verified against Table 13 of Tusa and Langer
+    (2016); regenerated the affected SA(0.20) reference values
   * Fixed McVerry2006ChchAdditionalSigma ignoring its 0.35 additional
     sigma term: the extra uncertainty is now added in quadrature to the
     total sigma (with half the variance on each of tau and phi), as in
