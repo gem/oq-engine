@@ -1,3 +1,8 @@
+  [Christopher Brooks]
+  * Fixed AbrahamsonSilva1997 PGA depending on the order of imts passed
+    to compute: the PGA branch now uses PGA coefficients for the f5 site
+    term regardless of IMT ordering
+
   [Michele Simionato]
   * Signed the zmq messages in zmq with a key derived from the authkey
     in openquake.cfg for zmq clusters or from $OQ_DATADIR/zmq.key for
