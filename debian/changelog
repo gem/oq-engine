@@ -1,4 +1,9 @@
   [Christopher Brooks]
+  * Fixed BindiEtAl2011Rhypo total sigma: compute now returns the
+    published total sigma (0.710) from Bindi et al. (2011) Table 1
+    instead of sqrt(be^2 + we^2) = 0.437; dropped the spurious be and
+    we coefficient columns and INTER/INTRA stddev declarations (the
+    paper publishes only a total sigma for this model)
   * Fixed WongEtAl2022 PGV sigma hardcoded to zero (failed under
     truncation); now returns the single sigma value the paper's
     Supplemental Tables publish for PGV (OQ coefficient column
