@@ -1,4 +1,7 @@
   [Christopher Brooks]
+  * Fixed TromansEtAl2019 applying each IMT's sigma_mu and vs-kappa
+    shifts to every row of the mean array instead of to the current IMT
+    row only, so with multiple IMTs each row accumulated every shift
   * Fixed MegawatiEtAl2003 azimuth correction collapsing all sites in a
     batch to a single scalar (np.max over sites and both terms): the
     correction is now element-wise per site
