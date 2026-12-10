@@ -116,7 +116,9 @@ class TestLogPolling:
     @pytest.mark.parametrize('reply, running', [
         (dict(json={'is_running': True}), True),
         (dict(json={'is_running': False}), False),
-        # a failed status request stops the polling, as if the job ended
+        # a failed status request stops the polling and the log is shown
+        # as finished, as on master: an error does not prove that the job
+        # ended, but changing this is outside the scope of this test
         (dict(status=500, body='Server Error'), False)])
     def test_status_check(self, running_job_log, reply, running):
         page, log_urls, pending = running_job_log
@@ -138,21 +140,34 @@ class TestLogPolling:
         else:
             pending[0].fulfill(**reply)
             expect(title).to_have_text('Log of calculation 42 - finished')
-            # no more log requests
+            # the Auto Scroll box is hidden only in the branch that does
+            # not schedule the next poll
+            expect(page.locator('#diaerror_scroll_enabled_box')).to_be_hidden()
+            # and indeed no more log requests arrive (the polling delays
+            # are 250 ms and 1 s)
             page.wait_for_timeout(1_500)
             assert len(log_urls) == num_requests
 
     def test_closed_during_status_check(self, running_job_log):
         page, log_urls, pending = running_job_log
         num_requests = len(log_urls)
-        # closing the log aborts the status request and stops the polling
-        page.locator('#errorDialog').get_by_role(
-            'button', name='Close').click()
+        # closing the log aborts the pending status request...
+        with page.expect_event(
+                'requestfailed', lambda req: req.url.endswith('/status'),
+                timeout=5_000):
+            page.locator('#errorDialog').get_by_role(
+                'button', name='Close').click()
         expect(page.locator('#errorDialog')).to_be_hidden()
+        # ...and leaves no request pending and no poll scheduled
+        assert page.evaluate(
+            'calculation_table.logXhr === null && '
+            'calculation_table.logTimeout === null')
         try:
             pending[0].fulfill(json={'is_running': True})
         except PlaywrightError:
             pass  # the request was already aborted
+        # and indeed no more log requests arrive (the polling delays are
+        # 250 ms and 1 s)
         page.wait_for_timeout(1_500)
         assert len(log_urls) == num_requests
         expect(page.locator('#errorDialog')).to_be_hidden()
