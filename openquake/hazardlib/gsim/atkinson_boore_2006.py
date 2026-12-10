@@ -172,32 +172,24 @@ def _compute_non_linear_term(pga4nl, bnl):
     Compute non-linear term,
     equation (8a) to (8c), pag 108.
     """
-    fnl = np.zeros(pga4nl.shape)
-    if len(bnl) < len(fnl):  # single site case, fix shape
-        bnl = np.repeat(bnl, len(fnl))
+    if len(bnl) < len(pga4nl):  # single site case, fix shape
+        bnl = np.repeat(bnl, len(pga4nl))
     a1 = 0.03
     a2 = 0.09
     pga_low = 0.06
 
-    # equation (8a)
-    idx = pga4nl <= a1
-    fnl[idx] = bnl[idx] * np.log(pga_low / 0.1)
-
-    # equation (8b)
-    idx = np.where((pga4nl > a1) & (pga4nl <= a2))
+    # equations (8a)-(8c) without masks: bnl times a cubic in
+    # log(pga/a1), with log(pga/a1) clipped to [0, delta_x], so that it
+    # is constant below a1 and above a2; above a2 the term log(pga/a2)
+    # is added to get (8c)
     delta_x = np.log(a2 / a1)
-    delta_y = bnl[idx] * np.log(a2 / pga_low)
-    c = (3 * delta_y - bnl[idx] * delta_x) / delta_x ** 2
-    d = -(2 * delta_y - bnl[idx] * delta_x) / delta_x ** 3
-    fnl[idx] = bnl[idx] * np.log(pga_low / 0.1) +\
-        c * (np.log(pga4nl[idx] / a1) ** 2) + \
-        d * (np.log(pga4nl[idx] / a1) ** 3)
-
-    # equation (8c)
-    idx = pga4nl > a2
-    fnl[idx] = np.squeeze(bnl[idx]) * np.log(pga4nl[idx] / 0.1)
-
-    return fnl
+    delta_y = np.log(a2 / pga_low)
+    c = (3 * delta_y - delta_x) / delta_x ** 2
+    d = -(2 * delta_y - delta_x) / delta_x ** 3
+    logpga = np.log(pga4nl)
+    L = np.clip(logpga - np.log(a1), 0, delta_x)
+    cubic = np.log(pga_low / 0.1) + L * L * (c + d * L)
+    return bnl * (cubic + np.maximum(0, logpga - np.log(a2)))
 
 
 def _compute_soil_amplification(C, vs30, pga_bc, mean):

@@ -1,0 +1,47 @@
+<?xml version='1.0' encoding='utf-8'?>
+<nrml xmlns:gml="http://www.opengis.net/gml"
+      xmlns="http://openquake.org/xmlns/nrml/0.5">
+  <sourceModel name="Example Source Model">
+    <sourceGroup name="group1" tectonicRegion="Subduction IntraSlab">
+      <characteristicFaultSource id="001" name="Planar source" tectonicRegion="Subduction IntraSlab">
+        <surface>
+          <planarSurface dip="0.0" strike="0.0">
+            <topLeft depth="50.0" lat="-0.11240" lon="-65.0"/>
+            <topRight depth="50.0" lat="0.11240" lon="-65.0"/>
+            <bottomLeft depth="80.0" lat="-0.11240" lon="-65.0"/>
+            <bottomRight depth="80.0" lat="0.11240" lon="-65.0"/>
+          </planarSurface>
+        </surface>
+        <truncGutenbergRichterMFD aValue="3.2" bValue="0.9" maxMag="6.5" minMag="5.5"/>
+        <rake>-90.0</rake>
+      </characteristicFaultSource>
+      <characteristicFaultSource id="002" name="Gridded source" tectonicRegion="Subduction IntraSlab">
+        <surface>
+          <griddedSurface>
+            <gml:posList>-65.0 -0.1 50.0 -65.0 0.1 50.0 -64.9 -0.1 80.0 -64.9 0.1 80.0</gml:posList>
+          </griddedSurface>
+        </surface>
+        <truncGutenbergRichterMFD aValue="3.2" bValue="0.9" maxMag="6.5" minMag="5.5"/>
+        <rake>-90.0</rake>
+      </characteristicFaultSource>
+      <characteristicFaultSource id="003" name="Kite source" tectonicRegion="Subduction IntraSlab">
+        <surface>
+          <kiteSurface>
+            <profile>
+              <gml:LineString>
+                <gml:posList>-65.0 -0.1 50.0 -65.0 0.1 50.0</gml:posList>
+              </gml:LineString>
+            </profile>
+            <profile>
+              <gml:LineString>
+                <gml:posList>-64.9 -0.1 80.0 -64.9 0.1 80.0</gml:posList>
+              </gml:LineString>
+            </profile>
+          </kiteSurface>
+        </surface>
+        <truncGutenbergRichterMFD aValue="3.2" bValue="0.9" maxMag="6.5" minMag="5.5"/>
+        <rake>-90.0</rake>
+      </characteristicFaultSource>
+    </sourceGroup>
+  </sourceModel>
+</nrml>

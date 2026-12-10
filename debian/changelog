@@ -1,4 +1,9 @@
   [Michele Simionato]
+  * Faster nonlinear site amplification of Atkinson and Boore (2006, 2008),
+    used by the NRCan15 site term and other GMPEs, computed without masks
+  * Support gridded and kite characteristic fault surfaces in
+    `oq nrml_to gpkg` and restore characteristic sources when converting
+    GeoPackages back to NRML, preserving source order and mutex weights
   * Better task distribution in classical calculations with GMPEs sharing
     a central computation, like the CEUS model of USA: in the weights of
     the sources the other GMPEs sharing it count as 1/4 of a GMPE
