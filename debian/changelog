@@ -1,8 +1,6 @@
   [Michele Simionato]
-  * Faster NRCan15 site term (NRCan15SiteTerm and the homonymous
-    ModifiableGMPE adjustment): the amplification is now computed
-    directly in log space in a single vectorized pass, without
-    exp/log round-trips on the ground motion
+  * Faster nonlinear site amplification of Atkinson and Boore (2006, 2008),
+    used by the NRCan15 site term and other GMPEs, computed without masks
   * Better task distribution in classical calculations with GMPEs sharing
     a central computation, like the CEUS model of USA: in the weights of
     the sources the other GMPEs sharing it count as 1/4 of a GMPE

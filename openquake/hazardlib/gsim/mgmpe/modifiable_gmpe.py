@@ -35,7 +35,7 @@ from openquake.hazardlib.gsim.mgmpe.conditional_gmpe import (
 
 # Site terms imports
 from openquake.hazardlib.gsim.mgmpe.nrcan15_site_term import (
-    NRCan15SiteTerm, _log_site_amplification)
+    NRCan15SiteTerm, BA08_AB06)
 from openquake.hazardlib.gsim.chiou_youngs_2014 import ChiouYoungs2014
 from openquake.hazardlib.gsim.mgmpe.cy14_site_term import _get_cy14_site_term
 from openquake.hazardlib.gsim.mgmpe.ba08_site_term import _get_ba08_site_term
@@ -65,8 +65,9 @@ def nrcan15_site_term(ctx, imt, mean_stds, kind):
     """
     C = NRCan15SiteTerm.COEFFS_BA08[imt]
     C2 = NRCan15SiteTerm.COEFFS_AB06r[imt]
-    mean_stds[0][:] += _log_site_amplification(
-        kind, C, C2, ctx.vs30, mean_stds[0])
+    exp_mean = np.exp(mean_stds[0])
+    fa = BA08_AB06(kind, C, C2, ctx.vs30, imt, exp_mean)
+    mean_stds[0][:] = np.log(exp_mean * fa)
 
 
 @dataclass(frozen=True)
