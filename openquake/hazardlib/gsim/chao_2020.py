@@ -212,7 +212,9 @@ class ChaoEtAl2020SInter(GMPE):
             s = CONSTANTS
             med = mean[m]
 
-            med += _ftype(trt, self.SUFFIX, C, ctx)
+            # First term assigns so the result does not depend on the
+            # caller's initial buffer state
+            med[:] = _ftype(trt, self.SUFFIX, C, ctx)
             med += (ctx.ztor - self.CONST_FAULT['href']) * C[
                 'c14' + self.SUFFIX]
             med += (ctx.mag - s['mag_ref']) * C['c8' + self.SBCR]
