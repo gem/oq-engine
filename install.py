@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+\# -*- coding: utf-8 -*-
 # vim: tabstop=4 shiftwidth=4 softtabstop=4 expandtab
 #
 # Copyright (C) 2020-2026 GEM Foundation
@@ -581,7 +581,7 @@ def install_engine(inst, opt_deps, pycmd, version, noupgrade):
                 [pycmd, "-m", "pip", "install"] + upgrade
                 + ["--no-index", "--no-cache-dir",
                    "--find-links", GEM_WHEELS_URL, "openquake.engine"
-                   + ( "[" + opt_deps + "]" ) if opt_deps else ""
+                   + ( ( "[" + opt_deps + "]" ) if opt_deps else "" )
                    + "@" + git_zip_url(commit), "--no-clean"], env=custom_env)
 
         fix_version(commit, inst.VENV)
