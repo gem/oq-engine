@@ -221,6 +221,41 @@ class GridAdjustedGMPETest(unittest.TestCase):
                     np.testing.assert_allclose(
                         out, np.sqrt(expected)[:, None] * scale)
 
+    def test_sigma_preserves_sites_outside_grid(self):
+        # Per-cell sig lookups return 0 for sites outside every H3 cell.
+        # Without the `found` mask adjust_sigma would overwrite those
+        # sites' sigma with 0; the mask ensures they keep their original
+        # value. Covers 'replace', 'add', 'sub' and all three components.
+        orig_sig, orig_tau, orig_phi = 0.7, 0.4, 0.57
+        sig_vals = np.array([0.2, 0.0])
+        found = np.array([True, False])
+        for action in ("replace", "add", "sub"):
+            for comp in ("sig", "tau", "phi"):
+                with self.subTest(action=action, component=comp):
+                    sig = np.full(2, orig_sig)
+                    tau = np.full(2, orig_tau)
+                    phi = np.full(2, orig_phi)
+                    mod.adjust_sigma(
+                        sig_vals, {"sig_comp_modified": comp},
+                        action, sig, tau, phi, found=found)
+                    # Site 1 is outside the grid: its component is untouched.
+                    self.assertAlmostEqual(
+                        {"sig": sig, "tau": tau, "phi": phi}[comp][1],
+                        {"sig": orig_sig, "tau": orig_tau,
+                         "phi": orig_phi}[comp])
+                    # Scalar fallback (no found mask) still updates every site.
+                    sig2 = np.full(2, orig_sig)
+                    tau2 = np.full(2, orig_tau)
+                    phi2 = np.full(2, orig_phi)
+                    mod.adjust_sigma(
+                        0.1, {"sig_comp_modified": comp},
+                        action, sig2, tau2, phi2)
+                    self.assertFalse(
+                        np.allclose(
+                            {"sig": sig2, "tau": tau2, "phi": phi2}[comp],
+                            {"sig": orig_sig, "tau": orig_tau,
+                             "phi": orig_phi}[comp]))
+
     def test_resolved_adjustments(self):
         # Check the combined mean, SE and per-cell sigma against expected
         # fixture values for every term/IMT, including integrated path SE.
@@ -241,7 +276,10 @@ class GridAdjustedGMPETest(unittest.TestCase):
             for term, values in expected.items():
                 adjs = mod._resolve_adjs(
                     gd, gd["res_terms"][term], term, imt, ctx)
-                self.assertEqual(adjs.keys(), values.keys())
+                # Ignore underscore-prefixed sidecar keys (e.g. _found)
+                self.assertEqual(
+                    {k for k in adjs if not k.startswith("_")},
+                    set(values.keys()))
                 for key, value in values.items():
                     aae(adjs[key], value, decimal=DP)
 

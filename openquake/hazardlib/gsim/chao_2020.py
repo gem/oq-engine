@@ -75,11 +75,11 @@ def _fh(trt, SBCR, MC, C4, C, mag, rrup):
     Factors using `h` (coefficients 17-22).
     """
     s = CONSTANTS
-    if trt == const.TRT.SUBDUCTION_INTERFACE:
-        # H factor for coefficients 17-22
-        h = 10 * np.exp(C4 * (mag - MC) * np.heaviside(mag - MC, 0.5))
-    else:  # ASC
-        h = 10.
+    # H factor for coefficients 17-22 (Chao et al. 2020 Eq. 20): for
+    # subduction sources h is magnitude-dependent via C4 (0.3 for
+    # interface, 0.2 for intraslab); for crustal sources C4 = 0 and the
+    # expression collapses to h = 10
+    h = 10 * np.exp(C4 * (mag - MC) * np.heaviside(mag - MC, 0.5))
     hf = np.log((rrup ** s['n'] + h ** s['n']) ** (1 / s['n'])
                 / (s['rrup_ref'] ** s['n'] + h ** s['n']) ** (1 / s['n']))
 
@@ -167,7 +167,10 @@ def get_stddevs(f, C, mag):
 
 class ChaoEtAl2020SInter(GMPE):
     """
-    Chao et al. (2020) for Subduction Interface.
+    Implements the GMM of Chao, Chiou, Hsu and Lin (2020) for subduction
+    interface events in Taiwan, as published in "A horizontal ground-motion
+    model for crustal and subduction earthquakes in Taiwan", Earthquake
+    Spectra, 36(2), 463-506, doi:10.1177/8755293019891711.
     """
 
     DEFINED_FOR_TECTONIC_REGION_TYPE = const.TRT.SUBDUCTION_INTERFACE
@@ -212,7 +215,9 @@ class ChaoEtAl2020SInter(GMPE):
             s = CONSTANTS
             med = mean[m]
 
-            med += _ftype(trt, self.SUFFIX, C, ctx)
+            # First term assigns so the result does not depend on the
+            # caller's initial buffer state
+            med[:] = _ftype(trt, self.SUFFIX, C, ctx)
             med += (ctx.ztor - self.CONST_FAULT['href']) * C[
                 'c14' + self.SUFFIX]
             med += (ctx.mag - s['mag_ref']) * C['c8' + self.SBCR]
