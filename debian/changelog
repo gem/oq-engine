@@ -1,3 +1,8 @@
+  [Christopher Brooks]
+  * Fixed DowrickRhoades2005 site-class correction picking the thresholds
+    from the first site's Vs30 and applying them to every site in a
+    batch; the class is now selected per site from each site's own Vs30
+
   [Michele Simionato]
   * Signed the zmq messages in zmq with a key derived from the authkey
     in openquake.cfg for zmq clusters or from $OQ_DATADIR/zmq.key for
