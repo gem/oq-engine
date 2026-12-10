@@ -110,13 +110,13 @@ class GenericGmpeAvgSA(GMPE):
         out = contexts.get_mean_stds(self.gmpe, ctx, averaging_periods)
 
         # Compute average SA
-        stddvs_avgsa = 0.
-        for i1 in range(self.tnum):
-            mean[:] += out[0, i1]
-            for i2 in range(self.tnum):
-                rho = self.corr_func(i1, i2)
-                stddvs_avgsa += rho * out[1, i1] * out[1, i2]
-
+        # the variance of the average is s^T R s, with s the standard
+        # deviations of the periods (shape (tnum, N)) and R the matrix of
+        # the correlation coefficients between the periods
+        R = np.array([[self.corr_func(i1, i2) for i2 in range(self.tnum)]
+                      for i1 in range(self.tnum)])
+        stddvs_avgsa = np.einsum('in,ij,jn->n', out[1], R, out[1])
+        mean[:] += out[0].sum(axis=0)
         mean[:] /= self.tnum
         sig[:] = np.sqrt(stddvs_avgsa) / self.tnum
 
