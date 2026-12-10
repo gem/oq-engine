@@ -299,15 +299,19 @@ def apply_branch_shift(gsim, ctx, imts, mean_stds, adj, rlz_id):
     """
     mean = mean_stds[0]
     idx_all, csids = adj['idx_all'], adj['csids']
-    for site in np.unique(csids):
-        mask = csids == site
-        nidx = idx_all[mask]
+    # group the rows by site once, instead of comparing all the rows with
+    # each site
+    uniq, inv = np.unique(csids, return_inverse=True)
+    order = np.argsort(inv, kind='stable')
+    bounds = np.cumsum(np.bincount(inv))[:-1]
+    for site, rows in zip(uniq, np.split(order, bounds)):
+        nidx = idx_all[rows]
         for m, imt in enumerate(imts):
             dat = gsim.dat[(site, imt.frequency)]
             if rlz_id == 'mean':
-                mean[m, mask] += dat['mean'][nidx]
+                mean[m, rows] += dat['mean'][nidx]
             else:
-                mean[m, mask] += dat['rlz'][nidx, int(rlz_id)]
+                mean[m, rows] += dat['rlz'][nidx, int(rlz_id)]
 
 
 class SungEtAl2022NonErgodic(SungEtAl2022):
