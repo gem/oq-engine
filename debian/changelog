@@ -3,6 +3,9 @@
     sigma term: the extra uncertainty is now added in quadrature to the
     total sigma (with half the variance on each of tau and phi), as in
     the parallel Bradley 2013 CSHM implementation
+  * Fixed AbrahamsonSilva1997 PGA depending on the order of imts passed
+    to compute: the PGA branch now uses PGA coefficients for the f5 site
+    term regardless of IMT ordering
 
   [Michele Simionato]
   * Signed the zmq messages in zmq with a key derived from the authkey
