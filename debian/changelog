@@ -4,16 +4,12 @@
     Cascadia30 variant). The class caps MAX_SA at 3.0 s, so SA(4 s)
     is already routed through the CanadaSHM6 extrapolation path
     before the block could execute; no behavioural change
-  * Fixed the SHARE period correction factors for SA(3 s) and
-    SA(4 s) in ToroEtAl2002 (and ExampleA2021, which mimics it):
-    the ln-mean was being divided by 0.612 and 0.559 rather than
-    shifted by ln(0.612) and ln(0.559), so the intended linear-space
-    scalings SA(3 s) = 0.612 * SA(2 s) and SA(4 s) = 0.559 * SA(2 s)
-    were not produced. The 0.612 and 0.559 numerical values are not
-    traced to a published source; a note in the ToroEtAl2002
-    docstring records this and that SHARE itself used a dedicated
-    3-10 s logic tree (Delavaud et al. 2012, page 5 and page 16
-    Table 8). Reference CSVs for SA(3 s) and SA(4 s) regenerated
+  * Fixed ToroEtAl2002 (and ExampleA2021) SA(3 s) and SA(4 s): the
+    SHARE period correction factors were being applied as a division
+    of the ln-mean rather than a shift by ln(0.612) and ln(0.559),
+    so the intended SA(3 s) = 0.612 * SA(2 s) and SA(4 s) =
+    0.559 * SA(2 s) scalings were not produced. Reference CSVs
+    regenerated
   * Fixed typo in TusaLanger2016RepiBA08DE sD coefficient at T = 0.20 s
     (0.666 -> 0.066), verified against Table 13 of Tusa and Langer
     (2016); regenerated the affected SA(0.20) reference values
