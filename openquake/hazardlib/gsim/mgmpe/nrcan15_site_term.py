@@ -52,42 +52,15 @@ def BA08_AB06_base(kind, C, C2, vs30, imt, pgar):
         A scalar or a :class:`~numpy.ndarray` instance with the
         amplification factor.
     """
-    fa = np.ones_like(vs30)
-    if np.isscalar(vs30):
-        vs30 = np.array([vs30])
-    if np.isscalar(pgar):
-        pgar = np.array([pgar])
-    #
+    vs30, pgar = np.broadcast_arrays(np.atleast_1d(vs30), np.atleast_1d(pgar))
     # Fixing vs30 for hard rock to 1999 m/s. Beyond this threshold the
     # motion will not be deamplified further
-    vs = copy.copy(vs30)
-    vs[vs >= 2000] = 1999.
-    #
-    # Computing motion on rock
-    idx = np.where(vs30 > 760)
-    if np.size(idx) > 0:
-        """
-        # This is the original implementation - Since this code is
-        # experimental we keep it for possible further developments
-        # For values of Vs30 greater than 760 a linear interpolation is
-        # used between the gm factor at 2000 m/s and 760 m/s
-        fa[idx] = 10**(np.interp(np.log10(vs[idx]),
-                                 np.log10([760.0, 2000.0]),
-                                 np.log10([1.0, C2['c']])))
-        """
-        nl = _get_site_amplification_non_linear(vs[idx], pgar[idx], C)
-        lin = _get_site_amplification_linear(vs[idx], C)
-        tmp = np.exp(nl+lin)
-        fa[idx] = tmp
-    #
-    # For values of Vs30 lower than 760 the amplification is computed
-    # using the site term of Boore and Atkinson (2008)
-    idx = np.where(vs < 760.)
-    if np.size(idx) > 0:
-        nl = _get_site_amplification_non_linear(vs[idx], pgar[idx], C)
-        lin = _get_site_amplification_linear(vs[idx], C)
-        fa[idx] = np.exp(nl+lin)
-    return fa
+    vs = np.where(vs30 >= 2000, 1999., vs30)
+    # The site term of Boore and Atkinson (2008) is used for all sites;
+    # its nonlinear part vanishes for vs30 >= 760
+    nl = _get_site_amplification_non_linear(vs, pgar, C)
+    lin = _get_site_amplification_linear(vs, C)
+    return np.exp(nl + lin)
 
 
 @BA08_AB06.add("linear")

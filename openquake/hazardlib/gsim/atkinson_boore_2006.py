@@ -178,17 +178,18 @@ def _compute_non_linear_term(pga4nl, bnl):
     a2 = 0.09
     pga_low = 0.06
 
-    # equations (8a)-(8c) without masks: a cubic in log(pga/a1), with
-    # log(pga/a1) clipped to [0, delta_x], so that it is constant below a1
-    # and above a2; above a2 the term bnl*log(pga/a2) is added to get (8c)
+    # equations (8a)-(8c) without masks: bnl times a cubic in
+    # log(pga/a1), with log(pga/a1) clipped to [0, delta_x], so that it
+    # is constant below a1 and above a2; above a2 the term log(pga/a2)
+    # is added to get (8c)
     delta_x = np.log(a2 / a1)
-    delta_y = bnl * np.log(a2 / pga_low)
-    c = (3 * delta_y - bnl * delta_x) / delta_x ** 2
-    d = -(2 * delta_y - bnl * delta_x) / delta_x ** 3
+    delta_y = np.log(a2 / pga_low)
+    c = (3 * delta_y - delta_x) / delta_x ** 2
+    d = -(2 * delta_y - delta_x) / delta_x ** 3
     logpga = np.log(pga4nl)
     L = np.clip(logpga - np.log(a1), 0, delta_x)
-    fnl = bnl * np.log(pga_low / 0.1) + c * L ** 2 + d * L ** 3
-    return fnl + bnl * np.maximum(0, logpga - np.log(a2))
+    cubic = np.log(pga_low / 0.1) + L * L * (c + d * L)
+    return bnl * (cubic + np.maximum(0, logpga - np.log(a2)))
 
 
 def _compute_soil_amplification(C, vs30, pga_bc, mean):
