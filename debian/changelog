@@ -1,4 +1,9 @@
   [Christopher Brooks]
+  * Fixed ParkerEtAl2020 basin term mixing metres and kilometres for
+    z2pt5: the reference depth now matches ctx.z2pt5 (km) so the
+    log-difference and the M9 >= 6 km threshold operate consistently.
+    Regenerated the 10 basin-variant Parker reference CSVs and updated
+    the US23 adjustment utils tests.
   * Fixed HassaniAtkinson2018 mixing log10 and natural-log values when
     combining the rock term with the Seyhan-Stewart (2014) site term:
     the rock mean is now converted to ln before adding the site term,
