@@ -326,7 +326,7 @@ def BA08_BC17(self, imt, PGArock, ctx):
 
     # log amplification factors for various IMTs at 2000 and 760 m/s
     i = np.zeros(8, dtype=object)
-    if imt.period == 0:  # PGA, SA(0) or PGV
+    if imt.name in ("PGA", "PGV"):
         F_2000 = np.log(BC17_amp(self, imt, ctx.mag, ctx.rrup[lt3000]))
         i[[0, 1, 2, 4, 5, 6]] = [vs_gt2000, vs_gt2000, vs == 2000,
                                     vs_lt2000gt760, vs_lt2000gt760, vs_lte760]
