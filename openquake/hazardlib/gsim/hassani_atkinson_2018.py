@@ -226,37 +226,34 @@ class HassaniAtkinson2018(GMPE):
     def compute(self, ctx: np.recarray, imts, mean, sig, tau, phi):
         """ Compute mean """
 
-        # Compute PGA on rock. This is used for computing the soil term.
+        # get_gm_rock returns log10 of the median in cm/s^2 (or cm/s for PGV).
+        # PGA on rock must be in g to feed the Seyhan-Stewart (2014) site term.
         imt = PGA()
         C = self.COEFFS[imt]
         gamma = None
         if self.CAE is not None:
             gamma = self.CAE[imt]['gamma']
-        pga_rock = np.exp(
-            get_gm_rock(
-                C,
-                ctx,
-                self.kappa0,
-                self.d_sigma,
-                gamma))
+        pga_rock = 10.0 ** get_gm_rock(
+            C, ctx, self.kappa0, self.d_sigma, gamma) / 980.665
 
         # Compute ground-motion on soil.
         for m, imt in enumerate(imts):
 
-            # Get the mean
+            # Rock mean, converted from log10(cm/s^2) to ln before the site
+            # term so both pieces are in the same (natural-log) units.
             C = self.COEFFS[imt]
             if self.CAE is not None:
                 gamma = self.CAE[imt]['gamma']
             mean[m] = get_gm_rock(C, ctx, self.kappa0, self.d_sigma, gamma)
+            mean[m] *= LOG10
 
-            # Site term
+            # Site term (ln units)
             TMP = self.BEA14[imt]
             mean[m] += get_fs_SeyhanStewart2014(TMP, imt, pga_rock, ctx.vs30)
 
-            # To natural logarithm and [g]
-            mean[m] /= 1 / LOG10
+            # PGA/SA come out in cm/s^2; convert to g. PGV stays in cm/s.
             if re.search('SA|PGA', str(imt)):
-                mean[m] = mean[m] - np.log(980.665)
+                mean[m] -= np.log(980.665)
 
     COEFFS = CoeffsTable(sa_damping=5, table="""\
           IMT    Mh            e0            e1            e2            e3            b3            b4          g1_0          g1_1          g1_2          g1_3          g1_4          g2_0          g2_1          g2_2          g2_3          g2_4         d1_0_0          d1_0_1         d1_0_2          d1_1_0          d1_1_1          d1_1_2          d1_2_0          d1_2_1          d1_2_2          d1_3_0          d1_3_1         d1_3_2         d2_0_0         d2_0_1         d2_0_2          d2_1_0          d2_1_1          d2_1_2          d2_2_0          d2_2_1          d2_2_2          d2_3_0          d2_3_1         d2_3_2         d3_0_0         d3_0_1        d3_0_2         d3_1_0          d3_1_1         d3_1_2         d3_2_0          d3_2_1         d3_2_2         d3_3_0         d3_3_1         d3_3_2        d4_0_0        d4_0_1        d4_0_2        d4_1_0         d4_1_1        d4_1_2         d4_2_0         d4_2_1        d4_2_2        d4_3_0        d4_3_1        d4_3_2
