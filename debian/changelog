@@ -1,4 +1,8 @@
   [Christopher Brooks]
+  * Removed a dead SA(4 s) /= 0.550 block from
+    CanadaSHM6_InSlab_AtkinsonBoore2003SSlabCascadia55 (and
+    Cascadia30). SA(4 s) requests are handled by the CanadaSHM6
+    extrapolation path, so the block was unreachable and misleading
   * Fixed typo in TusaLanger2016RepiBA08DE sD coefficient at T = 0.20 s
     (0.666 -> 0.066), verified against Table 13 of Tusa and Langer
     (2016); regenerated the affected SA(0.20) reference values

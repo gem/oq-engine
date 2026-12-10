@@ -514,9 +514,6 @@ class CanadaSHM6_InSlab_AtkinsonBoore2003SSlabCascadia55(
 
             mean[m] = mean[m] * LOG10 + np.log(0.01 / g)
 
-            if imt.period == 4.0:
-                mean[m] /= 0.550
-
             sig[m] = C['sigma'] * LOG10
             if 's2' in C.dtype.names:  # in the Gupta subclass
                 tau[m] = C['s2'] * LOG10
