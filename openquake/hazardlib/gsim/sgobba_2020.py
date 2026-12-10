@@ -100,15 +100,16 @@ def _get_cluster_correction(dat, C, ctx, imt):
         fname2 = 'beta_dP2P_cluster{:d}.csv'.format(cluster)
         fname2 = os.path.join(DATA_FOLDER, fname2)
         data2 = np.loadtxt(fname2, delimiter=",", skiprows=1)
-        # Compute the coefficients
+        # Compute the coefficients, once for each index of the sites
         per = imt.period
-        for idx in np.unique(dat.idxs[selected]):
-            mask = selected & (dat.idxs == idx)
-            tmp = data[int(idx)]
-            correction[mask] = np.interp(per, dat.PERIODS, tmp[0:5])
-            # compute st.dev.
-            tmp2 = data2[int(idx)]
-            Bp_model[mask] = np.interp(per, dat.PERIODS, tmp2[0:5])
+        uniq, inv = np.unique(dat.idxs[selected], return_inverse=True)
+        corr = np.array([np.interp(per, dat.PERIODS, data[int(idx)][0:5])
+                         for idx in uniq])
+        # compute st.dev.
+        bp = np.array([np.interp(per, dat.PERIODS, data2[int(idx)][0:5])
+                       for idx in uniq])
+        correction[selected] = corr[inv]
+        Bp_model[selected] = bp[inv]
         # Adding L2L correction
         label = "dL2L_cluster{:d}".format(cluster)
         correction[selected] += C[label]
@@ -141,21 +142,16 @@ def _get_site_correction(data, shape, imt):
     """
     Get site correction
     """
-    correction = np.zeros_like(shape)
-    # Compute the coefficients
-    correction = np.zeros(shape)
-    # stand.dev.
-    Bs_model = np.zeros(shape)
+    # Compute the coefficients, once for each index of the sites
     phi_S2Sref = np.zeros(shape)
     per = imt.period
-    for idx in np.unique(data.idxs):
-        tmp = data.Smodel[int(idx)]
-        correction[data.idxs == idx] = np.interp(
-            per, data.PERIODS, tmp[0:5])
-        tmp2 = data.betaS2S[int(idx)]
-        Bs_model[data.idxs == idx] = np.interp(
-            per, data.PERIODS, tmp2[0:5])
-    return correction, Bs_model, phi_S2Sref
+    uniq, inv = np.unique(data.idxs, return_inverse=True)
+    corr = np.array([np.interp(per, data.PERIODS, data.Smodel[int(idx)][0:5])
+                     for idx in uniq])
+    # stand.dev.
+    bs = np.array([np.interp(per, data.PERIODS, data.betaS2S[int(idx)][0:5])
+                   for idx in uniq])
+    return corr[inv], bs[inv], phi_S2Sref
 
 
 class Data(object):
