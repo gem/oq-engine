@@ -4,15 +4,16 @@
     Cascadia30 variant). The class caps MAX_SA at 3.0 s, so SA(4 s)
     is already routed through the CanadaSHM6 extrapolation path
     before the block could execute; no behavioural change
-  * Removed SA(3 s) and SA(4 s) from ToroEtAl2002 and ExampleA2021.
-    The 3 s and 4 s coefficient rows were duplicates of the 2 s row,
-    and SA(3 s) and SA(4 s) were produced only via undocumented
-    0.612 and 0.559 divisions of the ln-mean. Delavaud et al. (2012,
-    J Seismol 16(3):451-473) explain on page 5 that models not
-    applicable above 3 s were replaced in SHARE by a dedicated
-    3-10 s logic tree (Cauzzi and Faccioli 2008 and Chiou and Youngs
-    2008, page 16 Table 8), so Toro 2002 was not relied on at long
-    periods even in SHARE. Reference CSVs updated accordingly
+  * Fixed the SHARE period correction factors for SA(3 s) and
+    SA(4 s) in ToroEtAl2002 (and ExampleA2021, which mimics it):
+    the ln-mean was being divided by 0.612 and 0.559 rather than
+    shifted by ln(0.612) and ln(0.559), so the intended linear-space
+    scalings SA(3 s) = 0.612 * SA(2 s) and SA(4 s) = 0.559 * SA(2 s)
+    were not produced. The 0.612 and 0.559 numerical values are not
+    traced to a published source; a note in the ToroEtAl2002
+    docstring records this and that SHARE itself used a dedicated
+    3-10 s logic tree (Delavaud et al. 2012, page 5 and page 16
+    Table 8). Reference CSVs for SA(3 s) and SA(4 s) regenerated
   * Fixed typo in TusaLanger2016RepiBA08DE sD coefficient at T = 0.20 s
     (0.666 -> 0.066), verified against Table 13 of Tusa and Langer
     (2016); regenerated the affected SA(0.20) reference values

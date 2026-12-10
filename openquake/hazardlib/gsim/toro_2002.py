@@ -66,13 +66,23 @@ class ToroEtAl2002(GMPE):
     Magnitudes and Short Distances" (available at:
     http://www.riskeng.com/downloads/attenuation_equations)
     The class implements equations for Midcontinent, based on moment magnitude.
-    SA is supported up to T = 2 s, the upper period of Toro et al. (1997)
-    Table 2. The SHARE project (Delavaud et al. 2012, J Seismol 16(3):451-473)
-    confirmed on page 5 that "most of existing models are, however, not
-    applicable for periods greater than 3 s" and used a separate logic tree
-    for 3 s < T <= 10 s populated by Cauzzi and Faccioli (2008) and Chiou and
-    Youngs (2008) (page 16, Table 8), so Toro 2002 was not relied on for
-    long-period hazard even in SHARE.
+    SA at 3 s and 4 s (not supported by the Toro et al. 1997 Table 2
+    coefficients) are retained as added in the context of the SHARE project:
+    the 3 s and 4 s coefficient rows duplicate the 2 s row, and the ln-mean
+    is shifted by ln(0.612) at 3 s and ln(0.559) at 4 s, giving SA(3 s) =
+    0.612 * SA(2 s) and SA(4 s) = 0.559 * SA(2 s) in linear space. The
+    original implementation divided the ln-mean by these factors, which is
+    not a meaningful linear-space scaling, so the operation has been
+    corrected to the addition of ln(F) that the "period correction factor"
+    phrasing implies. The 0.612 and 0.559 values are not documented in
+    Toro et al. (1997), the Toro (2002, unpublished) note at
+    http://www.riskeng.com/downloads/attenuation_equations, or Delavaud et
+    al. (2012, J Seismol 16(3):451-473). Delavaud et al. (2012) note on
+    page 5 that "most of existing models are, however, not applicable for
+    periods greater than 3 s" and used a separate 3-10 s logic tree
+    populated by Cauzzi and Faccioli (2008) and Chiou and Youngs (2008)
+    (page 16, Table 8), so Toro 2002 was not relied on for long-period
+    hazard in SHARE itself.
     """
 
     #: Supported tectonic region type is stable continental crust,
@@ -130,6 +140,13 @@ class ToroEtAl2002(GMPE):
                 sigma_epi = 0.34 + 0.06 * (ctx.mag - 6)
             sig[m] = np.sqrt(sigma_ale ** 2 + sigma_epi ** 2)
 
+            # SHARE period correction factors for 3 s and 4 s (SA at those
+            # periods is not natively supported; see class docstring)
+            if imt.period == 3.0:
+                mean[m] += np.log(0.612)
+            if imt.period == 4.0:
+                mean[m] += np.log(0.559)
+
             if self.CONSTS_FS:  # fault style and rock adjustement in SHARE
                 C_ADJ = self.COEFFS_FS_ROCK[imt]
                 mean[m] = mean[m] + np.log(_compute_faulting_style_term(
@@ -149,6 +166,8 @@ class ToroEtAl2002(GMPE):
     0.40   1.07  1.05 -0.10  0.93  0.56  0.0033   7.1  0.63  0.68  0.64  0.45  0.12
     1.00   0.09  1.42 -0.20  0.90  0.49  0.0023   6.8  0.63  0.64  0.67  0.45  0.12
     2.00  -0.74  1.86 -0.31  0.92  0.46  0.0017   6.9  0.61  0.62  0.66  0.45  0.12
+    3.00  -0.74  1.86 -0.31  0.92  0.46  0.0017   6.9  0.61  0.62  0.66  0.45  0.12
+    4.00  -0.74  1.86 -0.31  0.92  0.46  0.0017   6.9  0.61  0.62  0.66  0.45  0.12
     """)
 
 
@@ -171,6 +190,8 @@ class ToroEtAl2002SHARE(ToroEtAl2002):
     0.40   1.230000  1.308267
     1.00   1.196667  1.265762
     2.00   1.140000  1.215779
+    3.00   1.140000  1.215779
+    4.00   1.140000  1.215779
     """)
 
     #: Constants for faulting style adjustment
