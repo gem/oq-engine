@@ -65,10 +65,7 @@ def _get_site_correction_1(kind, ctx, C):
     while Cj are dummy variables used to denote two different
     site classes
     """
-    s_others = np.zeros(len(ctx.siteclass))
-    list_sites = [x.decode('utf-8') for x in ctx.siteclass]
-    idx = [index for index, value in enumerate(list_sites) if value != 'A']
-    s_others[idx] = 1.0
+    s_others = (ctx.siteclass != b'A').astype(float)
     return (C['s_other'] * s_others)
 
 
@@ -96,11 +93,11 @@ def _get_site_type_dummy_variables_1(kind, ctx):
     """
     Get site type dummy variables for five different EC8 site classes
     """
-    sites = np.array([x.decode('utf-8') for x in ctx.siteclass])
-    ssb = (sites == 'B').astype(float)
-    ssc = (sites == 'C').astype(float)
-    ssd = (sites == 'D').astype(float)
-    sse = (sites == 'E').astype(float)
+    sites = ctx.siteclass
+    ssb = (sites == b'B').astype(float)
+    ssc = (sites == b'C').astype(float)
+    ssd = (sites == b'D').astype(float)
+    sse = (sites == b'E').astype(float)
     return ssb, ssc, ssd, sse
 
 
@@ -110,15 +107,15 @@ def _get_site_type_dummy_variables_2(kind, ctx):
     Get site type dummy variables.
     The recording sites are classified into 9 different clusters.
     """
-    sites = np.array([x.decode('utf-8') for x in ctx.siteclass])
-    cl2 = (sites == '2').astype(float)
-    cl3 = (sites == '3').astype(float)
-    cl4 = (sites == '4').astype(float)
-    cl5 = (sites == '5').astype(float)
-    cl6 = (sites == '6').astype(float)
-    cl7 = (sites == '7').astype(float)
-    cl8 = (sites == '8').astype(float)
-    cl9 = (sites == '9').astype(float)
+    sites = ctx.siteclass
+    cl2 = (sites == b'2').astype(float)
+    cl3 = (sites == b'3').astype(float)
+    cl4 = (sites == b'4').astype(float)
+    cl5 = (sites == b'5').astype(float)
+    cl6 = (sites == b'6').astype(float)
+    cl7 = (sites == b'7').astype(float)
+    cl8 = (sites == b'8').astype(float)
+    cl9 = (sites == b'9').astype(float)
     return cl2, cl3, cl4, cl5, cl6, cl7, cl8, cl9
 
 

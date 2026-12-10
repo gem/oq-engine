@@ -754,8 +754,7 @@ def apply_sigma_mu(gsim, ctx, imts, mean_stds, adj, sigma_mu_epsilon):
     """
     mean = mean_stds[0]
     if sigma_mu_epsilon:
-        for m in range(len(imts)):
-            mean[m] += sigma_mu_epsilon * adj['sigma_mu'][m]
+        mean += sigma_mu_epsilon * adj['sigma_mu']
 
 
 class KuehnEtAl2020SInter(GMPE):
