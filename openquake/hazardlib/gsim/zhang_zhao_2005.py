@@ -117,10 +117,12 @@ class Zhang_Zhao2005SInter(GMPE):
     non_verified = True
 
     def compute(self, ctx: np.recarray, imts, mean, sig, tau, phi):
+        # the slope is replaced by the freeface ratio once, on a copy,
+        # so that every IMT sees the same site parameters
+        ctx = ctx.copy()
+        zslope = ctx.slope == 0.0
+        ctx.slope[zslope] = ctx.freeface_ratio[zslope]
         for m, imt in enumerate(imts):
-            ctx = ctx.copy()
-            zslope = ctx.slope == 0.0
-            ctx.slope[zslope] = ctx.freeface_ratio[zslope]
             c = np.zeros((5, len(ctx.sids)))  # slope coeffs updated
             for i in range(5):
                 # where the slope is zero use the freeface coeffs
@@ -156,10 +158,12 @@ class Zhang_Zhao2005SSlab(Zhang_Zhao2005SInter):
     DEFINED_FOR_TECTONIC_REGION_TYPE = const.TRT.SUBDUCTION_INTRASLAB
 
     def compute(self, ctx: np.recarray, imts, mean, sig, tau, phi):
+        # the slope is replaced by the freeface ratio once, on a copy,
+        # so that every IMT sees the same site parameters
+        ctx = ctx.copy()
+        zslope = ctx.slope == 0.0
+        ctx.slope[zslope] = ctx.freeface_ratio[zslope]
         for m, imt in enumerate(imts):
-            ctx = ctx.copy()
-            zslope = ctx.slope == 0.0
-            ctx.slope[zslope] = ctx.freeface_ratio[zslope]
             c = np.zeros((5, len(ctx.sids)))  # slope coeffs updated
             for i in range(5):
                 # where the slope is zero use the freeface coeffs
@@ -190,10 +194,12 @@ class Zhang_Zhao2005Crust(Zhang_Zhao2005SInter):
     REQUIRES_RUPTURE_PARAMETERS = {'mag', 'rake'}
 
     def compute(self, ctx: np.recarray, imts, mean, sig, tau, phi):
+        # the slope is replaced by the freeface ratio once, on a copy,
+        # so that every IMT sees the same site parameters
+        ctx = ctx.copy()
+        zslope = ctx.slope == 0.0
+        ctx.slope[zslope] = ctx.freeface_ratio[zslope]
         for m, imt in enumerate(imts):
-            ctx = ctx.copy()
-            zslope = ctx.slope == 0.0
-            ctx.slope[zslope] = ctx.freeface_ratio[zslope]
             c = np.zeros((5, len(ctx.sids)))  # slope coeffs updated
             for i in range(5):
                 # where the slope is zero use the freeface coeffs

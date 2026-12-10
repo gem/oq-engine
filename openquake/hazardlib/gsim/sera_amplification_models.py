@@ -177,7 +177,7 @@ def get_ec8_class(vsh, h800):
     Method to return the vector of Eurocode 8 site classes based on
     Vs30 and h800
     """
-    ec8 = np.array([b"A" for i in range(len(vsh))], dtype="|S1")
+    ec8 = np.full(len(vsh), b"A", dtype="|S1")
     idx = np.logical_and(vsh >= 400., h800 > 5.)
     ec8[idx] = b"B"
     idx1 = np.logical_and(vsh < 400., vsh >= 250.)

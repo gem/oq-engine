@@ -89,6 +89,13 @@ def _non_linear_term(C, imt, vs30, fp, fm, c0, fd=0):
     return fnl
 
 
+# Phi is phi21 for rrup <= r1, phi22 for rrup >= r2, and linear in
+# log(rrup) in between
+def _phi_r(phi21, phi22, rrup, r1, r2):
+    lr = np.log(np.clip(rrup, r1, r2) / r1)
+    return phi21 + (phi22 - phi21) * lr / np.log(r2 / r1)
+
+
 def get_stddevs(C, rrup, vs30):
     """
     Returns the standard deviations.
@@ -102,27 +109,14 @@ def get_stddevs(C, rrup, vs30):
     r2 = 500
 
     # total Phi
-    phi_rv = np.zeros(len(vs30))
-    for i, vs30i in enumerate(vs30):
-        if rrup[i] <= r1:
-            phi_rv[i] = C["phi21"]
-        elif rrup[i] >= r2:
-            phi_rv[i] = C["phi22"]
-        else:
-            phi_rv[i] = (
-                (C["phi22"] - C["phi21"]) / (math.log(r2) - math.log(r1))
-            ) * (math.log(rrup[i]) - math.log(r1)) + C["phi21"]
-
-        if vs30i <= v1:
-            phi_rv[i] += C["phi2V"] * (
-                math.log(r2 / max(r1, min(r2, rrup[i]))) / math.log(r2 / r1))
-        elif vs30i < v2:
-            phi_rv[i] += (
-                C["phi2V"]
-                * ((math.log(v2 / min(v2, vs30i))) / math.log(v2 / v1))
-                * (
-                    math.log(r2 / max(r1, min(r2, rrup[i])))
-                    / math.log(r2 / r1)))
+    phi_rv = _phi_r(C["phi21"], C["phi22"], rrup, r1, r2)
+    # the vs30 term is linear in log(v2/vs30) between v1 and v2, zero
+    # above v2, and is a function of rrup clipped to [r1, r2]
+    term_r = np.log(r2 / np.clip(rrup, r1, r2)) / np.log(r2 / r1)
+    term_v = np.log(v2 / np.clip(vs30, v1, v2)) / np.log(v2 / v1)
+    adj = np.where(vs30 <= v1, term_r,
+                   np.where(vs30 < v2, term_v * term_r, 0.))
+    phi_rv += C["phi2V"] * adj
 
     phi_tot = np.sqrt(phi_rv)
 
@@ -145,23 +139,8 @@ def get_nonlinear_stddevs(C, C_PGA, imt, pgar, rrup, vs30):
     r2 = 500.0
 
     # Linear Phi
-    phi2_rv = np.zeros(len(vs30))
-    phi2_rv_pga = np.zeros(len(vs30))
-    for i, vs30i in enumerate(vs30):
-        if rrup[i] <= r1:
-            phi2_rv[i] = C["phi21"]
-            phi2_rv_pga[i] = C_PGA["phi21"]
-        elif rrup[i] >= r2:
-            phi2_rv[i] = C["phi22"]
-            phi2_rv_pga[i] = C_PGA["phi22"]
-        else:
-            phi2_rv[i] = (
-                (C["phi22"] - C["phi21"]) / (math.log(r2) - math.log(r1))
-            ) * (math.log(rrup[i]) - math.log(r1)) + C["phi21"]
-            phi2_rv_pga[i] = (
-                (C_PGA["phi22"] - C_PGA["phi21"])
-                / (math.log(r2) - math.log(r1))
-            ) * (math.log(rrup[i]) - math.log(r1)) + C_PGA["phi21"]
+    phi2_rv = _phi_r(C["phi21"], C["phi22"], rrup, r1, r2)
+    phi2_rv_pga = _phi_r(C_PGA["phi21"], C_PGA["phi22"], rrup, r1, r2)
 
     phi_lin = np.sqrt(phi2_rv)
     phi_lin_pga = np.sqrt(phi2_rv_pga)

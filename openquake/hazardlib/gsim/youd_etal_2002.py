@@ -94,16 +94,18 @@ class YoudEtAl2002(GMPE):
 
 
     def compute(self, ctx: np.recarray, imts, mean, sig, tau, phi):
+        # the site parameters are prepared once, on a copy, so that every
+        # IMT sees the same ones
+        ctx = ctx.copy()
+        #Adjustment done by Prajakta Jadhav and Dharma Wijewickreme: 
+        #To adopt epicentral distance of 5km for deep sources (depth>50km)
+        #and within epicentral distance of 5km
+        ctx.repi[(ctx.repi < 5.) & (ctx.hypo_depth >= 50.)] = 5.0
+
+        R = (10 ** ((0.89 * ctx.mag) - 5.64)) + ctx.repi
+        zslope = ctx.slope == 0.0
+        ctx.slope[zslope] = ctx.freeface_ratio[zslope]
         for m, imt in enumerate(imts):
-            #Adjustment done by Prajakta Jadhav and Dharma Wijewickreme: 
-            #To adopt epicentral distance of 5km for deep sources (depth>50km)
-            #and within epicentral distance of 5km
-            ctx = ctx.copy()
-            ctx.repi[(ctx.repi < 5.) & (ctx.hypo_depth >= 50.)] = 5.0
-            
-            R = (10 ** ((0.89 * ctx.mag) - 5.64)) + ctx.repi
-            zslope = ctx.slope == 0.0
-            ctx.slope[zslope] = ctx.freeface_ratio[zslope]
             c = np.zeros((8, len(ctx.sids)))  # slope coeffs updated
             for i in range(8):
                 # where the slope is zero use the freeface coeffs
