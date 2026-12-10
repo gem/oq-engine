@@ -170,14 +170,14 @@ def _get_fZ10(C, z1pt0, vs30, imt_period):
         # No basin term for short periods T < 0.65 s (BSSA14 Eq. 9)
         return np.zeros_like(vs30)
 
-    # Expected (reference) Z1.0 for a given Vs30 (BSSA14 Eq. 11)
+    # Expected (reference) Z1.0 for a given Vs30 (BSSA14 Eq. 11), in km
     z1_ref = (np.exp(-7.15 / 4.0 *
                      np.log((vs30**4 + 570.94**4)
                             / (1360.0**4 + 570.94**4)))
               / 1000.0)
 
-    # Use measured z1pt0 where available; fall back to z1_ref otherwise
-    z1 = np.where(z1pt0 < 0, z1_ref, z1pt0)
+    # OpenQuake's z1pt0 is in metres; convert to km to match z1_ref
+    z1 = np.where(z1pt0 < 0, z1_ref, z1pt0 / 1000.0)
 
     dz1 = z1 - z1_ref  # BSSA14 Eq. 10
 
