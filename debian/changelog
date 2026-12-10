@@ -1,3 +1,9 @@
+  [Christopher Brooks]
+  * Fixed McVerry2006ChchAdditionalSigma ignoring its 0.35 additional
+    sigma term: the extra uncertainty is now added in quadrature to the
+    total sigma (with half the variance on each of tau and phi), as in
+    the parallel Bradley 2013 CSHM implementation
+
   [Michele Simionato]
   * Signed the zmq messages in zmq with a key derived from the authkey
     in openquake.cfg for zmq clusters or from $OQ_DATADIR/zmq.key for
