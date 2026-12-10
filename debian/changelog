@@ -1,3 +1,8 @@
+  [Christopher Brooks]
+  * Fixed Bradley2013bChchMaps _adjust_mean_model aliasing dL2L and dS2S
+    onto the same array, so CBD sites lost the dL2L term and received
+    dS2S twice; added direct unit test for _adjust_mean_model
+
   [Michele Simionato]
   * Signed the zmq messages in zmq with a key derived from the authkey
     in openquake.cfg for zmq clusters or from $OQ_DATADIR/zmq.key for

@@ -60,7 +60,8 @@ def _get_basin_term(C, ctx, region=None):
 
 
 def _adjust_mean_model(region, in_cshm, in_cbd, imt_per, b13_mean):
-    dL2L = dS2S = np.array(np.zeros(np.shape(b13_mean)))
+    dL2L = np.zeros(np.shape(b13_mean))
+    dS2S = np.zeros(np.shape(b13_mean))
     # If the site is in the CBD polygon, get dL2L and dS2S terms
     # Only apply the dL2L term only to sites located in the CBD.
     dL2L[in_cbd & in_cshm] = _get_dL2L(imt_per)
