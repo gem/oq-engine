@@ -118,16 +118,15 @@ def _fkp_ha18(kappa, C, mag, dsigma):
     """
     Kappa factor for B/C site condition of Japan.
     """
-    n = len(dsigma)
     l10kp = math.log10(kappa)
-    p = np.zeros((4, n))
-    ek0 = np.zeros((4, n))
-    for k in range(n):
-        for i in range(4):
-            for j in range(4):
-                p[j, k] = np.polyval([C[f'd{i}{j}2'], C[f'd{i}{j}1'],
-                                      C[f'd{i}{j}0']], np.log10(dsigma[k]))
-            ek0[i, k] = np.polyval(p[::-1, k], np.log10(mag[0]))
+    lds = np.log10(dsigma)
+    ek0 = np.zeros((4, len(dsigma)))
+    for i in range(4):
+        # the coefficients do not depend on the site: one polynomial in
+        # log10(dsigma) for each j, evaluated on all the sites at once
+        p = np.array([np.polyval([C[f'd{i}{j}2'], C[f'd{i}{j}1'],
+                                  C[f'd{i}{j}0']], lds) for j in range(4)])
+        ek0[i] = np.polyval(p[::-1], np.log10(mag[0]))
     return 3 * ek0[0] - 9 * ek0[1] + 27 * ek0[2] - 81 * ek0[3] \
         + ek0[0] * l10kp + ek0[1] * l10kp ** 2 \
         + ek0[2] * l10kp ** 3 + ek0[3] * l10kp ** 4
