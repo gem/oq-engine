@@ -1,4 +1,8 @@
   [Christopher Brooks]
+  * Fixed Zhang_Zhao2005Crust indexing per-site rake and magnitude
+    arrays with the IMT index: the fault-mechanism and M >= 6.5
+    branches are now evaluated per site (also removed an IndexError
+    when there are fewer sites than IMTs)
   * Fixed ChaoEtAl2020 finite-fault term h = 10 * exp(C4 * max(0, Mw -
     Mc)) applied only to subduction interface events; now also applied
     to subduction intraslab (C4 = 0.2) per Eq. 20 of Chao et al. (2020)
