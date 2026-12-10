@@ -26,10 +26,7 @@ import logging
 
 import numpy
 import numba
-try:
-    from h3 import latlng_to_cell
-except ImportError:  # old version
-    from h3 import geo_to_h3 as latlng_to_cell
+from h3 import latlng_to_cell
 
 from scipy.spatial import cKDTree
 from scipy.spatial.distance import cdist, euclidean

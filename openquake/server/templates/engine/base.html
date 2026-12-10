@@ -41,8 +41,10 @@
                 {% if user.is_superuser %}
                 <li class="admin"><a href="{% url 'admin:index' %}">Admin</a></li>
                 {% endif %}
+                {% if application_mode != 'AELO' %}
                 {% if user.is_superuser or user.level >= 2 %}
-                <li class="manage-tags"><a href="{% url 'tagadmin:db_jobtag_changelist' %}">Manage tags</a></li>
+                <li class="manage-tags"><a href="{% url 'tagadmin:webui_jobtag_changelist' %}">Manage tags</a></li>
+                {% endif %}
                 {% endif %}
                 {% endblock nav-items %}
               </ul>
@@ -120,6 +122,8 @@
   {% block extra_script %}
   <script type="text/javascript"><!--
     var gem_oq_server_url = '{{ oq_engine_server_url }}';
+    // honors WEBUI_PATHPREFIX, like gem_oq_server_url
+    var gem_static_url = '{{ STATIC_URL }}';
     var disable_version_warning = {{ disable_version_warning|yesno:"true,false" }};
     //-->
     $( document ).ready(function() {

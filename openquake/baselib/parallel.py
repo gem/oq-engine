@@ -289,7 +289,8 @@ def zmq_submit(self, func, args, monitor):
         host_cores[idx], config.zworkers.ctrl_port)
     dest = 'tcp://%s:%d' % (host, port)
     logging.debug('Sending to %s', dest)
-    with Socket(dest, zmq.REQ, 'connect', timeout=300) as sock:
+    with Socket(dest, zmq.REQ, 'connect', timeout=300,
+                signed=True) as sock:
         sub = sock.send((func, args, self.task_no, monitor))
         assert sub == 'submitted', sub
 
@@ -321,12 +322,9 @@ def init_worker(title):
     except ValueError:
         # signal only works in the main thread
         pass
-    try:
-        from setproctitle import setproctitle
-    except ImportError:
-        pass
-    else:
-        setproctitle(title)
+    from setproctitle import setproctitle
+    setproctitle(title)
+
     Starmap.on = True
     warnings.filterwarnings('ignore', category=DeprecationWarning)
     warnings.filterwarnings('ignore', category=UserWarning)
@@ -591,10 +589,11 @@ class InprocSocket(object):
 
 
 def _channel(sink, mon):
-    # return the sink, if given, otherwise a zmq PUSH socket
+    # return the sink, if given, otherwise a zmq PUSH socket, signed
+    # in zmq and slurm mode
     if sink is not None:
         return sink
-    return Socket(mon.backurl, zmq.PUSH, 'connect')
+    return Socket(mon.backurl, zmq.PUSH, 'connect', signed=mon.signed)
 
 
 def safely_call(func, args, task_no, mon, sink=None):
@@ -897,12 +896,17 @@ class Starmap(object):
         self.sent = AccumDict(accum=AccumDict())  # fname -> argname -> nbytes
         self.monitor.inject = (self.argnames[-1].startswith('mon') or
                                self.argnames[-1].endswith('mon'))
-        self.receiver = 'tcp://0.0.0.0:%s' % config.server.receiver_ports
         if self.distribute in ('no', 'processpool') or sys.platform != 'linux':
             self.return_ip = '127.0.0.1'  # zmq returns data to localhost
+            # the results come only from this machine, so the receiver
+            # must not be reachable from other machines
+            receiver_ip = '127.0.0.1'
         else:  # zmq returns data to the receiver_host
             self.return_ip = get_return_ip(config.server.receiver_host)
             logging.debug(f'{self.return_ip=}')
+            receiver_ip = '0.0.0.0'
+        self.receiver = 'tcp://%s:%s' % (
+            receiver_ip, config.server.receiver_ports)
         self.monitor.backurl = None  # overridden later
         self.tasks = {}  # populated by .submit
         self.inproc = collections.deque()  # used when distribute=no
@@ -944,9 +948,11 @@ class Starmap(object):
         """
         func = func or self.task_func
         if not hasattr(self, 'socket'):  # setup the PULL socket the first time
+            # the messages are signed only in zmq and slurm mode
+            self.monitor.signed = self.distribute in ('zmq', 'slurm')
             self.socket = Socket(
-                self.receiver, zmq.PULL, 'bind', starmap=self
-            ).__enter__()
+                self.receiver, zmq.PULL, 'bind', starmap=self,
+                signed=self.monitor.signed).__enter__()
             self.monitor.shared = self._shared
             self.monitor.backurl = 'tcp://%s:%s' % (
                 self.return_ip, self.socket.port)
@@ -1074,7 +1080,8 @@ class Starmap(object):
                 host, port, _cores = parse_hostcore(
                     line, config.zworkers.ctrl_port)
                 addr = 'tcp://%s:%s' % (host, port)
-                with Socket(addr, zmq.REQ, 'connect', timeout=5) as wsock:
+                with Socket(addr, zmq.REQ, 'connect', timeout=5,
+                            signed=True) as wsock:
                     nworkers = wsock.send('get_num_workers')
                     busy = wsock.send('get_executing').split()
                     # Keep execution status even if the memory query fails.
@@ -1226,7 +1233,8 @@ class Starmap(object):
                     host, port, _cores = parse_hostcore(
                         line, config.zworkers.ctrl_port)
                     addr = 'tcp://%s:%s' % (host, port)
-                    with Socket(addr, zmq.REQ, 'connect') as sock:
+                    with Socket(addr, zmq.REQ, 'connect',
+                                signed=True) as sock:
                         mem_gb += sock.send('memory_gb')
         elif self._shared:
             # do not measure the memory on the workers

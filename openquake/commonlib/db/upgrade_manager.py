@@ -49,64 +49,6 @@ executed TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 '''
 
 
-class WrappedConnection(object):
-    """
-    This is an utility class that wraps a DB API-2 connection
-    providing a couple of convenient features.
-
-    1) it is possible to set a debug flag to print on stdout
-       the executed queries;
-    2) there is a .run method to run a query with a dedicated
-       cursor; it returns the cursor, which can be iterated over
-
-    :param conn: a DB API2-compatible connection
-    """
-    def __init__(self, conn, debug=False):
-        self._conn = conn
-        self.debug = debug
-
-    def __getattr__(self, name):
-        return getattr(self._conn, name)
-
-    def run(self, templ, *args):
-        """
-        A simple utility to run SQL queries.
-
-        :param templ: a query or query template
-        :param args: the arguments (or the empty tuple)
-        :returns: the DB API 2 cursor used to run the query
-        """
-        curs = self._conn.cursor()
-        query = curs.mogrify(templ, args)
-        if self.debug:
-            print(query)
-        curs.execute(query)
-        return curs
-
-
-# not used right now
-def check_script(upgrade, conn, dry_run=True, debug=True):
-    """
-    An utility to debug upgrade scripts written in Python
-
-    :param upgrade: upgrade procedure
-    :param conn: a DB API 2 connection
-    :param dry_run: if True, do not change the database
-    :param debug: if True, print the queries which are executed
-    """
-    conn = WrappedConnection(conn, debug=debug)
-    try:
-        upgrade(conn)
-    except Exception:
-        conn.rollback()
-        raise
-    else:
-        if dry_run:
-            conn.rollback()
-        else:
-            conn.commit()
-
-
 def apply_sql_script(conn, fname):
     """
     Apply the given SQL script to the database
@@ -142,7 +84,7 @@ class UpgradeManager(object):
         a regulation expression for the script version number (\d\d\d\d)
     """
     ENGINE_URL = 'https://github.com/gem/oq-engine/tree/master/'
-    UPGRADES = 'openquake/server/db/schema/upgrades/'
+    UPGRADES = 'openquake/commonlib/db/schema/upgrades/'
 
     def __init__(self, upgrade_dir, version_table='revision_info',
                  version_pattern=r'\d\d\d\d', flag_pattern='(-slow|-danger)?'):
@@ -203,7 +145,6 @@ class UpgradeManager(object):
         return self._upgrade(conn, scripts)
 
     def _upgrade(self, conn, scripts):
-        conn = WrappedConnection(conn)
         versions_applied = []
         for script in scripts:  # script is a dictionary
             fullname = os.path.join(self.upgrade_dir, script['fname'])
@@ -309,7 +250,7 @@ class UpgradeManager(object):
                 yield self.parse_script_name(scriptname)
 
     @classmethod
-    def instance(cls, conn, pkg_name='openquake.server.db.schema.upgrades'):
+    def instance(cls, conn, pkg_name='openquake.commonlib.db.schema.upgrades'):
         """
         Return an :class:`UpgradeManager` instance.
 
@@ -338,7 +279,7 @@ class UpgradeManager(object):
         return upgrader
 
 
-def upgrade_db(conn=None, pkg_name='openquake.server.db.schema.upgrades',
+def upgrade_db(conn=None, pkg_name='openquake.commonlib.db.schema.upgrades',
                skip_versions=()):
     """
     Upgrade a database by running several scripts in a single transaction.
@@ -365,7 +306,7 @@ def upgrade_db(conn=None, pkg_name='openquake.server.db.schema.upgrades',
     return versions_applied
 
 
-def db_version(conn, pkg_name='openquake.server.db.schema.upgrades'):
+def db_version(conn, pkg_name='openquake.commonlib.db.schema.upgrades'):
     """
     :param conn: a DB API 2 connection
     :param str pkg_name: the name of the package with the upgrade scripts
@@ -375,7 +316,7 @@ def db_version(conn, pkg_name='openquake.server.db.schema.upgrades'):
     return max(upgrader.get_db_versions(conn))
 
 
-def what_if_I_upgrade(conn, pkg_name='openquake.server.db.schema.upgrades',
+def what_if_I_upgrade(conn, pkg_name='openquake.commonlib.db.schema.upgrades',
                       extract_scripts='extract_upgrade_scripts'):
     """
     :param conn:

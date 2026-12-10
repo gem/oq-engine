@@ -33,7 +33,7 @@ from threading import Event
 from openquake.baselib import config
 from openquake.commonlib.logs import dbcmd
 from openquake.engine.export import core
-from openquake.server.db import actions
+from openquake.commonlib.db import actions
 from openquake.commonlib.dbapi import db
 from openquake.server.views import job_complete_callback_state
 from openquake.server.tests.views_test import (
@@ -79,6 +79,17 @@ class EngineServerPublicModeTestCase(EngineServerTestCase):
         response = self.c.get('/v1/authentication/status')
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {'authentication_required': False})
+
+    def test_calc_list_malformed_filters(self):
+        # malformed filters give HTTP 400, not 500
+        for params in [dict(limit='abc'), dict(offset='x'),
+                       dict(is_running='maybe'), dict(preferred_only='y')]:
+            for path in ['/v1/calc/list', '/v1/calc/list/count']:
+                resp = self.c.get(path, params)
+                self.assertEqual(resp.status_code, 400, (path, params))
+        # limit=-1 means no limit
+        resp = self.c.get('/v1/calc/list', dict(limit='-1'))
+        self.assertEqual(resp.status_code, 200)
 
     def test_404(self):
         # looking for a missing calc_id

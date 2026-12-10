@@ -28,6 +28,123 @@ from openquake.server.tests.pages.aelo_page import AeloPage
 from playwright.sync_api import expect
 
 
+@pytest.fixture
+def aelo_form(authenticated_page):
+    page = AeloPage(authenticated_page)
+    page.set_location(45, 9)
+    page.set_site_name('Pavia')
+    page.select_asce_version('ASCE7-22')
+    expect(authenticated_page.locator('#site_class')).to_have_value('BC')
+    return authenticated_page
+
+
+@pytest.mark.parametrize('user', [2], indirect=True)
+@pytest.mark.parametrize('application_mode', ['AELO'], indirect=True)
+class TestAeloFormErrors:
+    def test_spinner_on_second_submission(self, aelo_form):
+        pending = []
+        page = aelo_form
+        page.route('**/v1/calc/aelo_run',
+                   lambda route: pending.append(route))
+        button = page.locator('#submit_aelo_calc')
+        spinner = page.locator('.submit_aelo_calc_waiting')
+        for attempt in range(2):
+            with page.expect_request('**/v1/calc/aelo_run'):
+                button.click()
+            expect(spinner).to_be_visible()
+            expect(button).to_be_disabled()
+            pending.pop().fulfill(status=400, json={'error_msg': 'Try again'})
+            dialog = page.locator('#errorDialog')
+            expect(dialog).to_be_visible()
+            dialog.get_by_role('button', name='Close').click()
+            expect(dialog).to_be_hidden()
+            expect(spinner).to_be_hidden()
+            expect(button).to_be_enabled()
+
+    def test_spinner_static_url(self, aelo_form, settings):
+        page = aelo_form
+        assert page.evaluate('gem_static_url') == settings.STATIC_URL
+        # Exercise URL construction with a prefix without moving the server.
+        page.evaluate("gem_static_url = '/prefixed/static/'")
+        pending = []
+        page.route('**/v1/calc/aelo_run',
+                   lambda route: pending.append(route))
+        with page.expect_request('**/v1/calc/aelo_run'):
+            page.locator('#submit_aelo_calc').click()
+        expect(page.locator('.loading-spinner')).to_have_attribute(
+            'src', '/prefixed/static/img/spinner.gif')
+        pending.pop().fulfill(status=400, json={'error_msg': 'Try again'})
+
+    def test_no_placeholder_global(self, aelo_form):
+        assert aelo_form.evaluate(
+            'typeof window.vs30_original_placeholder') == 'undefined'
+
+    @pytest.mark.parametrize('jquery3', [False, True])
+    def test_non_json_error(self, aelo_form, jquery3):
+        page = aelo_form
+        if jquery3:
+            # Emulate jQuery 3's removal of jqXHR.error on this jQuery 1 page.
+            page.evaluate('''() => {
+                const ajax = $.ajax;
+                $.ajax = function(...args) {
+                    const xhr = ajax.apply(this, args);
+                    delete xhr.error;
+                    return xhr;
+                };
+            }''')
+        page.route('**/v1/calc/aelo_run', lambda route: route.fulfill(
+            status=502, content_type='text/html',
+            body='<html><body>Bad Gateway</body></html>'))
+        page.locator('#submit_aelo_calc').click()
+        dialog = page.locator('#errorDialog')
+        expect(dialog).to_be_visible()
+        expect(dialog.locator('.modal-body-pre')).to_have_text(
+            'AELO request failed (HTTP 502).')
+        expect(page.locator('#submit_aelo_calc')).to_be_enabled()
+        expect(page.locator('.submit_aelo_calc_waiting')).to_be_hidden()
+
+    def test_json_error_highlights_field(self, aelo_form):
+        page = aelo_form
+        page.route('**/v1/calc/aelo_run', lambda route: route.fulfill(
+            status=400, json={'error_msg': 'Invalid latitude',
+                              'invalid_inputs': ['lat']}))
+        page.locator('#submit_aelo_calc').click()
+        expect(page.locator('#errorDialog')).to_be_visible()
+        expect(page.locator('#errorDialog .modal-body-pre')).to_have_text(
+            'Invalid latitude')
+        expect(page.locator('#lat')).to_have_css(
+            'background-color', 'rgb(242, 222, 222)')
+        page.locator('#errorDialog').get_by_role(
+            'button', name='Close').click()
+        page.locator('#lat').click()
+        expect(page.locator('#lat')).to_have_css(
+            'background-color', 'rgb(255, 255, 255)')
+
+    def test_no_tag_controls(self, aelo_form):
+        expect(aelo_form.locator('#tag-filters')).to_have_count(0)
+        expect(aelo_form.locator('.manage-tags')).to_have_count(0)
+
+    def test_no_tag_refresh_without_selector(self, aelo_form):
+        # Check the request synchronously, including repeated refreshes.
+        requests = aelo_form.evaluate('''() => {
+            $('#tag_selector').remove();
+            const getJSON = $.getJSON;
+            const urls = [];
+            $.getJSON = function(url) {
+                urls.push(url);
+                return {fail: function() {}};
+            };
+            try {
+                refresh_tag_selector();
+                refresh_tag_selector();
+            } finally {
+                $.getJSON = getJSON;
+            }
+            return urls;
+        }''')
+        assert requests == []
+
+
 @pytest.mark.parametrize("user", [0], indirect=True)
 @pytest.mark.parametrize("application_mode", ["AELO"], indirect=True)
 def test_aelo_ui_level_0(application_mode, authenticated_page, user,

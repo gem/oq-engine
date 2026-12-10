@@ -273,6 +273,13 @@ used the first TRT for all ruptures.
 The error message "too many potential logic tree paths" now explains
 when `use_rates` can help.
 
+With `infer_occur_rates = true`, the investigation time was counted twice
+for multi-fault ruptures: the rates inferred from the probabilities of
+zero occurrences were multiplied by the investigation time again. The
+results were wrong for any investigation time other than 1 year. Thanks to
+[Yen-Shin Chen](https://github.com/vup1120) for reporting the issue
+(oq-engine#12256).
+
 ## Other
 
 The Hazard Modeller's Toolkit (HMTK) is no longer bundled with the

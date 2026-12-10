@@ -77,6 +77,15 @@ var CalculationTable = Backbone.View.extend({
     on_run_risk_clicked: function (e) {
         /* if a file input dialog has been opened do not refresh the calc table */
         this.can_be_rendered = false;
+        var view = this;
+        var enable = function () { view.can_be_rendered = true; };
+        // if the dialog is cancelled there is no change event, so the table
+        // would never be refreshed again: recent browsers fire a cancel
+        // event, the others give the focus back to the window when the
+        // dialog is closed (in that case wait, since a change event can
+        // follow the focus and must find the table still frozen)
+        $(e.currentTarget).find('input[type=file]').one('cancel', enable);
+        $(window).one('focus', function () { setTimeout(enable, 1000); });
     },
 
     on_run_risk_queued: function (e) {
@@ -131,9 +140,10 @@ var CalculationTable = Backbone.View.extend({
         var myXhr = $.ajax({url: gem_oq_server_url + "/v1/calc/" + calc_id + "/" + action,
                             type: "POST",
                             error: function (jqXHR, textStatus, errorThrown) {
-                                if (jqXHR.status == 403) {
-                                    diaerror.show_text(false, "Error", JSON.parse(jqXHR.responseText).error);
-                                }
+                                // any error, not only 403, must replace the
+                                // "..." of the dialog; the body may not be JSON
+                                diaerror.show_text(false, "Error", xhr_error_message(
+                                    jqXHR, 'Unable to ' + action + ' calculation ' + calc_id));
                             },
                             success: function (data, textStatus, jqXHR) {
                                 if(data.error) {
@@ -168,7 +178,7 @@ var CalculationTable = Backbone.View.extend({
                                 else {
                                     var out = "";
                                     var ct = 0;
-                                    for (s in data) {
+                                    for (var s in data) {
                                         if (data[s] == "")
                                             continue;
                                         out += '<p ' + (ct % 2 == 1 ? 'style="background-color: #ffffff;"' : '') + '>' + _.escape(data[s]) + '</p>';
@@ -437,12 +447,21 @@ function get_calc_list_params() {
     return params;
 }
 
+// the pending requests of the calculation list: a new request aborts the
+// previous one, so that a slow reply (e.g. for the page shown before) cannot
+// arrive later and overwrite the newer one
+var calc_list_xhr = null;
+var calc_count_xhr = null;
+
 function fetch_calc_count() {
     var params = get_calc_list_params();
     delete params.limit;
     delete params.offset;
     params.count_only = '1';
-    $.getJSON(gem_oq_server_url + "/v1/calc/list/count?" +
+    if (calc_count_xhr) {
+        calc_count_xhr.abort();
+    }
+    calc_count_xhr = $.getJSON(gem_oq_server_url + "/v1/calc/list/count?" +
               $.param(params), function (count) {
         calc_total = count;
         var last_page = Math.max(0, Math.ceil(
@@ -460,7 +479,10 @@ function fetch_calc_page() {
     var params = get_calc_list_params();
     calculations.url = gem_oq_server_url + "/v1/calc/list?" +
         $.param(params);
-    calculations.fetch({reset: true});
+    if (calc_list_xhr) {
+        calc_list_xhr.abort();
+    }
+    calc_list_xhr = calculations.fetch({reset: true});
     fetch_calc_count();
 }
 
@@ -470,6 +492,7 @@ function set_calc_list_params() {
 }
 
 function refresh_tag_selector() {
+    if (!$('#tag_selector').length) return;
     $.getJSON(gem_oq_server_url + '/v1/calc/list_tags', function(resp) {
         any_tagged_job = resp.any_tagged_job;
         $("div#tag-filters").toggle(resp.tags.length > 0);

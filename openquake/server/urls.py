@@ -22,7 +22,7 @@ from django.urls import re_path, include, path
 from django.views.generic.base import RedirectView
 
 from openquake.server import views
-from openquake.server.db.tag_admin import tag_admin_site
+from openquake.server.tag_admin import tag_admin_site
 from openquake.server.internal_api import v0_urlpatterns
 
 urlpatterns = []
@@ -117,9 +117,11 @@ if settings.APPLICATION_MODE != 'TOOLS_ONLY':
             assert os.path.isfile(registration_template_path), (
                 f'File not found: {registration_template_path}. You can create it'
                 ' from one of the available templates.')
+        if application_mode != 'AELO':
+            urlpatterns.append(
+                re_path(r'^tagadmin/', tag_admin_site.urls))
         urlpatterns += [
             re_path(r'^admin/', admin.site.urls),
-            re_path(r'^tagadmin/', tag_admin_site.urls),
             re_path(r'accounts/login/$',
                     LoginView.as_view(
                         template_name='account/login.html',

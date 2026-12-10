@@ -162,16 +162,13 @@ def _apply_amplification_factor(AMP_F, mean, vs30):
     The scaling factor from 600 m/s to 800m/s is valid just for the elastic
     case as no adjustment for kappa was considered.
     """
-    assert np.all(vs30 == vs30[0])
-    if abs(vs30[0]-600.) < 1e-10:
-        return mean * LOG10
-    elif abs(vs30[0]-400.) < 1e-10:
-        return mean * LOG10 + np.log(AMP_F)
-    elif abs(vs30[0]-800.) < 1e-10:
-        return mean * LOG10 - np.log(1.25)
-    else:
+    is_600 = np.abs(vs30 - 600.) < 1e-10
+    is_400 = np.abs(vs30 - 400.) < 1e-10
+    is_800 = np.abs(vs30 - 800.) < 1e-10
+    if not np.all(is_600 | is_400 | is_800):
         raise ValueError(
             'Si and Midorikawa 1999 do not support this Vs30 value')
+    return mean * LOG10 + is_400 * np.log(AMP_F) - is_800 * np.log(1.25)
 
 
 def set_mean(imt, mag, hypo_depth, rrup, d, mean):

@@ -27,12 +27,14 @@ import unittest
 import secrets
 import csv
 import logging
+import pytest
 
 import django
 from django.apps import apps
 from django.contrib.auth import get_user_model
 from django.conf import settings
 from django.test import RequestFactory, override_settings
+from django.urls import Resolver404, resolve
 from openquake.calculators.base import get_aelo_version
 from openquake.commonlib.oqvalidation import OqParam, ASCE_VERSIONS
 from openquake.commonlib.logs import dbcmd
@@ -48,6 +50,18 @@ try:
     User = get_user_model()
 except RuntimeError:
     raise unittest.SkipTest('Use pytest-django to run such tests') from None
+
+
+@pytest.mark.parametrize('path', [
+    '/v1/calc/list_tags', '/v1/calc/create_tag/test',
+    '/v1/calc/delete_tag/test', '/v1/calc/1/add_tag/test',
+    '/v1/calc/1/remove_tag/test',
+    '/v1/calc/1/set_preferred_job_for_tag/test',
+    '/v1/calc/unset_preferred_job_for_tag/test',
+    '/v1/calc/get_preferred_job_for_tag/test', '/tagadmin/'])
+def test_aelo_tag_routes_unavailable(path):
+    with pytest.raises(Resolver404):
+        resolve(path)
 
 
 class EngineServerAeloModeTestCase(EngineServerTestCase):
@@ -294,6 +308,7 @@ class EngineServerAeloModeTestCase(EngineServerTestCase):
         resp_dict = json.loads(resp.content.decode('utf8'))
         print(resp_dict)
         self.assertIn(expected_error, resp_dict['error_msg'])
+        return resp_dict
 
     def test_aelo_invalid_latitude(self):
         params = dict(lon='-86', lat='100', vs30='800', site_name='CCA_SITE')
@@ -310,6 +325,32 @@ class EngineServerAeloModeTestCase(EngineServerTestCase):
         params = dict(lon='-86', lat='12', vs30='4000', site_name='CCA_SITE')
         self.aelo_invalid_input(
             params, 'vs30 4000.0 is bigger than the maximum (1525)')
+
+    def test_aelo_invalid_site_class(self):
+        params = dict(lon='-86', lat='12', vs30='760', site_name='CCA_SITE',
+                      asce_version='ASCE7-22', site_class='unknown')
+        data = self.aelo_invalid_input(params, 'unknown')
+        self.assertEqual(data['invalid_inputs'], ['site_class'])
+
+    def test_aelo_non_numeric_vs30_with_site_class(self):
+        params = dict(lon='-86', lat='12', vs30='not-a-number',
+                      site_name='CCA_SITE', asce_version='ASCE7-22',
+                      site_class='BC')
+        data = self.aelo_invalid_input(params, 'not-a-number')
+        self.assertEqual(data['invalid_inputs'], ['vs30'])
+
+    def test_aelo_site_class_unsupported_by_asce_version(self):
+        params = dict(lon='-86', lat='12', vs30='530', site_name='CCA_SITE',
+                      asce_version='ASCE7-16', site_class='C')
+        data = self.aelo_invalid_input(
+            params, 'C is not a site class of ASCE7-16')
+        self.assertEqual(data['invalid_inputs'], ['site_class'])
+
+    def test_aelo_invalid_asce_version_with_site_class(self):
+        params = dict(lon='-86', lat='12', vs30='760', site_name='CCA_SITE',
+                      asce_version='unknown', site_class='BC')
+        data = self.aelo_invalid_input(params, 'unknown')
+        self.assertEqual(data['invalid_inputs'], ['asce_version'])
 
     def test_aelo_invalid_site_name(self):
         site_name = 'a' * (settings.MAX_AELO_SITE_NAME_LEN + 1)

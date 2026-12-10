@@ -26,8 +26,7 @@ from unittest import mock
 
 from openquake.baselib import parallel, general, config, hdf5, performance
 from openquake.baselib.general import decode, gettemp
-from openquake.hazardlib import (
-    InvalidFile, nrml, calc, rmap_maker)
+from openquake.hazardlib import InvalidFile, nrml, calc, rmap_maker
 from openquake.hazardlib.source.rupture import get_ruptures_aw
 from openquake.hazardlib.source_group import read_src_group
 from openquake.hazardlib.sourcewriter import write_source_model
@@ -46,11 +45,12 @@ from openquake.qa_tests_data.classical import (
     case_31, case_32, case_33, case_34, case_35, case_36, case_37, case_38,
     case_39, case_40, case_41, case_42, case_43, case_44, case_45, case_47,
     case_48, case_49, case_50, case_51, case_53, case_54, case_55, case_57,
-    case_60, case_61, case_62, case_63, case_64, case_65, case_66, case_67,
-    case_68, case_69, case_70, case_71, case_72, case_74, case_75, case_76,
-    case_77, case_78, case_79, case_80, case_81, case_82, case_83, case_84,
-    case_85, case_86, case_87, case_88, case_89, case_90, case_91, case_92,
-    case_93, case_94, case_95, case_96, case_97, case_98)
+    case_59, case_60, case_61, case_62, case_63, case_64, case_65, case_66,
+    case_67, case_68, case_69, case_70, case_71, case_72, case_74, case_75,
+    case_76, case_77, case_78, case_79, case_80, case_81, case_82, case_83,
+    case_84, case_85, case_86, case_87, case_88, case_89, case_90, case_91,
+    case_92, case_93, case_94, case_95, case_96, case_97, case_98
+    )
 
 ae = numpy.testing.assert_equal
 aac = numpy.testing.assert_allclose
@@ -319,9 +319,26 @@ class ClassicalTestCase(CalculatorTestCase):
         self.assert_curves_ok(
             ['hazard_curve-mean-PGA.csv',
              'hazard_curve-mean-SA(0.5).csv',
-             'hazard_curve-mean-SA(1.0).csv'], # SA(1.0) should not be adjusted 
+             'hazard_curve-mean-SA(1.0).csv'], # SA(1.0) should not be adjusted
              case_11.__file__)                 # because no adjustments for it
                                                # in the grid hdf5
+
+    def test_case_59(self):
+        # GridAdjustedGMPE with the realization_index kwarg: 3 equal-weight
+        # branches share one multi-realization HDF5 and read distinct
+        # columns of the <term>_realizations stack. Check mean AND
+        # per-branch curves so each realization_index's column selection
+        # is exercised individually.
+        self.assert_curves_ok(
+            ['hazard_curve-mean-PGA.csv',
+             'hazard_curve-mean-SA(0.5).csv',
+             'hazard_curve-rlz-000-PGA.csv',
+             'hazard_curve-rlz-000-SA(0.5).csv',
+             'hazard_curve-rlz-001-PGA.csv',
+             'hazard_curve-rlz-001-SA(0.5).csv',
+             'hazard_curve-rlz-002-PGA.csv',
+             'hazard_curve-rlz-002-SA(0.5).csv'],
+            case_59.__file__)
 
     def test_case_12(self):
         # test Modified GMPE

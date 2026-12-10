@@ -227,6 +227,10 @@ sig_i = t.void(t.float32[:, :, :],                     # pmap
                t.uint32[:],                            # sids
                t.float64)                              # itime
 
+# the same with float32 poes, which are promoted to float64 in the loops
+sig_i32 = t.void(t.float32[:, :, :], t.float32[:, :, :], t.float64[:],
+                 t.float64[:, :], t.uint32[:], t.float64)
+
 sig_m = t.void(t.float32[:, :, :],                     # pmap
                t.float64[:, :, :],                     # poes
                t.float64[:],                           # rates
@@ -239,7 +243,7 @@ sig_m = t.void(t.float32[:, :, :],                     # pmap
 # NB: the parametric ruptures are managed with scalar loops over the
 # levels and the gsims, contiguous in memory, to avoid allocating
 # temporary arrays for each rupture; this is 4x faster
-@compile(sig_i)
+@compile([sig_i, sig_i32])
 def update_pmap_i(arr, poes, rates, probs_occur, sidxs, itime):
     _N, L, G = arr.shape
     for poe, rate, probs, sidx in zip(poes, rates, probs_occur, sidxs):
@@ -249,10 +253,12 @@ def update_pmap_i(arr, poes, rates, probs_occur, sidxs, itime):
                     arr[sidx, lvl, g] *= math.exp(-rate * poe[lvl, g] * itime)
         else:  # nonparametric rupture
             for g in range(G):
-                arr[sidx, :, g] *= get_pnes(rate, probs, poe[:, g], itime)
+                # get_pnes requires float64 poes
+                arr[sidx, :, g] *= get_pnes(
+                    rate, probs, poe[:, g].astype(numpy.float64), itime)
 
 
-@compile(sig_i)
+@compile([sig_i, sig_i32])
 def update_pmap_r(arr, poes, rates, probs_occur, sidxs, itime):
     _N, L, G = arr.shape
     for poe, rate, probs, sidx in zip(poes, rates, probs_occur, sidxs):
@@ -262,8 +268,8 @@ def update_pmap_r(arr, poes, rates, probs_occur, sidxs, itime):
                     arr[sidx, lvl, g] += rate * poe[lvl, g] * itime
         else:  # nonparametric rupture
             for g in range(G):
-                arr[sidx, :, g] += - numpy.log(
-                    get_pnes(rate, probs, poe[:, g], itime))
+                arr[sidx, :, g] += - numpy.log(get_pnes(
+                    rate, probs, poe[:, g].astype(numpy.float64), itime))
 
 
 @compile(sig_m)
@@ -553,6 +559,18 @@ def to_rates(ratesNLG, sids, g, i, level0):
     return out[out['rate'] > 0]
 
 
+@compile(["void(float32[:, :, ::1], float32[:, :, :], uint32[:], uint32[:])",
+          "void(float32[:, :, ::1], float64[:, :, :], uint32[:], uint32[:])"])
+def add_rates(acc, arr, sidx, gidx):
+    # acc[sidx[n], lvl, gidx[i]] += arr[n, lvl, i], used in RateMap.__iadd__
+    N, L, G = arr.shape
+    for n in range(N):
+        a = acc[sidx[n]]
+        for lvl in range(L):
+            for i in range(G):
+                a[lvl, gidx[i]] += arr[n, lvl, i]
+
+
 class RateMap:
     """
     A kind of MapArray specifically for rates
@@ -569,10 +587,11 @@ class RateMap:
         self.gdic = {g: j for j, g in enumerate(gids)}
 
     def __iadd__(self, other):
-        sidx = self.sidx[other.sids]
-        for i, g in enumerate(other.gid):
-            oarray = other.array[:, :, i]
-            self.array[sidx, :, self.gdic[g]] += oarray
+        # NB: called in the master for each result of the classical tasks,
+        # so it must be fast; numpy fancy indexing was 10x slower
+        sidx = self.sidx[other.sids]  # uint32 indices
+        gidx = numpy.array([self.gdic[g] for g in other.gid], U32)
+        add_rates(self.array, other.array, sidx, gidx)
         return self
 
     def to_array(self, g):

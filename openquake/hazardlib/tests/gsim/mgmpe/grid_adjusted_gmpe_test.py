@@ -13,6 +13,7 @@
 #
 # You should have received a copy of the GNU Affero General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
+import json
 import os
 import sys
 import pickle
@@ -535,3 +536,374 @@ class GridAdjustedGMPETest(unittest.TestCase):
         out = cmaker.get_mean_stds([self._make_ctx(cmaker)])
         # Different caps must produce different mean predictions
         self.assertFalse(np.array_equal(out[0, 1], out[0, 2]))
+
+
+class GridAdjustedGMPERealizationTest(unittest.TestCase):
+    """
+    Tests for the realization_index kwarg of GridAdjustedGMPE.
+
+    The multi-realization HDF5 layout is the same as the standard one plus
+    a 2D dataset ``{term}_realizations`` of shape (n_cells, N) per IMT; the
+    kwarg selects the r-th column as the mean grid.
+    """
+
+    N_REALIZATIONS = 3
+    IMTS = ["PGA"]
+    LATS = np.array([0.0, 10.0, 20.0, 40.0])
+    LONS = np.array([0.0, 10.0, 20.0, 40.0])
+
+    def setUp(self):
+        self.tmp_dir = tempfile.mkdtemp()
+        self.rlz_hdf5 = os.path.join(self.tmp_dir, "realizations.hdf5")
+        self.central_mean = np.array([0.10, 0.20, 0.30, 0.40])
+        # Each column is central +/- a known delta so the per-column shift
+        # at each (lat, lon) cell is predictable
+        self.realizations = np.array([
+            self.central_mean - 0.05,  # r=0
+            self.central_mean,         # r=1 (equals central)
+            self.central_mean + 0.05,  # r=2
+        ]).T  # shape (4, 3)
+        self._write_fixture(self.rlz_hdf5, with_realizations=True)
+        # A central-mean-only file (no realizations stack) so the
+        # request-but-missing path can be exercised
+        self.no_rlz_hdf5 = os.path.join(self.tmp_dir, "no_rlz.hdf5")
+        self._write_fixture(self.no_rlz_hdf5, with_realizations=False)
+        # Clear cache so each test starts from a cold load
+        mod._GRID_CACHE.clear()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp_dir, ignore_errors=True)
+        mod._GRID_CACHE.clear()
+
+    def _write_fixture(self, path, *, with_realizations):
+        cells = [mod.h3.latlng_to_cell(float(lat), float(lon), 2)
+                 for lat, lon in zip(self.LATS, self.LONS)]
+        lats = np.array([mod.h3.cell_to_latlng(c)[0] for c in cells])
+        lons = np.array([mod.h3.cell_to_latlng(c)[1] for c in cells])
+        with h5py.File(path, "w") as hf:
+            hf.attrs["res_terms"] = json.dumps({
+                "dL2L": {"location": "hypo", "sig_adjustment": "none"},
+            })
+            grp = hf.create_group("dL2L")
+            for imt in self.IMTS:
+                g = grp.create_group(imt)
+                g.create_dataset("cell_id", data=np.array(cells, dtype="S"))
+                g.create_dataset("cell_lat", data=lats)
+                g.create_dataset("cell_lon", data=lons)
+                g.create_dataset("dL2L",
+                                  data=self.central_mean.astype(np.float32))
+                if with_realizations:
+                    g.create_dataset(
+                        "dL2L_realizations",
+                        data=self.realizations.astype(np.float32))
+
+    def _make_ctx(self, cmaker):
+        defaults = dict(mag=6.0, rake=0.0, hypo_depth=10.0, vs30=760.0,
+                        rrup=np.array([10.0, 20.0, 30.0, 50.0]),
+                        rjb=np.array([10.0, 20.0, 30.0, 50.0]),
+                        lat=self.LATS, lon=self.LONS,
+                        hypo_lat=0.0, hypo_lon=0.0)
+        ctx = cmaker.new_ctx(len(self.LATS))
+        for k, v in defaults.items():
+            setattr(ctx, k, v)
+        return ctx
+
+    def test_default_uses_central(self):
+        # realization_index='' selects the 1D <term> central mean
+        gd = load_residual_grids(self.rlz_hdf5)
+        cells = [mod.h3.latlng_to_cell(float(lat), float(lon), 2)
+                 for lat, lon in zip(self.LATS, self.LONS)]
+        for cell, expected in zip(cells, self.central_mean):
+            self.assertAlmostEqual(
+                gd["grids"]["PGA"]["dL2L"]["mean"][cell], expected, places=6)
+
+    def test_realization_index_selects_rth_column(self):
+        # Each integer index must select the matching realization column
+        cells = [mod.h3.latlng_to_cell(float(lat), float(lon), 2)
+                 for lat, lon in zip(self.LATS, self.LONS)]
+        for r in range(self.N_REALIZATIONS):
+            gd = load_residual_grids(self.rlz_hdf5, realization_index=r)
+            for cell, expected in zip(cells, self.realizations[:, r]):
+                self.assertAlmostEqual(
+                    gd["grids"]["PGA"]["dL2L"]["mean"][cell], expected,
+                    places=6)
+
+    def test_realization_index_out_of_range_raises(self):
+        with self.assertRaises(ValueError) as cm:
+            load_residual_grids(self.rlz_hdf5, realization_index=99)
+        self.assertIn("out of range", str(cm.exception))
+
+    def test_realization_index_requires_stack(self):
+        # An HDF5 without <term>_realizations must raise when the caller
+        # asks for a realization column (no silent fallback to central)
+        with self.assertRaises(ValueError) as cm:
+            load_residual_grids(self.no_rlz_hdf5, realization_index=0)
+        self.assertIn("dL2L_realizations", str(cm.exception))
+
+    def test_cache_key_includes_realization_index(self):
+        # Distinct realization_index values produce distinct cached entries;
+        # repeating one value hits the cache (same object returned)
+        gd_central = mod.get_residual_grids(self.rlz_hdf5)
+        gd_r0 = mod.get_residual_grids(self.rlz_hdf5, realization_index=0)
+        gd_r1 = mod.get_residual_grids(self.rlz_hdf5, realization_index=1)
+        self.assertIs(mod.get_residual_grids(self.rlz_hdf5), gd_central)
+        self.assertIsNot(gd_central, gd_r0)
+        self.assertIsNot(gd_r0, gd_r1)
+
+    def test_gsim_constructor_normalises_realization_index(self):
+        # Empty string (from gmmLT XML) and None (from Python) both mean
+        # "central"; an int is stored as-is
+        central = GridAdjustedGMPE(
+            gmpe_name=BASE_GSIM, grid_hdf5_file=self.rlz_hdf5)
+        self.assertIsNone(central.realization_index)
+        branch = GridAdjustedGMPE(
+            gmpe_name=BASE_GSIM, grid_hdf5_file=self.rlz_hdf5,
+            realization_index=2)
+        self.assertEqual(branch.realization_index, 2)
+
+    def test_realization_mean_shift_matches_column(self):
+        # The end-to-end mean shift vs. the backbone must equal the r-th
+        # column's cell value (hypo at origin picks cell 0 for all rows,
+        # so the shift is constant across the context)
+        base = valid.gsim(BASE_GSIM)
+        for r in range(self.N_REALIZATIONS):
+            adj = GridAdjustedGMPE(
+                gmpe_name=BASE_GSIM, grid_hdf5_file=self.rlz_hdf5,
+                realization_index=r)
+            cmaker = simple_cmaker([base, adj], self.IMTS)
+            mea = cmaker.get_mean_stds([self._make_ctx(cmaker)])[0]
+            expected_shift = self.realizations[0, r]  # hypo at cell 0
+            aae(mea[GRID, 0] - mea[BASE, 0],
+                np.full(len(self.LATS), expected_shift), decimal=DP)
+
+
+class GridAdjustedGMPEJointPosteriorTest(unittest.TestCase):
+    """
+    End-to-end check that each realization_index branch applies a coherent
+    joint shift across all three location types (hypo, site, path) and
+    preserves aleatory sigma across realizations.
+    """
+
+    N_REALIZATIONS = 3
+    IMTS = ["PGA", "SA(0.5)"]
+    LATS = np.array([0.0, 10.0, 20.0, 40.0])
+    LONS = np.array([0.0, 10.0, 20.0, 40.0])
+
+    def setUp(self):
+        self.tmp_dir = tempfile.mkdtemp()
+        self.hdf5 = os.path.join(self.tmp_dir, "joint.hdf5")
+        self._write_fixture()
+        mod._GRID_CACHE.clear()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp_dir, ignore_errors=True)
+        mod._GRID_CACHE.clear()
+
+    def _write_fixture(self):
+        # Three terms matching the production test file: dL2L (hypo),
+        # dS2S (site, per-cell phi sub), adj_per_km (path, scalar phi sub).
+        # Each column holds non-symmetric per-term/IMT/cell values so the
+        # branch mean shift is a distinct joint draw rather than +/- k * SE.
+        rng = np.random.default_rng(0)
+        n_rlz = self.N_REALIZATIONS
+        term_locs = [("dL2L", "hypo", "replace", "tau"),
+                     ("dS2S", "site", "sub", "phi"),
+                     ("adj_per_km", "path", "sub", "phi")]
+        with h5py.File(self.hdf5, "w") as hf:
+            hf.attrs["res_terms"] = json.dumps({
+                t: {"location": loc, "sig_adjustment": act,
+                    "sig_comp_modified": comp}
+                for t, loc, act, comp in term_locs})
+            for term, location, action, _comp in term_locs:
+                grp = hf.create_group(term)
+                for imt in self.IMTS:
+                    # Build cells per term; keep hypo-term and site-term
+                    # grids on the same cells so lookups are predictable
+                    cells = [mod.h3.latlng_to_cell(
+                                float(lat), float(lon), 2)
+                             for lat, lon in zip(self.LATS, self.LONS)]
+                    # Dedup, keep first-occurrence ordering so cell 0 = hypo
+                    uniq = list(dict.fromkeys(cells))
+                    lats = np.array([mod.h3.cell_to_latlng(c)[0]
+                                     for c in uniq])
+                    lons = np.array([mod.h3.cell_to_latlng(c)[1]
+                                     for c in uniq])
+                    central = rng.normal(0.0, 0.1, len(uniq)).astype(
+                        np.float32)
+                    # Non-symmetric realizations: distinct deltas per column
+                    realizations = (central[:, None]
+                                    + rng.normal(0.0, 0.05,
+                                                 (len(uniq), n_rlz))
+                                    ).astype(np.float32)
+                    g = grp.create_group(imt)
+                    g.create_dataset("cell_id",
+                                     data=np.array(uniq, dtype="S"))
+                    g.create_dataset("cell_lat", data=lats)
+                    g.create_dataset("cell_lon", data=lons)
+                    g.create_dataset(term, data=central)
+                    g.create_dataset(f"{term}_realizations",
+                                     data=realizations)
+                    # Sigma: scalar for dL2L/adj_per_km, per-cell for dS2S.
+                    # Values are identical across realizations by design.
+                    if term == "dS2S":
+                        g.create_dataset(
+                            f"{term}_sig",
+                            data=np.full(len(uniq), 0.05, np.float32))
+                    else:
+                        g.attrs[f"{term}_sig"] = 0.05
+
+    def _make_ctx(self, cmaker):
+        defaults = dict(mag=6.0, rake=0.0, hypo_depth=10.0, vs30=760.0,
+                        rrup=np.array([10.0, 20.0, 30.0, 50.0]),
+                        rjb=np.array([10.0, 20.0, 30.0, 50.0]),
+                        lat=self.LATS, lon=self.LONS,
+                        hypo_lat=0.0, hypo_lon=0.0)
+        ctx = cmaker.new_ctx(len(self.LATS))
+        for k, v in defaults.items():
+            setattr(ctx, k, v)
+        return ctx
+
+    def test_joint_shift_matches_per_term_lookup(self):
+        # The end-to-end mean shift per branch must equal the sum of the
+        # three independent term lookups (hypo + site + path) at the same
+        # realization_index. All branches evaluated in one ContextMaker to
+        # exercise the engine's central-computation grouping.
+        base = valid.gsim(BASE_GSIM)
+        gsims = [GridAdjustedGMPE(
+                    gmpe_name=BASE_GSIM, grid_hdf5_file=self.hdf5,
+                    realization_index=r)
+                 for r in range(self.N_REALIZATIONS)]
+        cmaker = simple_cmaker([base, *gsims], self.IMTS)
+        ctx = self._make_ctx(cmaker)
+        mea, sig, tau, phi = cmaker.get_mean_stds([ctx])
+        for r in range(self.N_REALIZATIONS):
+            gd = load_residual_grids(self.hdf5, realization_index=r)
+            hypo_lat = np.full(len(self.LATS), 0.0)
+            hypo_lon = np.full(len(self.LONS), 0.0)
+            for m, imt in enumerate(self.IMTS):
+                dL = grid_lookup(gd["grids"][imt]["dL2L"],
+                                 hypo_lat, hypo_lon, gd["h3_res"])["mean"]
+                dS = grid_lookup(gd["grids"][imt]["dS2S"],
+                                 self.LATS, self.LONS,
+                                 gd["h3_res"])["mean"]
+                dP = raytrace_path_adj(
+                    gd["raytrace_grids"]["adj_per_km"][imt],
+                    hypo_lon, hypo_lat, self.LONS, self.LATS, gd["h3_res"])
+                expected = dL + dS + dP
+                observed = mea[1 + r, m] - mea[0, m]
+                aae(observed, expected, decimal=DP)
+
+    def test_aleatory_invariance_across_realizations(self):
+        # Sigma config (and the <term>_sig datasets) does not depend on
+        # realization_index, so sig/tau/phi must be byte-identical across
+        # all three branches.
+        gsims = [GridAdjustedGMPE(
+                    gmpe_name=BASE_GSIM, grid_hdf5_file=self.hdf5,
+                    realization_index=r)
+                 for r in range(self.N_REALIZATIONS)]
+        cmaker = simple_cmaker(gsims, self.IMTS)
+        ctx = self._make_ctx(cmaker)
+        _, sig, tau, phi = cmaker.get_mean_stds([ctx])
+        for r in range(1, self.N_REALIZATIONS):
+            np.testing.assert_array_equal(sig[r], sig[0])
+            np.testing.assert_array_equal(tau[r], tau[0])
+            np.testing.assert_array_equal(phi[r], phi[0])
+
+    def test_double_count_rlz_plus_nonzero_epsilon_raises(self):
+        # realization_index + non-zero epsilon mixes two propagation modes
+        # and is rejected at GSIM construction.
+        with self.assertRaises(ValueError) as cm:
+            GridAdjustedGMPE(
+                gmpe_name=BASE_GSIM, grid_hdf5_file=self.hdf5,
+                realization_index=0,
+                epsilons={"dL2L": 1.0})
+        self.assertIn("cannot be combined", str(cm.exception))
+
+    def test_zero_epsilons_do_not_trigger_double_count(self):
+        # A fully-zero epsilons dict is the default case and must remain
+        # compatible with any realization_index
+        GridAdjustedGMPE(
+            gmpe_name=BASE_GSIM, grid_hdf5_file=self.hdf5,
+            realization_index=0,
+            epsilons={"dL2L": 0.0, "dS2S": 0.0, "adj_per_km": 0.0})
+
+    def test_realization_index_rejects_float(self):
+        with self.assertRaises(TypeError):
+            GridAdjustedGMPE(
+                gmpe_name=BASE_GSIM, grid_hdf5_file=self.hdf5,
+                realization_index=1.5)
+
+    def test_realization_index_rejects_bool(self):
+        with self.assertRaises(TypeError):
+            GridAdjustedGMPE(
+                gmpe_name=BASE_GSIM, grid_hdf5_file=self.hdf5,
+                realization_index=True)
+
+    def test_loader_entry_points_reject_non_int(self):
+        # Direct callers of load_residual_grids / get_residual_grids must
+        # see the same TypeError as the GSIM constructor so a float or
+        # Boolean cannot silently truncate to a valid column index.
+        for bad in (1.5, -0.5, True, "1"):
+            with self.assertRaises(TypeError):
+                load_residual_grids(self.hdf5, realization_index=bad)
+            with self.assertRaises(TypeError):
+                mod.get_residual_grids(self.hdf5, realization_index=bad)
+
+    def test_dimensionality_validation(self):
+        # Rewrite one realizations dataset as 1D; load must raise and
+        # name the offending term, IMT and file path
+        with h5py.File(self.hdf5, "a") as hf:
+            del hf["dL2L"]["PGA"]["dL2L_realizations"]
+            hf["dL2L"]["PGA"].create_dataset(
+                "dL2L_realizations", data=np.zeros(3, np.float32))
+        mod._GRID_CACHE.clear()
+        with self.assertRaises(ValueError) as cm:
+            load_residual_grids(self.hdf5, realization_index=0)
+        msg = str(cm.exception)
+        self.assertIn("ndim=1", msg)
+        self.assertIn("dL2L", msg)
+        self.assertIn("PGA", msg)
+
+    def test_column_count_consistency_validation(self):
+        # Every <term>_realizations in the file must declare the same
+        # second dimension; a mismatched term/IMT must raise
+        with h5py.File(self.hdf5, "a") as hf:
+            grp = hf["dS2S"]["PGA"]
+            n_cells = grp["cell_id"][:].shape[0]
+            del grp["dS2S_realizations"]
+            grp.create_dataset(
+                "dS2S_realizations",
+                data=np.zeros((n_cells, self.N_REALIZATIONS + 1),
+                              np.float32))
+        mod._GRID_CACHE.clear()
+        with self.assertRaises(ValueError) as cm:
+            load_residual_grids(self.hdf5, realization_index=0)
+        self.assertIn("single column count", str(cm.exception))
+
+    def test_invalid_index_raises_cold_and_warm_cache(self):
+        # A cold cache miss and a subsequent hit on a cached valid entry
+        # must both raise on an out-of-range realization_index, so the
+        # cache can never serve a malformed branch.
+        mod._GRID_CACHE.clear()
+        with self.assertRaises(ValueError):
+            mod.get_residual_grids(self.hdf5, realization_index=99)  # cold
+        mod.get_residual_grids(self.hdf5, realization_index=0)  # warm cache
+        with self.assertRaises(ValueError):
+            mod.get_residual_grids(self.hdf5, realization_index=99)  # warm
+
+    def test_row_count_validation(self):
+        # If the realizations stack has a different number of rows than
+        # the cell_id dataset, load must raise
+        with h5py.File(self.hdf5, "a") as hf:
+            grp = hf["dS2S"]["SA(0.5)"]
+            n_cells = len(grp["cell_id"][:])
+            del grp["dS2S_realizations"]
+            grp.create_dataset(
+                "dS2S_realizations",
+                data=np.zeros((n_cells + 1, self.N_REALIZATIONS),
+                              np.float32))
+        mod._GRID_CACHE.clear()
+        with self.assertRaises(ValueError) as cm:
+            load_residual_grids(self.hdf5, realization_index=0)
+        self.assertIn("rows", str(cm.exception))
+

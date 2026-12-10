@@ -42,6 +42,13 @@ from openquake.hazardlib.contexts import (
 # rows missing in the variant), see make_results
 VARIANT_DT = numpy.dtype([('gid', U32), ('start', numpy.int64),
                           ('stop', numpy.int64), ('ratios', vfloat32)])
+# the contexts of the sources are accumulated in batches of this size, so
+# that the GMPEs are called on many rows per magnitude: with 62 GMPEs (CEUS
+# of USA) the old batches gave ~550 rows per call and computing mean_std
+# was 3-4 times slower; 16 MB is as fast as 32 MB, since the rows per call
+# are then limited by the chunks of gen_poes, and it halves the memory of
+# the copies made by concat
+MAX_BATCH_BYTES = 16 * TWO20
 
 
 class RmapMaker(object):
@@ -78,8 +85,6 @@ class RmapMaker(object):
             tom = getattr(self.sources[0], 'temporal_occurrence_model',
                           PoissonTOM(self.cmaker.investigation_time))
         self.cmaker.tom = self.tom = tom
-        M, G = len(self.cmaker.imtls), len(self.cmaker.gsims)
-        self.maxsize = 8 * TWO20 // (M*G)  # crucial for a fast get_mean_stds
 
     def count_bytes(self, ctxs):
         # # usuful for debugging memory issues
@@ -126,7 +131,7 @@ class RmapMaker(object):
         # sources with the same ID
         cm = self.cmaker
         allctxs = []
-        ctxlen = 0
+        nbytes = 0
         source_nctxs = []
         t0 = time.time()
         sids = self.srcfilter.sitecol.sids
@@ -137,14 +142,14 @@ class RmapMaker(object):
         for src in self.sources:
             nctxs = 0
             for ctx in self.gen_ctxs(src):
-                ctxlen += len(ctx)
+                nbytes += ctx.nbytes
                 nctxs += len(ctx)
                 allctxs.append(ctx)
-                if ctxlen > self.maxsize:
+                if nbytes > MAX_BATCH_BYTES:
                     ctxt = concat(allctxs)  # at most a few dozens of MB
                     cm.update(pnemap, ctxt)
                     allctxs.clear()
-                    ctxlen = 0
+                    nbytes = 0
             source_nctxs.append(nctxs)
         if allctxs:
             # all sources have the same tom by construction
@@ -414,7 +419,7 @@ def _process_sources(rmaker, mag_ratios, pnemaps, rups, ratios):
     cm = rmaker.cmaker
     tspan = rmaker.tom.time_span
     nctxs = []
-    chunk, sidxs, nrows = [], [], 0
+    chunk, sidxs, nbytes = [], [], 0
     rmaker.rupdata = []  # used by gen_ctxs with few sites
     for s, src in enumerate(rmaker.sources):
         ctxs = list(rmaker.gen_ctxs(src))
@@ -426,10 +431,10 @@ def _process_sources(rmaker, mag_ratios, pnemaps, rups, ratios):
         for ctx in ctxs:
             chunk.append(ctx)
             sidxs.append(numpy.full(len(ctx), s))
-            nrows += len(ctx)
-        if nrows > rmaker.maxsize:
+            nbytes += ctx.nbytes
+        if nbytes > MAX_BATCH_BYTES:
             update_variants(cm, pnemaps, mag_ratios, tspan, chunk, sidxs)
-            chunk, sidxs, nrows = [], [], 0
+            chunk, sidxs, nbytes = [], [], 0
     if chunk:
         update_variants(cm, pnemaps, mag_ratios, tspan, chunk, sidxs)
     return nctxs
@@ -449,15 +454,21 @@ def _update_poisson(cm, pnemaps, mag_factors, ctxt, si, itime):
     # mag_factors[v, s]
     pmap = pnemaps[0]
     N, L, G = pmap.array.shape
-    contribs = numpy.zeros((N, L, len(mag_factors[0]), G))  # N, L, S, G
+    with cm.upd_mon:
+        contribs = numpy.zeros((N, L, len(mag_factors[0]), G))  # N, L, S, G
+    # NB: the monitor is not entered while cm._gen_poes computes the PoEs,
+    # since it has its own monitors, otherwise their time would be counted
+    # twice; see update_variants
     for poes, _, _, _, slc in cm._gen_poes(ctxt):
-        c = ctxt[slc]
-        sidxs = pmap.sidx[c.sids]
-        # NB: the rows of the same source and site are summed by add.at
-        contrib = poes.astype(F64) * (c.occurrence_rate * itime)[:, None, None]
-        numpy.add.at(contribs, (sidxs, slice(None), si[slc]), contrib)
-    for v, pnemap in enumerate(pnemaps):
-        pnemap.array += mag_factors[v] @ contribs
+        with cm.upd_mon:
+            c = ctxt[slc]
+            sidxs = pmap.sidx[c.sids]
+            # NB: the rows of the same source and site are summed by add.at
+            contrib = poes * (c.occurrence_rate * itime)[:, None, None]
+            numpy.add.at(contribs, (sidxs, slice(None), si[slc]), contrib)
+    with cm.upd_mon:
+        for v, pnemap in enumerate(pnemaps):
+            pnemap.array += mag_factors[v] @ contribs
 
 
 def update_variants(cm, pnemaps, mag_ratios, tspan, ctxs, sidxs):
@@ -491,9 +502,13 @@ def update_variants(cm, pnemaps, mag_ratios, tspan, ctxs, sidxs):
         linear = pnemaps[0].rates and not any(
             len(probs) for probs in ctx.probs_occur)
         S = len(mag_ratios[0])
-        for mag, start, count in zip(umags, starts, counts):
-            ctxt = ctx[start:start+count]
-            si = sidx[start:start+count]
+    # NB: the monitor is entered only around the updates, not around the
+    # loops over cm._gen_poes, since the PoEs are computed there with their
+    # own monitors (gmf_mon, poe_mon) and the time would be counted twice
+    for mag, start, count in zip(umags, starts, counts):
+        ctxt = ctx[start:start+count]
+        si = sidx[start:start+count]
+        with cm.upd_mon:
             # mag_factors is an array of shape (V, S) for the magnitude mag:
             # mag_factors[v, s] is the rate ratio of the source s in the
             # variant v
@@ -507,16 +522,16 @@ def update_variants(cm, pnemaps, mag_ratios, tspan, ctxs, sidxs):
             nvariants = (mag_factors > 0).sum(axis=0)
             nctxs = numpy.bincount(si, minlength=S)  # contexts per source
             cm.cfactor[3] += nvariants @ nctxs - count
-            if linear and S * pnemaps[0].array.size <= MAX_LINEAR:
-                _update_poisson(cm, pnemaps, mag_factors, ctxt, si, itime)
-                continue
-            for poes, _, _, _, slc in cm._gen_poes(ctxt):
+        if linear and S * pnemaps[0].array.size <= MAX_LINEAR:
+            _update_poisson(cm, pnemaps, mag_factors, ctxt, si, itime)
+            continue
+        for poes, _, _, _, slc in cm._gen_poes(ctxt):
+            with cm.upd_mon:
                 c = ctxt[slc]
                 # read the record fields once for all the variants
                 sids = c.sids
                 probs_occur = c.probs_occur
                 occ_rate = c.occurrence_rate
-                poes = poes.astype(F64)
                 for v, pnemap in enumerate(pnemaps):
                     rates_v = occ_rate * mag_factors[v, si[slc]]
                     pnemap._update_indep_arrays(poes, rates_v, probs_occur,
@@ -643,7 +658,8 @@ class ContextMakerSequence(collections.abc.Sequence):
             mag = ctxt.mag[0]  # ctxt contains a single magnitude
             for smr, magrate in enumerate(magrates):
                 orate = ctxt.occurrence_rate / magrates[0][mag] * magrate[mag]
-                pmaps[smr].update_indep(poes, ctxt, tom.time_span, orate)
+                with cmaker.upd_mon:
+                    pmaps[smr].update_indep(poes, ctxt, tom.time_span, orate)
         return [pmap.to_rates() for pmap in pmaps]
 
     def combine_rates(self, rmap):

@@ -41,6 +41,7 @@ import shutil
 import secrets
 import getpass
 import tempfile
+import tomllib
 import argparse
 import platform
 import subprocess
@@ -219,12 +220,6 @@ TimeoutStopSec=10
 [Install]
 WantedBy=multi-user.target
 """
-PLATFORM = {
-    "linux": ("linux64",),  # from sys.platform to requirements.txt
-    "darwin": ("macos",),
-    "win32": ("win64",),
-}
-
 # Keep this list in sync with openquake/server/postinstall.py. The installer
 # must also work when downloaded on its own, before openquake is installed,
 # so it can not import the object from openquake/server/postinstall.py
@@ -237,10 +232,12 @@ STANDALONE_APP_INFO = [
     {"pkg": "oq-platform-taxonomy", "name": "openquakeplatform_taxonomy",
      "ver": "~=1.2.1"},
     {"pkg": "django-gem-taxonomy", "name": "django_gem_taxonomy",
-     "ver": "~=1.5.1"}]
-WHEELHOUSE_URL = "https://wheelhouse.openquake.org/unified/"
-URL_STANDALONE = "https://wheelhouse.openquake.org/py/standalone/post-inst/"
+     "ver": "~=1.5.1"},
+]
+# WARNING: don't touch the "]" alone just above: it is used by oq-builder:..build.sh
+#          script to identify the end of STANDALONE_APP_INFO
 
+GEM_WHEELS_URL = "https://wheelhouse.openquake.org/gem261118/"
 
 def install_standalone(pycmd, apps=STANDALONE_APP_INFO):
     """Install the optional Django applications using the target Python."""
@@ -251,8 +248,7 @@ def install_standalone(pycmd, apps=STANDALONE_APP_INFO):
             subprocess.check_call(
                 [pycmd, "-m", "pip", "install",
                  "--no-index", "--no-cache-dir",
-                 "--find-links", WHEELHOUSE_URL,
-                 "--find-links", URL_STANDALONE,
+                 "--find-links", GEM_WHEELS_URL,
                  app["pkg"] + app["ver"]])
             subprocess.check_call([pycmd, "-m", "pip", "check"])
         except subprocess.CalledProcessError:
@@ -300,25 +296,29 @@ def ensure(pip=None, pyvenv=None):
                 f"you are using the system Python {sys.executable})")
 
 
-def get_requirements_branch(version, inst, from_fork):
+def latest_pypi_version():
     """
-    Convert "version" into a branch name
+    Version of the latest stable release on pypi, i.e. '3.24.1'
     """
-    # in actions triggered by forks we want requirements to be taken from
-    # master
+    with urlopen("https://pypi.org/pypi/openquake.engine/json") as resp:
+        content = resp.read()
+    return json.loads(content)["info"]["version"]
+
+
+# the first version installed from the sources with pyproject.toml
+MIN_VERSION = (3, 27)
+
+
+def source_ref(version, from_fork):
+    """
+    Convert "version" into the git reference (branch or tag) of the sources
+    """
+    # in actions triggered by forks we want the sources of master
     if from_fork:
         return "master"
-    # in cases such as 'install.py user', for instance while running tests from
-    # another gem repository, we need requirements to be read from the latest
-    # stable version unless differently specified.
+    # with no version we install the latest stable release
     if version is None:
-        if inst in (devel, devel_server):
-            return "master"
-        # retrieve the tag name of the current stable version
-        with urlopen("https://pypi.org/pypi/openquake.engine/json") as resp:
-            content = resp.read()
-        version = json.loads(content)["info"]["version"]  # i.e. '3.24.1'
-        return f"v{version}"
+        return f"v{latest_pypi_version()}"
     mo = re.match(r"(\d+\.\d+)+", version)
     if mo:
         return "engine-" + mo.group(0)
@@ -392,11 +392,59 @@ def check_packages(inst):
                  f"{os.readlink(inst.OQ)}; please remove it")
 
 
+def parse_extras(extras):
+    """
+    Convert "impact,aelo" into the list ['impact', 'aelo']
+    """
+    return [name.strip() for name in extras.split(",") if name.strip()]
+
+
+def check_extras(inst, extras):
+    """
+    The optional dependencies can be installed only for devel installs, and
+    they must be listed in the optional-dependencies of pyproject.toml
+    """
+    names = parse_extras(extras)
+    if not names:
+        return
+    if inst not in (devel, devel_server):
+        sys.exit("Error: --extras is supported only for devel installs")
+    with open(os.path.join(CDIR, "pyproject.toml"), "rb") as f:
+        known = tomllib.load(f)["project"]["optional-dependencies"]
+    unknown = [name for name in names if name not in known]
+    if unknown:
+        sys.exit(f"Error: unknown extras {unknown}; the available ones are "
+                 f"{sorted(known)}")
+
+
+def check_version(inst, version):
+    """
+    Refuse the versions older than 3.27: this installer takes the sources
+    and reads the dependencies from pyproject.toml, which is available only
+    from 3.27 on
+    """
+    if inst in (devel, devel_server):
+        return
+    if version is None:  # the latest stable release on pypi
+        version = latest_pypi_version()
+    mo = re.match(r"(?:engine-|v)?(\d+)\.(\d+)", version)
+    if mo is None:  # a branch name: nothing to check
+        return
+    if (int(mo.group(1)), int(mo.group(2))) < MIN_VERSION:
+        sys.exit(f"Error: version {version} cannot be installed with this "
+                 "installer, which supports only the versions 3.27 and "
+                 "later (or a branch). Please install it with the "
+                 "install.py of that version, or use version=engine-3.27 "
+                 "or a later one.")
+
+
 def before_checks(inst, args, usage):
     """
     Checks to perform before the installation
     """
     check_venv(inst, args, usage)
+    check_version(inst, args.version)
+    check_extras(inst, args.extras)
     check_packages(inst)
 
 
@@ -433,19 +481,6 @@ def fix_version(commit, venv):
             lines.append(line)
     with open(fname, "w") as f:
         f.write("".join(lines))
-
-
-def normalize_version(version):
-    """
-    Convert a user-supplied --version argument into a pip-compatible
-    version specifier.
-    """
-    if version.count('.') == 1:
-        # e.g. "3.23" -> latest patch in that series, expands to >=3.23.0,<3.24
-        return f"~={version}.0"
-    else:
-        # e.g. "3.23.4" -> exact match
-        return f"=={version}"
 
 
 def create_openquake_user(inst):
@@ -493,38 +528,6 @@ def upgrade_pip(pycmd, noupgrade):
             + ["pip", "wheel", "urllib3"])
 
 
-def requirements_url(inst, version, from_fork):
-    """
-    Build the URL of the requirements file for the current platform.
-    """
-    branch = get_requirements_branch(version, inst, from_fork)
-    if sys.platform == "darwin":
-        mac = "_" + platform.machine()  # x86_64 or arm64
-    else:
-        mac = ""
-    if inst in (devel, devel_server):
-        # use local requirements file for devel installs
-        req_pre = CDIR
-    else:
-        # use github for user and server installs
-        req_pre = f'https://raw.githubusercontent.com/gem/oq-engine/{branch}/'
-    platform_ = PLATFORM[sys.platform][0]
-    return (f"{req_pre}/requirements-py{PYVER[0]}{PYVER[1]}-"
-            f"{platform_}{mac}.txt")
-
-
-def install_requirements(inst, pycmd, version, from_fork):
-    """
-    Install the requirements file.
-    """
-    req = requirements_url(inst, version, from_fork)
-    subprocess.check_call(
-        [pycmd, "-m", "pip", "install", "--force-reinstall",
-         "--trusted-host", "wheelhouse.openquake.org",
-         "--trusted-host", "raw.githubusercontent.com", "-r", req])
-    subprocess.check_call([pycmd, "-m", "pip", "check"])
-
-
 def git_zip_url(commit):
     """
     URL of the zip archive of the engine at the given commit.
@@ -532,33 +535,39 @@ def git_zip_url(commit):
     return f"https://github.com/gem/oq-engine/archive/{commit}.zip"
 
 
-def install_engine(inst, pycmd, version, noupgrade):
+def install_sources(inst, pycmd, version, from_fork, upgrade):
     """
-    Install the engine itself, from the local repo, from pypi or from a
-    github branch.
+    Install the engine from the sources of a github branch or tag. The
+    dependencies are resolved from pyproject.toml, taking only the binary
+    wheels of the GEM wheelhouse.
+    """
+    commit = latest_commit(source_ref(version, from_fork))
+    print("Installing commit", commit)
+    index = ["--no-index", "--no-cache-dir",
+             "--find-links", GEM_WHEELS_URL]
+    with tempfile.TemporaryDirectory() as tmp:
+        custom_env = os.environ.copy()
+        custom_env["TMPDIR"] = tmp  # Linux/macOS
+        custom_env["TEMP"] = tmp    # Windows
+        subprocess.check_call(
+            [pycmd, "-m", "pip", "install"] + upgrade + index
+            + [git_zip_url(commit), "--no-clean"], env=custom_env)
+    fix_version(commit, inst.VENV)
+
+
+def install_engine(inst, pycmd, version, from_fork, noupgrade, extras):
+    """
+    Install the engine itself, from the local repo or from the sources of a
+    github branch or tag.
     """
     upgrade = [] if noupgrade else ["--upgrade"]
     if inst in (devel, devel_server):  # install from the local repo
-        subprocess.check_call([pycmd, "-m", "pip", "install", "-e", CDIR])
-    elif version is None:  # install the stable version
+        names = ",".join(["test"] + parse_extras(extras))
         subprocess.check_call(
-            [pycmd, "-m", "pip", "install"] + upgrade
-            + ["openquake.engine"])
-    elif re.match(r"\d+(\.\d+)+", version):  # install an official version
-        subprocess.check_call(
-            [pycmd, "-m", "pip", "install"] + upgrade
-            + [f"openquake.engine{normalize_version(version)}"])
-    else:  # install a branch from github (only for user or server)
-        commit = latest_commit(version)
-        print("Installing commit", commit)
-        with tempfile.TemporaryDirectory() as tmp:
-            custom_env = os.environ.copy()
-            custom_env["TMPDIR"] = tmp  # Linux/macOS
-            custom_env["TEMP"] = tmp    # Windows
-            subprocess.check_call(
-                [pycmd, "-m", "pip", "install"] + upgrade
-                + [git_zip_url(commit), "--no-clean"], env=custom_env)
-        fix_version(commit, inst.VENV)
+            [pycmd, "-m", "pip", "install", "--no-index", "--no-cache-dir",
+             "--find-links", GEM_WHEELS_URL, "-e", f"{CDIR}[{names}]"])
+    else:
+        install_sources(inst, pycmd, version, from_fork, upgrade)
     subprocess.check_call([pycmd, "-m", "pip", "check"])
 
 
@@ -692,7 +701,7 @@ def success_message(inst, oqreal):
     print("The engine was installed successfully.\n" + msg)
 
 
-def install(inst, version, from_fork, noupgrade):
+def install(inst, version, from_fork, noupgrade, extras):
     """
     Install the engine in one of the four possible modes
     """
@@ -714,8 +723,8 @@ def install(inst, version, from_fork, noupgrade):
     pycmd = python_exe(inst)
 
     upgrade_pip(pycmd, noupgrade)
-    install_requirements(inst, pycmd, version, from_fork)
-    install_engine(inst, pycmd, version, noupgrade)
+    install_engine(inst, pycmd, version, from_fork, noupgrade,
+                   extras)
 
     errors = install_standalone(pycmd)
 
@@ -781,6 +790,10 @@ if __name__ == "__main__":
                         help="disinstall the engine")
     parser.add_argument("--version",
                         help="version to install (default stable)")
+    parser.add_argument(
+        "--extras", default="",
+        help="comma-separated optional dependencies to install, "
+        "e.g. impact,aelo (devel installs only)")
     # NOTE: This flag should be set when installing the engine from an action
     #       triggered by a fork
     parser.add_argument(
@@ -796,7 +809,7 @@ if __name__ == "__main__":
             remove(inst)
         else:
             errors = install(inst, args.version, args.from_fork,
-                             args.noupgrade)
+                             args.noupgrade, args.extras)
             if errors:
                 # NB: even if one of the tools is missing, the engine will work
                 sys.exit('\n'.join(errors))

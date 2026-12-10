@@ -25,16 +25,11 @@ not cover.
 """
 import os
 import sys
+import fnmatch
 import pathlib
-import logging
 import subprocess
 import textwrap
 import unittest
-
-try:
-    from setuptools._distutils.filelist import FileList
-except ImportError:  # pragma: no cover
-    from distutils.filelist import FileList
 
 # repo root (the folder containing MANIFEST.in)
 ROOT = pathlib.Path(__file__).parents[3]
@@ -75,6 +70,28 @@ _IMPORTER = textwrap.dedent('''\
 ''')
 
 
+def _apply(included, allfiles, cmd, *args):
+    """
+    :returns: the set of files after applying one MANIFEST.in directive;
+    only the directives used in MANIFEST.in are supported
+    """
+    if cmd == 'include':
+        hits = {f for f in allfiles
+                if any(fnmatch.fnmatchcase(f, p) for p in args)}
+        return included | hits
+    prefix = os.path.normpath(args[0]) + os.sep  # normalize manifest paths
+    if cmd == 'graft':
+        return included | {f for f in allfiles if f.startswith(prefix)}
+    if cmd in ('recursive-include', 'recursive-exclude'):
+        hits = {f for f in allfiles if f.startswith(prefix) and
+                any(fnmatch.fnmatchcase(os.path.basename(f), p)
+                    for p in args[1:])}
+        if cmd == 'recursive-include':
+            return included | hits
+        return included - hits
+    raise ValueError('unsupported MANIFEST.in directive: %s' % cmd)
+
+
 def _manifest_files():
     """
     :returns: the set of repo-relative paths that MANIFEST.in includes
@@ -86,18 +103,13 @@ def _manifest_files():
         for fname in filenames:
             allfiles.append(
                 os.path.relpath(os.path.join(dirpath, fname), ROOT))
-    filelist = FileList()
-    filelist.set_allfiles(allfiles)
-    logging.disable(logging.WARNING)  # FileList warns about empty patterns
-    try:
-        with open(ROOT / 'MANIFEST.in') as f:
-            for line in f:
-                line = line.split('#')[0].strip()
-                if line:
-                    filelist.process_template_line(line)
-    finally:
-        logging.disable(logging.NOTSET)
-    return set(filelist.files)
+    included = set()
+    with open(ROOT / 'MANIFEST.in') as f:
+        for line in f:
+            words = line.split('#')[0].split()  # strip comments
+            if words:  # directives are applied in order, as in sdist
+                included = _apply(included, allfiles, *words)
+    return included
 
 
 def _imported_data_files():

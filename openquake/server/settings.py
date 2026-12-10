@@ -36,13 +36,15 @@ from openquake.server.utils import get_or_create_django_secret_key
 STANDALONE_APP_NAME_MAP = {}
 
 try:
-    from openquakeplatform.settings import STANDALONE, STANDALONE_APPS
+    from openquakeplatform.settings import (  # optional-dep (do not remove)
+        STANDALONE, STANDALONE_APPS)
 except ImportError:
     STANDALONE = False
     STANDALONE_APPS = ()
 
 try:
-    from openquakeplatform.settings import INSTALLED_APPS as OQP_INSTALLED_APPS
+    from openquakeplatform.settings import (  # optional-dep (do not remove)
+        INSTALLED_APPS as OQP_INSTALLED_APPS)
 except ImportError:
     OQP_INSTALLED_APPS = []
 
@@ -53,7 +55,7 @@ WEBUI_USER = 'openquake'
 TEST = ('test' in sys.argv or any('pytest' in arg for arg in sys.argv)
         or os.environ.get('GITHUB_ACTIONS') or os.environ.get('OQ_TEST'))
 
-INSTALLED_APPS = ('openquake.server.db',)
+INSTALLED_APPS = ()
 
 OQSERVER_ROOT = os.path.dirname(__file__)
 
@@ -473,6 +475,13 @@ if LOCKDOWN:
     else:
         EMAIL_HOST_USER = EMAIL_HOST_USER or 'noreply@openquake.org'
         EMAIL_SUPPORT = EMAIL_SUPPORT or 'support@openquake.org'
+    try:
+        # it is defined if it was specified in local_settings.py; otherwise
+        # send the password reset emails from the same address as the other
+        # emails, instead of Django's default 'webmaster@localhost'
+        DEFAULT_FROM_EMAIL  # noqa
+    except NameError:
+        DEFAULT_FROM_EMAIL = EMAIL_HOST_USER
 
     # NOTE: the following variables are needed to send pasword reset emails
     #       using the createnormaluser Django command.

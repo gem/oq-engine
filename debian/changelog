@@ -1,3 +1,37 @@
+  [Michele Simionato]
+  * Better task distribution in classical calculations with GMPEs sharing
+    a central computation, like the CEUS model of USA: in the weights of
+    the sources the other GMPEs sharing it count as 1/4 of a GMPE
+  * Faster classical calculations with the NGA East GMPEs of the CEUS
+    model of USA: the branches share the computation of the standard
+    deviations and of the Vs30 terms, and the cache of the GMPE tables
+    holds all the combinations of GMPEs, magnitudes and IMTs
+  * Faster classical calculations with many GMPEs: the contexts are passed
+    to the GMPEs in batches of 16 MB, and the GMPEs are called on chunks
+    with at most 64 MB of mean_stds
+  * Signed the zmq messages in zmq with a key derived from the authkey
+    in openquake.cfg for zmq clusters or from $OQ_DATADIR/zmq.key for
+    slurm clusters
+  * Fixed the investigation time counted twice in the occurrence rates
+    of multi-fault sources with infer_occur_rates = true
+
+  [Yen-Shin Chen]
+  * Added the distributed fault displacement model of Takao et al. (2016)
+    as Takao2016SecondaryFD in probabilistic fault displacement (PFD)
+
+  [Michele Simionato]
+  * Better load balancing of the classical calculator: the tasks submitted
+    after the first ones are split by sites in subtasks when slow, i.e.
+    when a quarter of the sites takes more than split_time (now 60 s by
+    default), and the arrays of rates are stored by the tasks, not by
+    the master
+
+  [Michele Simionato]
+  * Faster computation of the PoEs: the curves are interpolated from
+    tables, with an absolute error below 1e-5 for truncation levels >= 3.5
+  * Faster aggregation of the rates in the master in classical calculations
+    with many sites (10x faster RateMap.__iadd__)
+
   [Christopher Brooks]
   * Fixed volcanic path tracing unit issues (mixing decimal degrees and km
     and non-rigorous boundary conditions) in bahrampouriEtAl2021. Added some
@@ -9,11 +43,13 @@
     term.
 
   [Michele Simionato]
+  * Support mixed supported Vs30 values in SiMidorikawa1999
   * Fix MacedoEtAl2019 handling of unavailable base sigma components
   * Fix SgobbaEtAl2020 cluster selection for mixed rupture batches
   * Datastore context managers now close the file on exit, including
     failed exports. Use borrow() when borrowing a datastore.
   * Reject unsupported class C at Vs30 = 180 m/s in TusaLanger2016
+  * Correct Docker environment variable names and configuration examples.
   * Fixed the extraction of `losses_by_site` in rupture-based impact
     calculations, where the sites with assets are a subset of the grid
   * A child calculation can use sites different from the sites of the

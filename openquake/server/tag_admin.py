@@ -20,7 +20,7 @@ from django.contrib import admin, messages
 from django.db import IntegrityError, transaction
 from django.apps import apps
 from django.db.models import Q
-from openquake.server.db.tag_site import tag_admin_site
+from openquake.server.tag_site import tag_admin_site
 
 
 def get_models():
@@ -29,9 +29,9 @@ def get_models():
     Returns (Job, Tag, JobTag).
     """
     try:
-        Job = apps.get_model("db", "Job")
-        Tag = apps.get_model("db", "Tag")
-        JobTag = apps.get_model("db", "JobTag")
+        Job = apps.get_model("webui", "Job")
+        Tag = apps.get_model("webui", "Tag")
+        JobTag = apps.get_model("webui", "JobTag")
         return Job, Tag, JobTag
     except (LookupError, Exception):
         return None, None, None
@@ -84,7 +84,7 @@ if Job and JobTag and Tag:
         job_display.short_description = "Job"
 
         def tag_display(self, obj):
-            return str(obj.obg)
+            return str(obj.tag)
         tag_display.short_description = "Tag"
 
         def get_search_results(self, request, queryset, search_term):
