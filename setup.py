@@ -74,7 +74,7 @@ install_requires = [
     'shapely >=1.7',
     'docutils >=0.11',
     'decorator >=4.3',
-    'django >=4.2, <5',
+    'django >=5.2.20, <5.3',
     'matplotlib',
     'requests >=2.20',
     'toml >=0.10.2',
