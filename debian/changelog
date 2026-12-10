@@ -1,3 +1,10 @@
+  [Christopher Brooks]
+  * Fixed ParkerEtAl2020 basin term mixing metres and kilometres for
+    z2pt5: the reference depth now matches ctx.z2pt5 (km) so the
+    log-difference and the M9 >= 6 km threshold operate consistently.
+    Regenerated the 10 basin-variant Parker reference CSVs and updated
+    the US23 / basin-inference snapshots
+
   [Michele Simionato]
   * Signed the zmq messages in zmq with a key derived from the authkey
     in openquake.cfg for zmq clusters or from $OQ_DATADIR/zmq.key for
