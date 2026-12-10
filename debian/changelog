@@ -1,5 +1,6 @@
   [Michele Simionato]
-  * Fixed minor bugs not affecting the mosaic models
+  * Fixed minor bugs not affecting the mosaic models in Zhang_Zhao2005SInter,
+    Zhang_Zhao2005SSlab, Zhang_Zhao2005Crust and YoudEtAl2002
   * Faster nonlinear site amplification of Atkinson and Boore (2006, 2008),
     used by the NRCan15 site term and other GMPEs, computed without masks
   * Support gridded and kite characteristic fault surfaces in
