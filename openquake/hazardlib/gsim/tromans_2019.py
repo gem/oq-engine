@@ -291,11 +291,11 @@ class TromansEtAl2019(GMPE):
         for m, imt in enumerate(imts):
             # Apply sigma_mu epsilon factor
             if self.sigma_mu_epsilon:
-                mean += (self.sigma_mu_epsilon *
-                         get_alatik_youngs_sigma_mu(ctx.mag, ctx.rake, imt))
+                mean[m] += (self.sigma_mu_epsilon *
+                            get_alatik_youngs_sigma_mu(ctx.mag, ctx.rake, imt))
             # Apply vs-kappa correction
             if self.vskappa:
-                mean += self.vskappa[imt]["vskappa"]
+                mean[m] += self.vskappa[imt]["vskappa"]
             # Get stddevs
             sig[m], tau[m], phi[m] = get_stddevs(
                 self.branch, self.phi_ds2s, self.homoskedastic_sigma,

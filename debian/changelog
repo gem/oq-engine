@@ -1,3 +1,8 @@
+  [Christopher Brooks]
+  * Fixed TromansEtAl2019 applying each IMT's sigma_mu and vs-kappa
+    shifts to every row of the mean array instead of to the current IMT
+    row only, so with multiple IMTs each row accumulated every shift
+
   [Michele Simionato]
   * Signed the zmq messages in zmq with a key derived from the authkey
     in openquake.cfg for zmq clusters or from $OQ_DATADIR/zmq.key for
