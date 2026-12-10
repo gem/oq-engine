@@ -234,11 +234,14 @@ def compute_central(gsim, ctx, imts, mean_stds):
                 ', '.join('%g' % f for f in missing),
                 ', '.join('%g' % f for f in gsim.freqs)))
 
-    # Decode custom_site_id per row and reject any unknown ones
-    csids = np.array([s.decode('utf-8').strip('\x00')
-                      if isinstance(s, (bytes, bytearray))
-                      else str(s).strip('\x00')
-                      for s in ctx.custom_site_id])
+    # Decode custom_site_id once for each distinct value, since the rows
+    # of the context share the sites, and reject any unknown ones
+    uniq, inv = np.unique(ctx.custom_site_id, return_inverse=True)
+    decoded = np.array([s.decode('utf-8').strip('\x00')
+                        if isinstance(s, (bytes, bytearray))
+                        else str(s).strip('\x00')
+                        for s in uniq])
+    csids = decoded[inv]
     unknown = sorted(set(csids) - set(gsim.sites))
     if unknown:
         raise ValueError(
