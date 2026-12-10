@@ -16,6 +16,8 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with OpenQuake. If not, see <http://www.gnu.org/licenses/>.
 
+from types import SimpleNamespace
+
 import numpy
 import pytest
 from openquake.baselib.performance import Monitor
@@ -58,3 +60,44 @@ def test_empty_hazard_chunk(tmp_path, fastmean):
                 result['hcurves-stats'][0].array[:, 0],
                 -numpy.expm1(-getter.array[:, :, 0]), rtol=1E-6)
         assert empty.sid2idx == {}
+
+
+# Regression test for the mean hazard curve from postclassical when a PoE
+# saturates to 1.0, which happens for integrated rates above ~37.4 (then
+# 1 - exp(-r) is 1.0 in floating point). Realization 1 (weight 0.01) has
+# rate 50 at PGA=0.1, which saturates, and rate 1 at PGA=0.2; realization
+# 2 (weight 0.99) has zero rates. With use_rates the mean is computed
+# directly from the rates: 0.39 at PGA=0.1. A round trip through PoEs
+# (PoE -> rate -> mean -> PoE) would turn the saturated PoE into rate 100
+# and give 0.63 there. Without use_rates the PoEs are averaged: 0.01 at
+# PGA=0.1. The two averages differ, and the gap grows with the rates.
+# Rate space must not be used with amplification, which acts on PoEs. The
+# poes[0, 0] == 1. assertion checks that the saturation is reached, so the
+# test cannot pass without exercising it. The realization curves must match
+# get_hcurve.
+@pytest.mark.parametrize('use_rates', [False, True])
+def test_postclassical_mean_rates_vs_poes(use_rates):
+    oq = OqParam(calculation_mode='classical',
+                 intensity_measure_types_and_levels='{"PGA": [.1, .2]}',
+                 investigation_time='50', mean='true',
+                 use_rates=str(use_rates).lower(),
+                 inputs={'job_ini': '<in-memory>'})
+    getter = getters.MapGetter([], 0, [numpy.uint32([0]), numpy.uint32([1])],
+                               numpy.uint32([0]), 2, oq)
+    getter.init()[0] = [[50., 0.], [1., 0.]]
+    weights = numpy.array([[.01], [.99]])
+    getter.wgets = [SimpleNamespace(weights=weights)]
+    rates = getter.get_rates(0)
+    poes = getter.get_hcurve(0)
+    assert poes[0, 0] == 1.
+    numpy.testing.assert_array_equal(rates, [[50., 0.], [1., 0.]])
+    result = classical.postclassical(
+        getter, oq.hazard_stats(), True, None, Monitor())
+    if use_rates:
+        expected = -numpy.expm1(-(rates @ weights[:, 0]))
+    else:
+        expected = poes @ weights[:, 0]
+    numpy.testing.assert_allclose(
+        result['hcurves-stats'][0].array[0, 0], expected, rtol=1E-6)
+    numpy.testing.assert_allclose(
+        result['hcurves-rlzs'][0].array[0, 0], poes[:, 0], rtol=1E-6)

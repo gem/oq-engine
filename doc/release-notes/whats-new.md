@@ -232,7 +232,11 @@ model. Thanks to Mathieu Primeau for reporting the issue.
 Moreover, IMT-dependent logic-tree weights are now used correctly when computing
 hazard-curve statistics.
 
-We improved the precision for small rates when computing the mean curves.
+Mean curves computed with `use_rates` are now correct when a probability of
+exceedance rounds to 1.0, which happens for integrated rates above about 37,
+and when rates are below 1E-12. The engine used to convert the probabilities
+to rates and back, which turned such rates into 100 or into zero. The mean
+is now computed directly from the rates.
 
 Atomic groups are computed for every site label, and disaggregation
 retains ruptures from all groups. Those bugs affected the USA and
