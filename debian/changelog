@@ -1,4 +1,11 @@
   [Christopher Brooks]
+  * Fixed ChaoEtAl2020 finite-fault term h = 10 * exp(C4 * max(0, Mw -
+    Mc)) applied only to subduction interface events; now also applied
+    to subduction intraslab (C4 = 0.2) per Eq. 20 of Chao et al. (2020)
+  * Fixed GmpeIndirectAvgSA allocating uninitialised buffers (np.empty
+    -> np.zeros) and ChaoEtAl2020SInter accumulating into them
+  * Fixed AkkarCorrelationModel.get_correlation inverting the slope in
+    the linear interpolation between tabulated periods
   * Fixed DowrickRhoades2005 site-class correction picking the thresholds
     from the first site's Vs30 and applying them to every site in a
     batch; the class is now selected per site from each site's own Vs30
