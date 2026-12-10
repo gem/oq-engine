@@ -37,7 +37,8 @@ from openquake.hazardlib.imt import PGA, SA
 from openquake.hazardlib.geo import Point
 from openquake.hazardlib.geo import Polygon
 from openquake.hazardlib.geo import Mesh
-from openquake.hazardlib.geo.geodetic import npoints_between, distance
+from openquake.hazardlib.geo.geodetic import (
+    npoints_between, geodetic_distance)
 
 
 LOG10 = np.log(10.0)
@@ -61,6 +62,8 @@ IMF = {1: (1. + 0.8 * 2.73) / 3.5,  # IMF 0.91
 # For non-ergodic path-effect adjustment
 FIXED_DEPTH = 0.
 N_POINTS = 100
+# paths processed together by get_rvolcs, to bound the memory used
+PATHS_PER_BLOCK = 10000
 
 get_magnitude_scaling_term = CallableDict()
 
@@ -516,6 +519,37 @@ def get_volc_zones(volc_polygons):
     return zone_pgn
 
 
+def _get_rvolc_block(lon, lat, clon, clat, volc_pgns):
+    # Discretize the lines of all the paths in the block at once, with
+    # shape (n_paths, N_POINTS): the .lon/.lat are the site lon/lat and
+    # the .clon/.clat the corresponding clst point to rup
+    dsct_lons, dsct_lats, _ = npoints_between(
+        lon, lat, FIXED_DEPTH, clon, clat, FIXED_DEPTH, N_POINTS)
+    # Distance between consecutive discretised points along each path, in
+    # double precision; the depths are equal, so the distance is horizontal
+    line_spacing = geodetic_distance(
+        dsct_lons[:, 0], dsct_lats[:, 0], dsct_lons[:, 1], dsct_lats[:, 1],
+        dtype=float)
+    lons = dsct_lons.ravel()
+    lats = dsct_lats.ravel()
+    # Sum distance traversed in all volcanic polygons for each path
+    total = np.zeros(len(lon))
+    for polygon in volc_pgns.values():
+        # only the points in a box around the zone can be inside it; the
+        # margin in degrees is large enough for the projection of the zone
+        close = ((lons >= polygon.lons.min() - 1.) &
+                 (lons <= polygon.lons.max() + 1.) &
+                 (lats >= polygon.lats.min() - 1.) &
+                 (lats <= polygon.lats.max() + 1.))
+        inside = np.zeros(len(lons), bool)
+        if close.any():
+            inside[close] = polygon.intersects(
+                Mesh(lons[close], lats[close]))
+        # dist traversed in zone = N points intersecting zone * spacing
+        total += inside.reshape(len(lon), N_POINTS).sum(axis=1) * line_spacing
+    return total
+
+
 def get_rvolcs(ctx, volc_pgns):
     """
     Get total distance per travel path through anelastically attenuating
@@ -530,31 +564,12 @@ def get_rvolcs(ctx, volc_pgns):
     """
     n_paths = len(ctx.lon)
     rvolc_per_path = np.zeros(n_paths)
-
-    for idx_path in range(n_paths):
-
-        # Discretize the line
-        dsct_line = npoints_between(
-            # .lon/.lat is the site lon/lat
-            ctx.lon[idx_path], ctx.lat[idx_path], FIXED_DEPTH,
-            # .clon/.clat is the corresponding clst point to rup
-            ctx.clon[idx_path], ctx.clat[idx_path], FIXED_DEPTH,
-            N_POINTS)
-
-        # Create mesh of discretized line
-        mesh = Mesh(dsct_line[0], dsct_line[1])
-
-        # Distance between consecutive discretised points along the path
-        line_spacing = distance(
-            mesh.lons[0], mesh.lats[0], FIXED_DEPTH,
-            mesh.lons[1], mesh.lats[1], FIXED_DEPTH)
-
-        # Sum distance traversed in all volcanic polygons for given path
-        total = 0.0
-        for polygon in volc_pgns.values():
-            # dist traversed in zone = N points intersecting zone * spacing
-            total += np.count_nonzero(polygon.intersects(mesh)) * line_spacing
-        rvolc_per_path[idx_path] = total
+    # The paths are processed in blocks, to bound the size of the meshes
+    for start in range(0, n_paths, PATHS_PER_BLOCK):
+        stop = start + PATHS_PER_BLOCK
+        rvolc_per_path[start:stop] = _get_rvolc_block(
+            ctx.lon[start:stop], ctx.lat[start:stop],
+            ctx.clon[start:stop], ctx.clat[start:stop], volc_pgns)
 
     # Apply min/max bounds as per Zhao et al. 2016
     mask = (rvolc_per_path > 0.0) & (rvolc_per_path <= 12.0)
