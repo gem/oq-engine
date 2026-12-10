@@ -24,6 +24,7 @@ import shutil
 import unittest
 import tempfile
 from openquake.hazardlib.nrml_to import convert_to
+from openquake.hazardlib import nrml
 from openquake.hazardlib.geo.packager import GeoPackager
 
 CD = pathlib.Path(__file__).parent
@@ -103,6 +104,28 @@ class TestCase(unittest.TestCase):
                 if '_X' in csvname and csvname.startswith(name):
                     self.assertEqual(read_rows(tmp / 'csv2' / csvname),
                                      read_rows(tmp / 'csv1' / csvname))
+
+    def test_mutex_roundtrip(self):
+        # Sources in different geometry layers must keep their weights.
+        tmp = pathlib.Path(self.tmpdir)
+        fixture = CD / 'data/sections/characteristic.xml'
+        source = tmp / 'mutex.xml'
+        source.write_text(fixture.read_text().replace(
+            'name="group1"', 'name="group1" src_interdep="mutex" '
+            'srcs_weights="0.1 0.2 0.3 0.4"'))
+        try:
+            convert_to('gpkg', [source], outdir=self.tmpdir)
+        except ImportError as exc:
+            raise unittest.SkipTest(str(exc))
+        output = tmp / 'restored.xml'
+        GeoPackager(str(tmp / 'mutex.gpkg')).to_nrml(str(output))
+        original = nrml.read(source).sourceModel[0]
+        restored = nrml.read(output).sourceModel[0]
+        self.assertEqual(
+            list(zip([node['id'] for node in restored],
+                     restored['srcs_weights'])),
+            list(zip([node['id'] for node in original],
+                     original['srcs_weights'])))
 
     def test_unsupported_raises(self):
         # a surface which cannot be converted is an error, not a skip

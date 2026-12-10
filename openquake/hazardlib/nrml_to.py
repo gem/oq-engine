@@ -234,7 +234,7 @@ def convert_to(fmt, fnames, chatty=False, *, outdir='.', geometry=''):
                         grp_trt = attrib['tectonicRegion']
                     except KeyError:
                         grp_trt = None
-                    for srcnode in srcgroup:
+                    for src_order, srcnode in enumerate(srcgroup):
                         try:
                             srcnode['groupname'] = srcgroup.attrib['name']
                         except KeyError:
@@ -251,6 +251,7 @@ def convert_to(fmt, fnames, chatty=False, *, outdir='.', geometry=''):
                         if grp_trt and not srcnode.get('tectonicRegion'):
                             srcnode['tectonicRegion'] = grp_trt
                         row = converter.convert_node(srcnode)
+                        row.src_order = src_order
                         appendrow(row, srcs, chatty, sections, s2i)
         if fmt == 'csv':
             convert_to_csv(name, srcs, srcmodel_attrib, srcgroups_attribs, outdir)

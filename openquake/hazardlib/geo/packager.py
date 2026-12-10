@@ -35,6 +35,8 @@ def geodict(row):
         if f not in ('geom', 'coords'):
             val = getattr(row, f)
             prop[f] = json.dumps(val) if isinstance(val, (list, dict)) else val
+    if hasattr(row, 'src_order'):
+        prop['src_order'] = row.src_order
     return {'geometry': {'type': row.geom.replace('3D ', ''),
                          'coordinates': row.coords},
             'properties': prop}
@@ -301,6 +303,8 @@ class GeoPackager(object):
         properties = [(f, fiona_type(getattr(row, f)))
                       for f in row.__class__.__annotations__
                       if f not in ('geom', 'coords')]
+        if hasattr(row, 'src_order'):
+            properties.append(('src_order', 'int'))
         schema = {'geometry': row.geom, 'properties': properties}
         with fiona.open(self.fname, 'w', 'GPKG', schema,
                         self.crs, 'utf8', layer=name) as f:
@@ -358,6 +362,10 @@ class GeoPackager(object):
                         groupname = ''
                     src_group_attrs = dic['properties']
                     src_group_attrs.pop('kind', None)
+                    weights = src_group_attrs.get('srcs_weights')
+                    if weights and weights.startswith('['):
+                        src_group_attrs['srcs_weights'] = ' '.join(
+                            str(w) for w in json.loads(weights))
                     src_groups_attrs[groupname] = src_group_attrs
             else:
                 try:
@@ -367,12 +375,17 @@ class GeoPackager(object):
                 node = geodic2node(dic)
                 if node is not None:
                     try:
-                        srcs_by_grp[groupname].append(node)
+                        srcs_by_grp[groupname].append(
+                            (dic['properties'].get('src_order'), node))
                     except KeyError:
-                        srcs_by_grp[groupname] = [node]
+                        srcs_by_grp[groupname] = [
+                            (dic['properties'].get('src_order'), node)]
         all_sgroups = []
         for src_group_name in srcs_by_grp:
-            src_group_nodes = srcs_by_grp[src_group_name]
+            ordered = srcs_by_grp[src_group_name]
+            if not any(order is None for order, node in ordered):
+                ordered.sort(key=lambda item: item[0])
+            src_group_nodes = [node for order, node in ordered]
             if src_group_name:
                 src_group_attrs = src_groups_attrs[src_group_name]
                 sgroup = Node(
