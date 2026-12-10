@@ -57,13 +57,13 @@ def _compute_magnitude_term(C, mag):
     return f_mag
 
 
-def _compute_distance_term(C, rhypo, mag):
+def _compute_distance_term(C, rrup, mag):
     """
     Returns the distance attenuation adding the equations for global and regional terms (eq 7. and 8.)
     """
     scale = C["Tetha4"] + 0.275 * (mag - C["M1"])
-    fdist = scale * np.log((rhypo**2 + 4.5**2)**0.5)
-    return fdist + C["Tetha5"] * rhypo
+    fdist = scale * np.log((rrup**2 + 4.5**2)**0.5)
+    return fdist + C["Tetha5"] * rrup
 
 
 def _compute_RVolc_term(C, rvolc):
@@ -129,8 +129,8 @@ class ArtetaEtAl2023_Vs30(GMPE):
     #: Required rupture parameters are only mag and hypo depth for ASCR model
     REQUIRES_RUPTURE_PARAMETERS = {'mag', 'hypo_depth'}
 
-    #: Required distance measures are hypocentral and volcanic for ASCR model
-    REQUIRES_DISTANCES = {'rhypo', 'rvolc'}
+    #: Required distance measures are rupture and volcanic for ASCR model
+    REQUIRES_DISTANCES = {'rrup', 'rvolc'}
 
     def compute(self, ctx: np.recarray, imts, mean, sig, tau, phi):
         """
@@ -148,7 +148,7 @@ class ArtetaEtAl2023_Vs30(GMPE):
             # Get full model
             mean[m] = (_compute_base_term(C) +
                        _compute_magnitude_term(C, ctx.mag) +
-                       _compute_distance_term(C, ctx.rhypo, ctx.mag) +
+                       _compute_distance_term(C, ctx.rrup, ctx.mag) +
                        _compute_site_term(C_SITE, ctx.vs30) +
                        _compute_RVolc_term(C, ctx.rvolc) +
                        _compute_Depth_term(C, ctx.hypo_depth))
@@ -260,8 +260,8 @@ class ArtetaEtAl2023(ArtetaEtAl2023_Vs30):
     #: Required rupture parameters are only mag and hypo depth for ASCR model
     REQUIRES_RUPTURE_PARAMETERS = {'mag', 'hypo_depth'}
 
-    #: Required distance measures are hypocentral and volcanic for ASCR model
-    REQUIRES_DISTANCES = {'rhypo', 'rvolc'}
+    #: Required distance measures are rupture and volcanic for ASCR model
+    REQUIRES_DISTANCES = {'rrup', 'rvolc'}
 
     def compute(self, ctx: np.recarray, imts, mean, sig, tau, phi):
         """
