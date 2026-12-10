@@ -76,6 +76,8 @@ def to_wkt(geom, coords):
     >>> to_wkt('3D MultiPolygon', [[[[1, 2, 3], [4, 5, 6]],
     ...        [[.1, .2, .3], [.4, .5, .6]]]])
     'MULTIPOLYGON Z(((1.00000 2.00000 3.00000, 4.00000 5.00000 6.00000), (0.10000 0.20000 0.30000, 0.40000 0.50000 0.60000)))'
+    >>> to_wkt('3D MultiPoint', [[1, 2, 3], [4, 5, 6]])
+    'MULTIPOINT Z(1.00000 2.00000 3.00000, 4.00000 5.00000 6.00000)'
     """
     if geom == 'Point':
         return 'POINT(%.5f %.5f)' % tuple(coords)
@@ -93,6 +95,8 @@ def to_wkt(geom, coords):
         return 'MULTILINESTRING Z(%s)' % multi_str(coords, 3)
     elif geom == '3D MultiPolygon':
         return 'MULTIPOLYGON Z((%s))' % multi_str(coords[0], 3)
+    elif geom == '3D MultiPoint':
+        return 'MULTIPOINT Z(%s)' % to_str(coords, 3)
     else:
         raise NotImplementedError(geom)
 
@@ -230,7 +234,7 @@ def convert_to(fmt, fnames, chatty=False, *, outdir='.', geometry=''):
                         grp_trt = attrib['tectonicRegion']
                     except KeyError:
                         grp_trt = None
-                    for srcnode in srcgroup:
+                    for src_order, srcnode in enumerate(srcgroup):
                         try:
                             srcnode['groupname'] = srcgroup.attrib['name']
                         except KeyError:
@@ -247,6 +251,7 @@ def convert_to(fmt, fnames, chatty=False, *, outdir='.', geometry=''):
                         if grp_trt and not srcnode.get('tectonicRegion'):
                             srcnode['tectonicRegion'] = grp_trt
                         row = converter.convert_node(srcnode)
+                        row.src_order = src_order
                         appendrow(row, srcs, chatty, sections, s2i)
         if fmt == 'csv':
             convert_to_csv(name, srcs, srcmodel_attrib, srcgroups_attribs, outdir)

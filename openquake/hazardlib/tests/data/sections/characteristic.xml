@@ -1,0 +1,104 @@
+<?xml version='1.0' encoding='utf-8'?>
+<nrml xmlns:gml="http://www.opengis.net/gml"
+      xmlns="http://openquake.org/xmlns/nrml/0.5">
+  <sourceModel name="Characteristic sources">
+    <sourceGroup name="group1" tectonicRegion="Active Shallow Crust">
+      <characteristicFaultSource id="LRF" name="Simple fault" tectonicRegion="Active Shallow Crust">
+        <incrementalMFD binWidth="0.1" minMag="5.5">
+          <occurRates>4.6e-5</occurRates>
+        </incrementalMFD>
+        <rake>90.0</rake>
+        <surface>
+          <simpleFaultGeometry>
+            <gml:LineString>
+              <gml:posList>
+                4.64198 44.51204
+                4.69428 44.54868
+              </gml:posList>
+            </gml:LineString>
+            <dip>45</dip>
+            <upperSeismoDepth>0.0</upperSeismoDepth>
+            <lowerSeismoDepth>4.0</lowerSeismoDepth>
+          </simpleFaultGeometry>
+        </surface>
+      </characteristicFaultSource>
+      <characteristicFaultSource id="1" name="Complex fault" tectonicRegion="Active Shallow Crust">
+        <incrementalMFD minMag="7.5" binWidth="0.1">
+          <occurRates>0.000119047619</occurRates>
+        </incrementalMFD>
+        <rake>0</rake>
+        <surface>
+          <complexFaultGeometry>
+            <faultTopEdge>
+              <gml:LineString>
+                <gml:posList>172.577 -43.132 0.000 171.970 -43.252 0.000 171.715 -43.298 0.000</gml:posList>
+              </gml:LineString>
+            </faultTopEdge>
+            <intermediateEdge>
+              <gml:LineString>
+                <gml:posList>172.577 -43.132 6.000 171.970 -43.252 6.000 171.715 -43.298 6.000</gml:posList>
+              </gml:LineString>
+            </intermediateEdge>
+            <faultBottomEdge>
+              <gml:LineString>
+                <gml:posList>172.577 -43.132 12.000 171.970 -43.252 12.000 171.715 -43.298 12.000</gml:posList>
+              </gml:LineString>
+            </faultBottomEdge>
+          </complexFaultGeometry>
+        </surface>
+      </characteristicFaultSource>
+      <characteristicFaultSource id="MP" name="Two planes" tectonicRegion="Active Shallow Crust">
+        <incrementalMFD minMag="6.0" binWidth="0.1">
+          <occurRates>0.001</occurRates>
+        </incrementalMFD>
+        <rake>-90.0</rake>
+        <surface>
+          <planarSurface strike="0.0" dip="30.0">
+            <topLeft depth="10.0" lat="-0.1" lon="-65.0"/>
+            <topRight depth="10.0" lat="0.1" lon="-65.0"/>
+            <bottomLeft depth="20.0" lat="-0.1" lon="-64.9"/>
+            <bottomRight depth="20.0" lat="0.1" lon="-64.9"/>
+          </planarSurface>
+          <planarSurface strike="90.0" dip="60.0">
+            <topLeft depth="5.0" lat="-0.2" lon="-64.8"/>
+            <topRight depth="5.0" lat="0.2" lon="-64.8"/>
+            <bottomLeft depth="15.0" lat="-0.2" lon="-64.7"/>
+            <bottomRight depth="15.0" lat="0.2" lon="-64.7"/>
+          </planarSurface>
+        </surface>
+      </characteristicFaultSource>
+      <characteristicFaultSource id="MK" name="Two kites" tectonicRegion="Active Shallow Crust">
+        <incrementalMFD minMag="6.0" binWidth="0.1">
+          <occurRates>0.001</occurRates>
+        </incrementalMFD>
+        <rake>0.0</rake>
+        <surface>
+          <kiteSurface>
+            <profile>
+              <gml:LineString>
+                <gml:posList>-65.0 -0.1 10.0 -65.0 0.1 10.0</gml:posList>
+              </gml:LineString>
+            </profile>
+            <profile>
+              <gml:LineString>
+                <gml:posList>-64.9 -0.1 20.0 -64.9 0.1 20.0</gml:posList>
+              </gml:LineString>
+            </profile>
+          </kiteSurface>
+          <kiteSurface>
+            <profile>
+              <gml:LineString>
+                <gml:posList>-64.8 -0.2 5.0 -64.8 0.2 5.0</gml:posList>
+              </gml:LineString>
+            </profile>
+            <profile>
+              <gml:LineString>
+                <gml:posList>-64.7 -0.2 15.0 -64.7 0.2 15.0</gml:posList>
+              </gml:LineString>
+            </profile>
+          </kiteSurface>
+        </surface>
+      </characteristicFaultSource>
+    </sourceGroup>
+  </sourceModel>
+</nrml>
