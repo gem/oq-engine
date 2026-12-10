@@ -1,4 +1,8 @@
   [Christopher Brooks]
+  * Fixed WangEtAl2025 clipping tau and phi to the magnitude breakpoints
+    (6, 6.5, 5) instead of the tabulated tau1/tau2/phi1/phi2
+    coefficients; renamed the result_type column in the std reference
+    CSVs so the sigma tests are actually executed
   * Fixed Zhang_Zhao2005Crust indexing per-site rake and magnitude
     arrays with the IMT index: the fault-mechanism and M >= 6.5
     branches are now evaluated per site (also removed an IndexError
