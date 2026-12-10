@@ -1,3 +1,8 @@
+  [Christopher Brooks]
+  * Fixed MegawatiEtAl2003 azimuth correction collapsing all sites in a
+    batch to a single scalar (np.max over sites and both terms): the
+    correction is now element-wise per site
+
   [Michele Simionato]
   * Signed the zmq messages in zmq with a key derived from the authkey
     in openquake.cfg for zmq clusters or from $OQ_DATADIR/zmq.key for
