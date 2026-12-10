@@ -1,8 +1,18 @@
   [Christopher Brooks]
-  * Removed a dead SA(4 s) /= 0.550 block from
-    CanadaSHM6_InSlab_AtkinsonBoore2003SSlabCascadia55 (and
-    Cascadia30). SA(4 s) requests are handled by the CanadaSHM6
-    extrapolation path, so the block was unreachable and misleading
+  * Removed an unreachable SA(4 s) /= 0.550 block from
+    CanadaSHM6_InSlab_AtkinsonBoore2003SSlabCascadia55 (and the
+    Cascadia30 variant). The class caps MAX_SA at 3.0 s, so SA(4 s)
+    is already routed through the CanadaSHM6 extrapolation path
+    before the block could execute; no behavioural change
+  * Removed SA(3 s) and SA(4 s) from ToroEtAl2002 and ExampleA2021.
+    The 3 s and 4 s coefficient rows were duplicates of the 2 s row,
+    and SA(3 s) and SA(4 s) were produced only via undocumented
+    0.612 and 0.559 divisions of the ln-mean. Delavaud et al. (2012,
+    J Seismol 16(3):451-473) explain on page 5 that models not
+    applicable above 3 s were replaced in SHARE by a dedicated
+    3-10 s logic tree (Cauzzi and Faccioli 2008 and Chiou and Youngs
+    2008, page 16 Table 8), so Toro 2002 was not relied on at long
+    periods even in SHARE. Reference CSVs updated accordingly
   * Fixed typo in TusaLanger2016RepiBA08DE sD coefficient at T = 0.20 s
     (0.666 -> 0.066), verified against Table 13 of Tusa and Langer
     (2016); regenerated the affected SA(0.20) reference values

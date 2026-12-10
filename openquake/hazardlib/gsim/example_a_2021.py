@@ -65,8 +65,6 @@ class ExampleA2021(GMPE):
     0.40   1.07  1.05 -0.10  0.93  0.56  0.0033   7.1  0.63  0.68  0.64  0.45  0.12
     1.00   0.09  1.42 -0.20  0.90  0.49  0.0023   6.8  0.63  0.64  0.67  0.45  0.12
     2.00  -0.74  1.86 -0.31  0.92  0.46  0.0017   6.9  0.61  0.62  0.66  0.45  0.12
-    3.00  -0.74  1.86 -0.31  0.92  0.46  0.0017   6.9  0.61  0.62  0.66  0.45  0.12
-    4.00  -0.74  1.86 -0.31  0.92  0.46  0.0017   6.9  0.61  0.62  0.66  0.45  0.12
     """)
 
     def compute(self, ctx: np.recarray, imts, mean, sig, tau, phi):
@@ -75,10 +73,6 @@ class ExampleA2021(GMPE):
             C = self.COEFFS[imt]
             mean[m] = (C['c1'] + _compute_term1(C, mag) +
                        _compute_term2(C, mag, rjb))
-            if imt.period == 3.0:
-                mean[m] /= 0.612
-            elif imt.period == 4.0:
-                mean[m] /= 0.559
 
             sigma_ale_m = np.interp(
                 mag, [5.0, 5.5, 8.0],
