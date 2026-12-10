@@ -1,4 +1,7 @@
   [Christopher Brooks]
+  * Fixed DowrickRhoades2005 site-class correction picking the thresholds
+    from the first site's Vs30 and applying them to every site in a
+    batch; the class is now selected per site from each site's own Vs30
   * Fixed TromansEtAl2019 applying each IMT's sigma_mu and vs-kappa
     shifts to every row of the mean array instead of to the current IMT
     row only, so with multiple IMTs each row accumulated every shift
