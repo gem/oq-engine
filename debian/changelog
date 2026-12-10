@@ -1,3 +1,27 @@
+  [Christopher Brooks]
+  * Fixed HassaniAtkinson2018 mixing log10 and natural-log values when
+    combining the rock term with the Seyhan-Stewart (2014) site term:
+    the rock mean is now converted to ln before adding the site term,
+    and the input PGA on rock is in g
+  * Fixed YoungsEtAl1997 SA(4 s) rock mean: the SA(3 s) -> SA(4 s)
+    scaling of 1/0.399 was being applied as a division of the ln-mean
+    rather than a subtraction of ln(0.399), raising the amplitude to a
+    power instead of scaling it. The sslab rock correction at SA(4 s) is
+    now the same 0.3846 as other periods
+  * Fixed YenierAtkinson2015BSSA (and YenierAtkinson2015ACME2019)
+    computing the PGA-on-rock term of the nonlinear site amplification
+    with the coefficients of the current SA/PGV IMT instead of PGA
+  * Fixed clip_mean in openquake.hazardlib.gsim.utils capping PGV at
+    1.5 cm/s: PGV shares period 0 with PGA, so the PGA cap was applied
+    to PGV incorrectly
+  * Fixed McVerry2006ChchAdditionalSigma ignoring its 0.35 additional
+    sigma term: the extra uncertainty is now added in quadrature to the
+    total sigma (with half the variance on each of tau and phi), as in
+    the parallel Bradley 2013 CSHM implementation
+  * Fixed AbrahamsonSilva1997 PGA depending on the order of imts passed
+    to compute: the PGA branch now uses PGA coefficients for the f5 site
+    term regardless of IMT ordering
+
   [Michele Simionato]
   * Fixed minor bugs not affecting the mosaic models in Zhang_Zhao2005SInter,
     Zhang_Zhao2005SSlab, Zhang_Zhao2005Crust and YoudEtAl2002

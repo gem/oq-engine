@@ -17,9 +17,14 @@
 # along with OpenQuake. If not, see <http://www.gnu.org/licenses/>.
 
 import os
+import shutil
+import tempfile
 
 import numpy
 
+from openquake.baselib import hdf5
+from openquake.hazardlib import InvalidFile
+from openquake.commonlib import readinput
 from openquake.calculators.export import export
 from openquake.calculators.getters import MapGetter
 from openquake.calculators.tests import CalculatorTestCase
@@ -64,6 +69,77 @@ class DisplacementTestCase(CalculatorTestCase):
         with open(fname2) as f:
             f.readline()  # metadata
             self.assertEqual(f.readline().split(',')[0], 'source_id')
+
+    def test_case_1_investigation_time(self):
+        # as in the classical calculator the curves are probabilities of
+        # exceedance in the investigation time and the maps refer to the
+        # poes in that time, while mean_rates_by_src stays annual: the
+        # 5000-year displacement is the same with 1 and 50 years
+        self.run_calc(case_1.__file__, 'job.ini',
+                      poes=str(-numpy.expm1(-1 / 5000)))
+        dstore = self.calc.datastore
+        curve1 = dstore['hcurves-stats'][0, 0, 0].astype(float)
+        hmap1 = dstore['hmaps-stats'][0, 0, 0]
+        bysrc1 = dstore['mean_rates_by_src'][:]
+        self.assertTrue(0.1 < hmap1[0] < 1.0)  # between two levels
+        annual = -numpy.log1p(-curve1)  # one source, one realization
+        numpy.testing.assert_allclose(bysrc1[0, 0, :, 0], annual, rtol=1e-5)
+        self.run_calc(case_1.__file__, 'job.ini', investigation_time='50',
+                      poes=str(-numpy.expm1(-50 / 5000)))
+        dstore = self.calc.datastore
+        # _rates holds the rates over the investigation time
+        numpy.testing.assert_allclose(
+            dstore['_rates/rate'][:], 50 * annual[dstore['_rates/lid'][:]],
+            rtol=1e-5)
+        numpy.testing.assert_allclose(
+            dstore['hcurves-stats'][0, 0, 0], -numpy.expm1(-50 * annual),
+            rtol=1e-5)
+        # the maps interpolate log(poe) between the levels and the poe in
+        # 50 years, 1 - exp(-50 rate), is not proportional to the rate:
+        # 0.2% here, as in the classical calculator (before, 0 m)
+        numpy.testing.assert_allclose(
+            dstore['hmaps-stats'][0, 0, 0], hmap1, rtol=5e-3)
+        numpy.testing.assert_allclose(
+            dstore['mean_rates_by_src'][:], bysrc1, rtol=1e-6)
+
+    def test_case_4_investigation_time(self):
+        # multi-fault ruptures with infer_occur_rates = true over 50 years:
+        # their probabilities of no occurrence refer to that time (here the
+        # P0 of case_4 to the power 50), and the rates inferred from them
+        # are annual (#12260). Reference: the annual rates of the 2 ruptures
+        # within maximum_distance (the third reaches the surface too, but is
+        # 19.66 km away), from the model equations integrated with mpmath
+        annual = numpy.array([0.182622518715, 0.182252871092,
+                              0.175129447371, 0.111614969651,
+                              0.0116108750233])
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        job = os.path.join(tmp, 'case_4')
+        shutil.copytree(os.path.dirname(case_4.__file__), job)
+        with hdf5.File(os.path.join(job, 'ssm.hdf5'), 'r+') as f:
+            p0 = f['1/probs_occur'][:, 0] ** 50
+            f['1/probs_occur'][:] = numpy.c_[p0, 1 - p0]
+        fname = os.path.join(job, 'ssm.xml')
+        with open(fname, encoding='utf-8') as f:
+            xml = f.read().replace('investigation_time="1.0"',
+                                   'investigation_time="50.0"')
+        with open(fname, 'w', encoding='utf-8') as f:
+            f.write(xml)
+        self.run_calc(job, 'job.ini', investigation_time='50')
+        dstore = self.calc.datastore
+        numpy.testing.assert_allclose(
+            dstore['mean_rates_by_src'][0, 0, :, 0], annual, rtol=1e-6)
+        # 0.440406 at 1 m (before #12260, 1.0)
+        numpy.testing.assert_allclose(
+            dstore['hcurves-rlzs'][0, 0, 0], -numpy.expm1(-50 * annual),
+            rtol=1e-6)
+
+    def test_missing_investigation_time(self):
+        params = readinput.get_params(
+            os.path.join(os.path.dirname(case_1.__file__), 'job.ini'))
+        del params['investigation_time']
+        with self.assertRaisesRegex(InvalidFile, 'missing investigation_time'):
+            readinput.get_oqparam(params)
 
     def test_case_2(self):
         # map mode: a region grid with a return period
@@ -119,6 +195,14 @@ class DisplacementTestCase(CalculatorTestCase):
         self.assertEqual({r[0] for r in rows}, {'1', '2'})
         [fname2] = export(('hcurves/mean', 'csv'), dstore)
         self.assertTrue(os.path.exists(fname2))
+
+    def test_case_3_investigation_time(self):
+        self.run_calc(case_3.__file__, 'job.ini', investigation_time='50')
+        dstore = self.calc.datastore
+        annual = dstore['mean_rates_by_src'][:].sum(axis=-1, dtype=float)
+        numpy.testing.assert_allclose(
+            dstore['hcurves-stats'][:, 0], -numpy.expm1(-50 * annual),
+            rtol=1E-6)
 
     def test_case_4(self):
         # a multiFaultSource built from kite sections: the PFD distances

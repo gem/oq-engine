@@ -44,6 +44,7 @@ from openquake.hazardlib.rmap_maker import (
 from openquake.hazardlib.calc.filters import FilteredAway
 from openquake.hazardlib.calc import hazard_curve
 from openquake.hazardlib.calc import disagg
+from openquake.hazardlib.calc.mean_rates import to_probs
 from openquake.hazardlib.map_array import (
     RateMap, MapArray, rates_dt, check_hmaps, to_rates)
 from openquake.commonlib import calc
@@ -729,7 +730,8 @@ def postclassical(pgetter, hstats, individual_rlzs, amplifier, monitor):
         sidx = pgetter.sid2idx  # same positions as in pgetter.array
         for sid in sids:
             idx = sidx[sid]
-            pc = pgetter.get_hcurve(sid)  # rock hcurve, shape (L, R)
+            rates = pgetter.get_rates(sid)  # rock rates, shape (L, R)
+            pc = to_probs(rates)
             if amplifier:
                 # rock -> soil; with amp-LT each column uses its branch AF
                 pc = amplifier.amplify(ampcode[sid], pc)
@@ -746,8 +748,13 @@ def postclassical(pgetter, hstats, individual_rlzs, amplifier, monitor):
                 else:
                     wget = pgetter.wgets[0]
                 for s, (statname, stat) in enumerate(hstats.items()):
-                    sc = getters.build_stat_curve(
-                        pc, imtls, stat, wget, pgetter.use_rates)
+                    if pgetter.use_rates and not amplifier:
+                        sc = getters.build_stat_curve_from_rates(
+                            rates, imtls, stat, wget)
+                    else:
+                        # Amplification operates in probability space.
+                        sc = getters.build_stat_curve(
+                            pc, imtls, stat, wget, pgetter.use_rates)
                     arr = sc.reshape(M, L1)
                     pmap_by_kind['hcurves-stats'][s].array[idx] = arr
 
