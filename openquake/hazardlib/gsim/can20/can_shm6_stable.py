@@ -415,7 +415,7 @@ def BC17_amp(self, imt, ctx, dist):
     """
     if imt == PGV():
         interpolant_mag = f_pgv
-    elif imt.period == 0:
+    elif imt.name == 'PGA':
         interpolant_mag = f_pga
 
     # clip values outside of BC17 range

@@ -278,7 +278,7 @@ class AlAtikSigmaModel(GMPE):
             kappa = 1
             if self.kappa_file:
 
-                if imt.period == 0:
+                if imt.name == 'PGA':
                     kappa = self.KAPPATAB[SA(0.01)][self.kappa_val]
                 elif imt.period > 2.0:
                     kappa = self.KAPPATAB[SA(2.0)][self.kappa_val]
