@@ -56,6 +56,15 @@ def BA08_AB06_base(kind, C, C2, vs30, imt, pgar):
     # Fixing vs30 for hard rock to 1999 m/s. Beyond this threshold the
     # motion will not be deamplified further
     vs = np.where(vs30 >= 2000, 1999., vs30)
+    """
+    # This is the original implementation - Since this code is
+    # experimental we keep it for possible further developments
+    # For values of Vs30 greater than 760 a linear interpolation is
+    # used between the gm factor at 2000 m/s and 760 m/s
+    fa[idx] = 10**(np.interp(np.log10(vs[idx]),
+                             np.log10([760.0, 2000.0]),
+                             np.log10([1.0, C2['c']])))
+    """
     # The site term of Boore and Atkinson (2008) is used for all sites;
     # its nonlinear part vanishes for vs30 >= 760
     nl = _get_site_amplification_non_linear(vs, pgar, C)
