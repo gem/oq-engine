@@ -74,7 +74,7 @@ def forbid_reads(cls):
     cls.compute = compute
 
 
-def _install_checks():
+def install_checks():
     # import all the GSIM modules, to fill the registry, and check them
     for info in pkgutil.walk_packages(gsim_pkg.__path__,
                                       gsim_pkg.__name__ + '.'):
@@ -88,7 +88,7 @@ def _install_checks():
 
 
 sys.addaudithook(_audit)
-_install_checks()
+install_checks()
 
 def _normalize(float_string):
     try:
