@@ -61,7 +61,7 @@ def _check_imts(imts):
     # CSHM6 results only valid for PGV, PGA and 0.05 - 10s
     for imt in imts:
         if (imt != PGV() and
-            (imt.period != 0 and
+            (imt.name != 'PGA' and
                 (imt.period < MIN_SA or imt.period > MAX_SA))):
             raise ValueError(str(imt) + ' is not supported. SA must be in '
                              + 'range of ' + str(MIN_SA) + 's and '

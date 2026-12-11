@@ -142,7 +142,8 @@ pga     0.4436   0.4169   0.3736   0.3415   0.5423   0.3439   0.533   0.566
 """)
 
 
-def get_us23_adjs(ctx, imt, bias_adj=False, cpa=False, psa_df=None):
+def get_us23_adjs(ctx, imt, bias_adj=False, cpa=False, psa_df=None,
+                  z_sed_scaling=False):
     """
     This function assists with applying the CEUS GMM adjustments
     required for the 2023 Conterminous US NSHMP (if specified):
@@ -164,12 +165,11 @@ def get_us23_adjs(ctx, imt, bias_adj=False, cpa=False, psa_df=None):
     :param psa_df: Pandas DataFrame containing the PSA ratios (table
                    for mag, rrup, z_sed combinations for the given IMT.
     """
-    # Get sed. depth scaling
-    if hasattr(ctx, 'z_sed'):
-        # If z_sed_scaling is True
+    # Get sed. depth scaling only if the model's own flag is set, not just
+    # because another GMM in the logic tree happens to populate ctx.z_sed
+    if z_sed_scaling:
         z_scale = get_zscale(ctx.z_sed)
     else:
-        # Turn off z_sed scaling
         z_scale = np.full(len(ctx.vs30), 0)
 
     # If period-dependent bias adjustment
@@ -331,7 +331,8 @@ def _get_adjs(gsim, ctx, imt):
                              f'ratios are not provided for {imt}.')
         psa_df = get_psa_df(gsim.psa_tab, imt)
     return get_us23_adjs(ctx, imt, gsim.usgs_2023_bias_adj,
-                         gsim.coastal_plains_site_amp, psa_df)
+                         gsim.coastal_plains_site_amp, psa_df,
+                         gsim.z_sed_scaling)
 
 
 class NGAEastUSGSGMPE(NGAEastGMPE):
@@ -371,6 +372,7 @@ class NGAEastUSGSGMPE(NGAEastGMPE):
                 self.psa_tab = pd.read_csv(f)
         # Only scale bias adjustment or Coastal Plains site amp by sediment
         # depth scaling factor if specified by user
+        self.z_sed_scaling = z_sed_scaling
         if z_sed_scaling:
             self.REQUIRES_SITES_PARAMETERS |= {"z_sed"}
         # NGAEastGMPE.__init__ reads the gmpe_table and the models

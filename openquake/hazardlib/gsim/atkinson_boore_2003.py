@@ -150,7 +150,7 @@ def _compute_soil_linear_factor(pga_rock, imt):
                                        100) / 400)
             sl[pga_greater_equal_500] = 1 - (1. / imt.period - 1)
 
-        if is_SA_less_equal_05 or imt.period == 0:
+        if is_SA_less_equal_05 or imt.name == 'PGA':
             sl[pga_between_100_500] = (1 - (pga_rock[pga_between_100_500] -
                                        100) / 400)
 

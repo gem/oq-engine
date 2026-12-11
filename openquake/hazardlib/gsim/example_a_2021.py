@@ -75,10 +75,12 @@ class ExampleA2021(GMPE):
             C = self.COEFFS[imt]
             mean[m] = (C['c1'] + _compute_term1(C, mag) +
                        _compute_term2(C, mag, rjb))
+            # SHARE period correction factors for 3 s and 4 s (SA at those
+            # periods is not natively supported; see ToroEtAl2002 docstring)
             if imt.period == 3.0:
-                mean[m] /= 0.612
+                mean[m] += np.log(0.612)
             elif imt.period == 4.0:
-                mean[m] /= 0.559
+                mean[m] += np.log(0.559)
 
             sigma_ale_m = np.interp(
                 mag, [5.0, 5.5, 8.0],
