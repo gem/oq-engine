@@ -621,14 +621,17 @@ def calc_abort(request, calc_id):
     """Abort a running calculation after checking its ownership."""
     job = logs.dbcmd('get_job', calc_id)
     if job is None:
-        return JsonResponse({'error': 'Unknown job %s' % calc_id})
-    if job.status not in ('submitted', 'executing'):
-        return JsonResponse({'error': 'Job %s is not running' % job.id})
+        return JsonResponse({'error': 'Unknown job %s' % calc_id},
+                            status=404)
+    # the permission is checked first, so that the status of the jobs of
+    # other users is not disclosed
     if (job.user_name not in utils.get_valid_users(request) and
             not utils.is_superuser(request)):
         message = {'error': ('User %s has no permission to abort job %s' %
                              (request.user, job.id))}
         return JsonResponse(message, status=403)
+    if job.status not in ('submitted', 'executing'):
+        return JsonResponse({'error': 'Job %s is not running' % job.id})
     return internal_api.run(services.calc_abort, int(calc_id))
 
 

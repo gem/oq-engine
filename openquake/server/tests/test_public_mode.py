@@ -254,7 +254,9 @@ class EngineServerPublicModeTestCase(EngineServerTestCase):
 
     def test_abort(self):
         resp = self.c.post('/v1/calc/0/abort')  # 0 is a non-existing job
-        print(resp.content.decode('utf8'))
+        # before, the answer was 200 with an error message
+        self.assertEqual(resp.status_code, 404)
+        self.assertEqual(resp.json(), {'error': 'Unknown job 0'})
 
     def test_err_1(self):
         # NOTE: avoiding to print the expected traceback
