@@ -22,8 +22,10 @@ import os
 import sys
 import json
 import subprocess
+import shutil
 import tempfile
 from types import SimpleNamespace
+import h5py
 import numpy
 import pandas
 import pytest
@@ -647,6 +649,38 @@ class ImpactModeTestCase(django.test.TransactionTestCase):
         for flag in ['true', 'false', '1', '0']:
             self.get(url, expected_status_code=404,
                      secondary_peril='landslide', discard_empty=flag)
+
+    def test_missing_or_unreadable_outputs(self):
+        # reading an output that the job does not have answers 404 and any
+        # other error answers 500; before, both answered 400
+        self.set_user_level_and_remove_groups(2)  # level 2 for job_zip
+        datadir = tempfile.mkdtemp()
+        job_id = logs.dbcmd('create_job', datadir, 'scenario_risk',
+                            'test_missing_or_unreadable_outputs',
+                            self.user.username)
+        fname = logs.dbcmd('get_job', job_id).ds_calc_dir + '.hdf5'
+        urls = [(f'{job_id}/impact', {}),
+                (f'{job_id}/exposure_by_mmi', {}),
+                (f'{job_id}/exposure_by_lse',
+                 {'secondary_peril': 'landslide'}),
+                (f'{job_id}/extract_html_table/aggrisk_tags', {}),
+                (f'{job_id}/job_zip', {})]
+        try:
+            # no datastore at all, then a datastore without the outputs
+            for content in [None, b'']:
+                if content is not None:
+                    with h5py.File(fname, 'w'):
+                        pass
+                for url, params in urls:
+                    self.get(url, expected_status_code=404, **params)
+            # a datastore that cannot be read
+            with open(fname, 'wb') as f:
+                f.write(b'not an HDF5 file')
+            for url, params in urls:
+                self.get(url, expected_status_code=500, **params)
+        finally:
+            logs.dbcmd('del_calc', job_id, self.user.username, True, True)
+            shutil.rmtree(datadir, ignore_errors=True)
 
     def test_level_1_maximum_distance_too_large(self):
         self.set_user_level_and_remove_groups(1)

@@ -1502,6 +1502,19 @@ def calc_result(request, result_id):
         services.calc_result, int(result_id), export_type)
 
 
+def _output_error(exc, job, what):
+    # the answer when reading the output `what` of a job fails: 404 if the
+    # job has no such output (a missing dataset, or no datastore at all),
+    # since the request may be fine for another job; 500 otherwise, since
+    # the error is not caused by the request
+    missing = (isinstance(exc, KeyError) or
+               not os.path.exists(job.ds_calc_dir + '.hdf5'))
+    tb = ''.join(traceback.format_tb(exc.__traceback__))
+    return HttpResponse(
+        content='%s: %s in %s\n%s' % (exc.__class__.__name__, exc, what, tb),
+        content_type='text/plain', status=404 if missing else 500)
+
+
 @cross_domain_ajax
 @require_http_methods(['GET', 'HEAD'])
 def impact_results(request, calc_id):
@@ -1524,11 +1537,7 @@ def impact_results(request, calc_id):
         with datastore.read(job.ds_calc_dir + '.hdf5') as ds:
             df = _extract(ds, 'aggrisk_tags')
     except Exception as exc:
-        tb = ''.join(traceback.format_tb(exc.__traceback__))
-        return HttpResponse(
-            content='%s: %s in %s\n%s' %
-            (exc.__class__.__name__, exc, 'aggrisk_tags', tb),
-            content_type='text/plain', status=400)
+        return _output_error(exc, job, 'aggrisk_tags')
     response_data = {'loss_type_descriptions': AGGRISK_FIELD_DESCRIPTION,
                      'impact': df.to_dict()}
     return JsonResponse(response_data)
@@ -1557,11 +1566,7 @@ def exposure_by_mmi(request, calc_id):
         with datastore.read(job.ds_calc_dir + '.hdf5') as ds:
             df = _extract(ds, 'mmi_tags')
     except Exception as exc:
-        tb = ''.join(traceback.format_tb(exc.__traceback__))
-        return HttpResponse(
-            content='%s: %s in %s\n%s' %
-            (exc.__class__.__name__, exc, 'mmi_tags', tb),
-            content_type='text/plain', status=400)
+        return _output_error(exc, job, 'mmi_tags')
     response_data = {'column_descriptions': EXPOSURE_FIELD_DESCRIPTION,
                      'exposure_by_mmi': df.to_dict()}
     return JsonResponse(response_data)
@@ -1602,11 +1607,7 @@ def exposure_by_lse(request, calc_id):
                 f'exposure_by_lse?secondary_peril={secondary_peril}'
                 f'&discard_empty={discard_empty}')
     except Exception as exc:
-        tb = ''.join(traceback.format_tb(exc.__traceback__))
-        return HttpResponse(
-            content='%s: %s in %s\n%s' %
-            (exc.__class__.__name__, exc, 'exposure_by_lse', tb),
-            content_type='text/plain', status=400)
+        return _output_error(exc, job, 'exposure_by_lse')
     column_description = {
         col: description
         for col, description in EXPOSURE_FIELD_DESCRIPTION.items()
@@ -1745,11 +1746,7 @@ def calc_zip(request, job_id):
             archive = export_job_archive(ds, tmpdir)
     except Exception as exc:
         shutil.rmtree(tmpdir, ignore_errors=True)
-        tb = ''.join(traceback.format_tb(exc.__traceback__))
-        return HttpResponse(
-            content='%s: %s in %s\n%s' %
-            (exc.__class__.__name__, exc, 'job_zip', tb),
-            content_type='text/plain', status=400)
+        return _output_error(exc, job, 'job_zip')
     return stream_response(archive, ZIP, f'job_{job_id}.zip')
 
 
@@ -2279,11 +2276,7 @@ def extract_html_table(request, calc_id, name):
             table = _extract(ds, name)
             oqparam = ds['oqparam']
     except Exception as exc:
-        tb = ''.join(traceback.format_tb(exc.__traceback__))
-        return HttpResponse(
-            content='%s: %s in %s\n%s' %
-            (exc.__class__.__name__, exc, name, tb),
-            content_type='text/plain', status=400)
+        return _output_error(exc, job, name)
     # Using display names of the exporters if available
     display_names = DISPLAY_NAME.copy()
     display_names.update({
