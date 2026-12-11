@@ -1231,8 +1231,9 @@ class HazardCalculator(BaseCalculator):
         self.sitecol = sitecol.select_sids(sitecol.sids)
 
     # Override vs30, z1pt0 and z2pt5. A single value is set on the complete
-    # site collection, keeping the site IDs; multiple values multiply the
-    # sites with vs30=-999, which get new site IDs
+    # site collection, keeping the site IDs; multiple values multiply all
+    # the sites, also the ones with a vs30 from the site model, which get
+    # new site IDs
     def _override_vs30(self):
         oq = self.oqparam
         sites = self.sitecol
@@ -1245,8 +1246,7 @@ class HazardCalculator(BaseCalculator):
             raise InvalidFile('GMFs from files can only use a single '
                               'override_vs30 value')
         else:
-            if len(sites) == 1:  # tested in classical/case_08
-                sites.array['vs30'] = -999
+            # tested in classical/case_08 and classical/case_38
             updated = sites.multiply(values)
         if 'z1pt0' in updated.names:
             updated.calculate_z1pt0()

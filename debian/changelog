@@ -1,4 +1,10 @@
   [Michele Simionato]
+  * oq mosaic run_site accepts several vs30 values, comma-separated
+    (e.g. 260,365,530), and the --vs30 option overrides the vs30
+    column of the csv file
+  * Added the site ID to the ASCE 7 output: the ASCE 7 and the ASCE 41
+    tables now both have the custom_site_id column, so they can be
+    matched site by site
   * Faster classical calculations with the Zhao et al. (2016) GMPEs:
     the site amplification is computed for all the sites at once,
     with the same results
@@ -23,6 +29,18 @@
     the intensity measure types, with the same results
 
   [Christopher Brooks]
+  * Fixed AtkinsonBoore2006 PGA on the NEHRP B/C boundary (Vs30 ~ 760
+    m/s) that feeds the nonlinear site term: the inner PGA prediction
+    used the target IMT's stress-adjustment row of AB06 Table 7, so
+    the period-dependent high-frequency saturation parameters (delta,
+    M1, Mh) leaked into pga4nl. Now uses COEFFS_STRESS[PGA()], per
+    AB06 (2006) eqs. 5-6 and Atkinson & Boore (2011). Only triggered
+    when scale_fac != 0, i.e. in AtkinsonBoore2006Modified2011;
+    non-modified subclasses unaffected
+  * Fixed per-rupture ZTOR floor in the AB06 distance conversion used by
+    EasternCan15 (Low/Mid/Upp): the previous np.max collapsed to a batch-wide
+    scalar, applying the small-magnitude floor to large-magnitude ruptures in
+    mixed-magnitude contexts
   * Removed an unreachable SA(4 s) /= 0.550 block from
     CanadaSHM6_InSlab_AtkinsonBoore2003SSlabCascadia55 (and the
     Cascadia30 variant). The class caps MAX_SA at 3.0 s, so SA(4 s)
@@ -138,6 +156,9 @@
     slurm clusters
   * Fixed the investigation time counted twice in the occurrence rates
     of multi-fault sources with infer_occur_rates = true
+  * Fix MacedoEtAl2019 handling of unavailable base sigma components
+  * Fix SgobbaEtAl2020 cluster selection for mixed rupture batches
+  * Reject unsupported class C at Vs30 = 180 m/s in TusaLanger2016
 
   [Yen-Shin Chen]
   * Added the distributed fault displacement model of Takao et al. (2016)

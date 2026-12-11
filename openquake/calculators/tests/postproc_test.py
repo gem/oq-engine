@@ -225,6 +225,7 @@ class PostProcTestCase(CalculatorTestCase):
         lk = list(dic07)
         lk.remove('Ss_seismicity')
         lk.remove('S1_seismicity')
+        lk.remove('custom_site_id')
         dic07_float = [dic07[k] for k in lk]
         dic07_float_ref = [0.5, 1.49, 1.3409, 0.8939, 0.4244, 0.4244, 0.2829]
         aae(dic07_float, dic07_float_ref, decimal=4)
@@ -243,7 +244,7 @@ class PostProcTestCase(CalculatorTestCase):
         aae(dic41['BSE2E_Sx1'], 0.34184)
         aae(dic41['BSE1N_Sx1'], 0.28297)
         aae(dic41['BSE1E_Sx1'], 0.18407)
-        ae(dic41['custom_site_id'], 'CRETE')
+        ae(dic41['custom_site_id'], 'CRETE:0')
 
     def test_median_spectrum1(self):
         # test with a single site and many ruptures
@@ -326,3 +327,4 @@ class SeismicityClassTestCase(unittest.TestCase):
                                  'custom_site_id': self.csid})
         Ss_seismicity, S1_seismicity = get_seismicity_class(mce_site, 530)
         assert Ss_seismicity == S1_seismicity =='n.a.'
+
