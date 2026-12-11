@@ -965,7 +965,7 @@ def compute_asce07(dstore, mce_df, sitecol, custom_ids):
             result = get_zero_hazard_asce07(dstore, Vs30)
         else:
             result = asce07_output_new(custom_id, Vs30, dstore, mce_site)
-        # result['custom_site_id'] = custom_id
+        result['custom_site_id'] = custom_id
         asce07[s] = result
     return asce07
 

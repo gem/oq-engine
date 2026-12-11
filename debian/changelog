@@ -1,3 +1,11 @@
+  [Michele Simionato]
+  * oq mosaic run_site accepts several vs30 values, comma-separated
+    (e.g. 260,365,530), and the --vs30 option overrides the vs30
+    column of the csv file
+  * Added the site ID to the ASCE 7 output: the ASCE 7 and the ASCE 41
+    tables now both have the custom_site_id column, so they can be
+    matched site by site
+
   [Christopher Brooks]
   * Fixed AtkinsonBoore2006 PGA on the NEHRP B/C boundary (Vs30 ~ 760
     m/s) that feeds the nonlinear site term: the inner PGA prediction
