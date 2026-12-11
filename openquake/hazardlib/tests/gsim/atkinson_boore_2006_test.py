@@ -105,3 +105,26 @@ class AtkinsonBoore2006Modified2011TestCase(BaseGSIMTestCase):
     def test_mean(self):
         self.check('AB06/AB06_UPDATE2011_MEAN.csv',
                    max_discrep_percentage=1.0)
+
+    def test_pga_bc_uses_pga_stress_coeffs(self):
+        # PGA on the NEHRP B/C boundary (Vs30 ~ 760 m/s) that feeds the
+        # nonlinear site term must be evaluated with PGA's row of AB06
+        # Table 7, not the target IMT's row. Pre-fix the SA(T) values
+        # below differed by up to ~0.1 ln units on Vs30 < 760.
+        gmm = AtkinsonBoore2006Modified2011()
+        ctx = RuptureContext()
+        ctx.sids = numpy.array([0, 1, 2], dtype=numpy.uint32)
+        ctx.src_id = 0
+        ctx.rup_id = 0
+        ctx.vs30 = numpy.array([400., 400., 400.])
+        ctx.mag = 5.5
+        ctx.rrup = numpy.array([10., 30., 100.])
+        expected = {
+            'PGA':     [-1.071697, -2.743328, -4.224115],
+            'SA(0.2)': [-0.820885, -2.168562, -3.503423],
+            'SA(1.0)': [-2.671556, -4.073474, -5.216094],
+            'SA(2.0)': [-4.070560, -5.475234, -6.594519],
+        }
+        for imt_str, exp in expected.items():
+            out = mean_stds(ctx, gmm, imt_str, [0])
+            numpy.testing.assert_allclose(out[0], exp, rtol=1e-5)
