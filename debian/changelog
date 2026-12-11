@@ -1,4 +1,11 @@
   [Christopher Brooks]
+  * Fixed AtkinsonBoore2006 PGA-on-BC feeding the nonlinear site term:
+    the inner PGA prediction used the target IMT's stress-adjustment
+    row of AB06 Table 7, so the period-dependent high-frequency
+    saturation parameters (delta, M1, Mh) leaked into pga4nl. Now
+    uses COEFFS_STRESS[PGA()], per AB06 (2006) eqs. 5-6 and Atkinson
+    & Boore (2011). Only triggered when scale_fac != 0, i.e. in
+    AtkinsonBoore2006Modified2011; non-modified subclasses unaffected
   * Removed an unreachable SA(4 s) /= 0.550 block from
     CanadaSHM6_InSlab_AtkinsonBoore2003SSlabCascadia55 (and the
     Cascadia30 variant). The class caps MAX_SA at 3.0 s, so SA(4 s)
