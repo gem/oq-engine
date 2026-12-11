@@ -21,7 +21,6 @@ Module exports :class:`SgobbaEtAl2020`
 
 import os
 import copy
-import functools
 import numpy as np
 import pandas as pd
 from scipy.constants import g as gravity_acc
@@ -68,22 +67,6 @@ def _interp_rows(x, xp, fp):
         return fp[:, j]
     slope = (fp[:, j + 1] - fp[:, j]) / (xp[j + 1] - xp[j])
     return slope * (x - xp[j]) + fp[:, j]
-
-
-@functools.lru_cache(maxsize=None)
-def _load_cluster(cluster):
-    """
-    Return the coefficients of the cluster correction and the ones of
-    their st.dev., read from the data folder only once per cluster
-    """
-    fname = os.path.join(DATA_FOLDER,
-                         'P_model_cluster{:d}.csv'.format(cluster))
-    data = np.loadtxt(fname, delimiter=",", skiprows=1)
-    # for st.dev.
-    fname2 = os.path.join(DATA_FOLDER,
-                          'beta_dP2P_cluster{:d}.csv'.format(cluster))
-    data2 = np.loadtxt(fname2, delimiter=",", skiprows=1)
-    return data, data2
 
 
 def _get_clusters(dat, ctx):
@@ -135,7 +118,7 @@ def _cluster_correction(dat, C, clusters, imt):
     for cluster in np.unique(clusters[clusters != 0]):
         selected = clusters == cluster
         # Cluster coefficients
-        data, data2 = _load_cluster(int(cluster))
+        data, data2 = dat.cluster_coeffs[int(cluster)]
         # Compute the coefficients, once for each index of the sites
         per = imt.period
         uniq, inv = np.unique(dat.idxs[selected], return_inverse=True)
@@ -188,12 +171,14 @@ def _get_site_correction(data, shape, imt):
 
 class Data(object):
     """Helper class"""
-    def __init__(self, smodel, cluster, periods, betaS2S, idxs):
+    def __init__(self, smodel, cluster, periods, betaS2S, idxs,
+                 cluster_coeffs):
         self.Smodel = smodel
         self.cluster = copy.copy(cluster)
         self.PERIODS = periods
         self.betaS2S = betaS2S
         self.idxs = idxs
+        self.cluster_coeffs = cluster_coeffs
 
 
 # NB: the implementation here is HORRIBLE performance-wise,
@@ -272,6 +257,18 @@ class SgobbaEtAl2020(GMPE):
         self.Smodel = np.loadtxt(fname, delimiter=",", skiprows=1)
         fname = os.path.join(DATA_FOLDER, "beta_dS2S.csv")
         self.betaS2S = np.loadtxt(fname, delimiter=",", skiprows=1)
+        # Cluster coefficients, for the clusters of the regions
+        self.cluster_coeffs = {}
+        for key in REGIONS:
+            cluster = int(key)
+            fname = os.path.join(DATA_FOLDER,
+                                 'P_model_cluster{:d}.csv'.format(cluster))
+            data = np.loadtxt(fname, delimiter=",", skiprows=1)
+            # for st.dev.
+            fname2 = os.path.join(
+                DATA_FOLDER, 'beta_dP2P_cluster{:d}.csv'.format(cluster))
+            data2 = np.loadtxt(fname2, delimiter=",", skiprows=1)
+            self.cluster_coeffs[cluster] = data, data2
 
     def compute(self, ctx: np.recarray, imts, mean, sig, tau, phi):
         """
@@ -282,7 +279,7 @@ class SgobbaEtAl2020(GMPE):
         points = np.array([ctx.lon, ctx.lat]).T  # shape (N, 2)
         _dsts, idxs = self.kdt.query(points)
         dat = Data(self.Smodel, self.cluster, self.PERIODS,
-                   self.betaS2S, idxs)
+                   self.betaS2S, idxs, self.cluster_coeffs)
         # the cluster of each site does not depend on the IMT
         clusters = _get_clusters(dat, ctx)
         for m, imt in enumerate(imts):
