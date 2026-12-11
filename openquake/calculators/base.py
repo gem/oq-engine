@@ -1266,10 +1266,10 @@ class HazardCalculator(BaseCalculator):
                 self.sitecol.complete = self.datastore.parent['complete']
 
     def _override_vs30(self):
-        # override vs30, z1pt0 and z2pt5
-        if len(self.sitecol) == 1:
-            # tested in classical/case_08
-            self.sitecol.array['vs30'] = -999
+        # override vs30, z1pt0 and z2pt5 of all the sites, also of the ones
+        # with a vs30 from the site model: tested in classical/case_08 and
+        # classical/case_38
+        self.sitecol.array['vs30'] = -999
         self.sitecol = self.sitecol.multiply(self.oqparam.override_vs30)
         names = self.sitecol.array.dtype.names
         if 'z1pt0' in names:

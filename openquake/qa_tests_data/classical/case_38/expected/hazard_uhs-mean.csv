@@ -1,5 +1,6 @@
-#,,,"generated_by='OpenQuake engine 3.24.0-git2170d95ace', start_date='2025-07-03T13:30:11', checksum=3838533749, kind='mean', investigation_time=1.0"
+#,,,"generated_by='OpenQuake engine 3.27.0-gitabbb8ec9d9', start_date='2026-12-11T15:28:47', checksum=530586321, kind='mean', investigation_time=1.0"
 custom_site_id,lon,lat,0.100000~PGA
-1001,-65.28146,0.00000,0.000000E+00
+1001:0,-65.28146,0.00000,0.000000E+00
+1001:1,-65.28146,0.00000,0.000000E+00
 1002:0,-64.38200,0.00000,0.000000E+00
 1002:1,-64.38200,0.00000,0.000000E+00

@@ -659,12 +659,15 @@ class ClassicalTestCase(CalculatorTestCase):
                                "hazard_uhs-mean.csv"],
                               case_38.__file__)
 
-        # check override_vs30
+        # check override_vs30: all the sites are multiplied
         sitecol = self.calc.datastore['sitecol']
-        ae(sitecol.custom_site_id, [b'1001', b'1002:0', b'1002:1'])
-        aac(sitecol.vs30, [760, 500, 800])
-        aac(sitecol.z1pt0, [41.306642, 228.885095, 31.070149] , atol=1e-6)
-        aac(sitecol.z2pt5, [0.606824, 0.979697, 0.572241], atol=1e-6)
+        ae(sitecol.custom_site_id,
+           [b'1001:0', b'1001:1', b'1002:0', b'1002:1'])
+        aac(sitecol.vs30, [500, 800, 500, 800])
+        aac(sitecol.z1pt0, [228.885095, 31.070149, 228.885095, 31.070149],
+            atol=1e-6)
+        aac(sitecol.z2pt5, [0.979697, 0.572241, 0.979697, 0.572241],
+            atol=1e-6)
 
     def test_case_39(self):
         # Test that unsupported IMTs in an IMT-dependent weighting scheme
