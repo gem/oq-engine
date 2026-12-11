@@ -485,7 +485,10 @@ def check_imports(root, pyproject=None, excludes=(), known=None,
     """
     root = os.path.abspath(root)
     pyproject = pyproject or os.path.join(root, 'pyproject.toml')
-    excl = {os.path.join(root, e) if os.sep in e else e for e in excludes}
+    # the paths use "/" also on Windows: normalize them to the os.walk
+    # format, otherwise they would be taken as names and never match
+    excl = {os.path.normpath(os.path.join(root, e))
+            if '/' in e or os.sep in e else e for e in excludes}
     deps, order = read_deps(pyproject)
     found, optional = collect_imports(root, excl, optional_kw)
     local = {mod: found.pop(mod) for mod in local_modules if mod in found}
