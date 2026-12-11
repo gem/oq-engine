@@ -17,9 +17,12 @@
 # along with OpenQuake.  If not, see <http://www.gnu.org/licenses/>.
 
 import os
+import sys
 import csv
 import glob
 import logging
+import pkgutil
+import importlib
 import unittest
 import tokenize
 
@@ -28,9 +31,64 @@ import pandas
 from openquake.baselib.general import (
     all_equals, RecordBuilder, random_filter, humansize)
 from openquake.hazardlib import contexts, imt
+import openquake.hazardlib.gsim as gsim_pkg
+from openquake.hazardlib.gsim.base import registry
 
 NORMALIZE = False
 MAXSIZE = 600_000
+
+# the files opened while a compute runs, or None
+_READS = None
+
+
+def _audit(event, args):
+    # the audit hook sees the files opened by Python and by the libraries
+    if _READS is not None and event == 'open':
+        path = args[0]
+        # importing a module is not the reading of a data file
+        if isinstance(path, str) and not path.endswith(('.py', '.pyc')):
+            _READS.append(path)
+
+
+def _forbid_reads(cls):
+    # the files of a GSIM are read in __init__: compute must open none
+    orig = cls.__dict__.get('compute')
+    if orig is None:  # inherited: checked in the class defining it
+        return
+
+    def compute(self, *args, **kw):
+        global _READS
+        if _READS is not None:  # nested call, e.g. super().compute()
+            return orig(self, *args, **kw)
+        _READS = []
+        try:
+            out = orig(self, *args, **kw)
+        finally:
+            reads, _READS = _READS, None
+        if reads:
+            raise AssertionError('%s opened %s in compute' % (
+                cls.__name__, sorted(set(reads))))
+        return out
+
+    compute.__name__ = orig.__name__
+    cls.compute = compute
+
+
+def _install_checks():
+    # import all the GSIM modules, to fill the registry, and check them
+    for info in pkgutil.walk_packages(gsim_pkg.__path__,
+                                      gsim_pkg.__name__ + '.'):
+        try:
+            importlib.import_module(info.name)
+        except ImportError:  # optional dependencies not installed
+            pass
+    for cls in set(registry.values()):
+        if isinstance(cls, type):
+            _forbid_reads(cls)
+
+
+sys.addaudithook(_audit)
+_install_checks()
 
 def _normalize(float_string):
     try:
