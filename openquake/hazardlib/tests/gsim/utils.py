@@ -17,6 +17,7 @@
 # along with OpenQuake.  If not, see <http://www.gnu.org/licenses/>.
 
 import os
+import sys
 import csv
 import glob
 import logging
@@ -28,9 +29,58 @@ import pandas
 from openquake.baselib.general import (
     all_equals, RecordBuilder, random_filter, humansize)
 from openquake.hazardlib import contexts, imt
+from openquake.hazardlib.gsim import get_available_gsims
 
 NORMALIZE = False
 MAXSIZE = 600_000
+
+# the files opened while a compute runs, or None
+_READS = None
+
+
+def _audit(event, args):
+    # the audit hook sees the files opened by Python and by the libraries
+    if _READS is not None and event == 'open':
+        path = args[0]
+        # importing a module and the caches of the bytecode and of numba
+        # (in __pycache__) are not the reading of a data file
+        if (isinstance(path, str) and not path.endswith(('.py', '.pyc'))
+                and '__pycache__' not in path.split(os.sep)):
+            _READS.append(path)
+
+
+def forbid_reads(cls):
+    # the files of a GSIM are read in __init__: compute must open none
+    orig = cls.__dict__.get('compute')
+    if orig is None:  # inherited: checked in the class defining it
+        return
+
+    def compute(self, *args, **kw):
+        global _READS
+        if _READS is not None:  # nested call, e.g. super().compute()
+            return orig(self, *args, **kw)
+        _READS = []
+        try:
+            out = orig(self, *args, **kw)
+        finally:
+            reads, _READS = _READS, None
+        if reads:
+            raise AssertionError('%s opened %s in compute' % (
+                cls.__name__, sorted(set(reads))))
+        return out
+
+    compute.__name__ = orig.__name__
+    cls.compute = compute
+
+
+def install_checks():
+    # the GSIM package imports all its modules, so the registry is full
+    for cls in get_available_gsims().values():
+        forbid_reads(cls)
+
+
+sys.addaudithook(_audit)
+install_checks()
 
 def _normalize(float_string):
     try:
