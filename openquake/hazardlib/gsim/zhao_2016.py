@@ -364,6 +364,24 @@ def get_distance_term_sslab(trt, C, ctx, volc_pgns=None):
         C["eSLV"] * cctx.rvolc + C["gamma"]
 
 
+def _get_deep(trt, n_sites, ctx):
+    # For deep subduction interface events (ztor > 25 km) the site classes
+    # 5, 6 and 7 are used for the site classes SCII, SCIII, SCIV
+    if trt == const.TRT.SUBDUCTION_INTERFACE:
+        return ctx.ztor > 25.0
+    return np.zeros(n_sites, dtype=bool)
+
+
+def _get_s_term(C, i, deep):
+    # Returns the S coefficient of the site class i for each site: for the
+    # deep events the one of the class i + 3, for the shallow events the
+    # conventional one
+    s = np.full(len(deep), C["S{:g}".format(i)])
+    if deep.any():
+        s[deep] = C["S{:g}".format(i + 3)]
+    return s
+
+
 def _get_ln_sf(trt, C, C_SITE, idx, n_sites, ctx):
     """
     Returns the log SF term required for equation 9
@@ -372,18 +390,11 @@ def _get_ln_sf(trt, C, C_SITE, idx, n_sites, ctx):
     for site classes SCII, SCIII, SCIV
     """
     ln_sf = np.zeros(n_sites)
-    subint = trt == const.TRT.SUBDUCTION_INTERFACE
+    deep = _get_deep(trt, n_sites, ctx)
     for i in range(1, 5):
         ln_sf[idx[i]] += C["lnSC1AM"] - C_SITE["LnAmax1D{:g}".format(i)]
         if i > 1:
-            for sid in idx[i].nonzero()[0]:
-                if subint and ctx.ztor[sid] > 25.0:
-                    # For deep events site classes 5, 6, and 7 are used
-                    loc = i + 3
-                else:
-                    # For shallow events the conventional approach applies
-                    loc = i
-                ln_sf[sid] += C["S{:g}".format(loc)]
+            ln_sf[idx[i]] += _get_s_term(C, i, deep)[idx[i]]
     return ln_sf
 
 
@@ -395,15 +406,9 @@ def _get_ln_a_n_max(trt, C, n_sites, idx, ctx):
     for site classes SCII, SCIII, SCIV
     """
     ln_a_n_max = C["lnSC1AM"] * np.ones(n_sites)
-    subint = trt == const.TRT.SUBDUCTION_INTERFACE
+    deep = _get_deep(trt, n_sites, ctx)
     for i in [2, 3, 4]:
-        for sid in idx[i].nonzero()[0]:
-            # For deep events site classes 5, 6 and 7 are used
-            if subint and ctx.ztor[sid] > 25.0:
-                loc = i + 3
-            else:
-                loc = i
-            ln_a_n_max[sid] += C["S{:g}".format(loc)]
+        ln_a_n_max[idx[i]] += _get_s_term(C, i, deep)[idx[i]]
     return ln_a_n_max
 
 
