@@ -106,18 +106,15 @@ def get_pn(region, ctx, sof):
     return p_n  # must be clipped at 0.1 km
 
 
-def get_mean(region, W_1, B_1, C, ctx):
+def get_mean(W_1, B_1, C, p_n):
     """
     Returns the mean ground motion in terms of log10 m/s/s, implementing
-    equation 2 (page 502)
+    equation 2 (page 502), for all the sites at once: p_n has shape (N, 5)
     """
     w_2 = np.array([C["W_21"], C["W_22"], C["W_23"], C["W_24"], C["W_25"]])
-    p_n = get_pn(region, ctx, _get_sof_dummy_variable(ctx.rake))
-    mean = np.zeros_like(ctx.rhypo if region == "germany" else ctx.rjb)
-    for i, p_n_i in enumerate(p_n):
-        mean[i] = (w_2 @ np.tanh(W_1 @ p_n_i + B_1) + C["B_2"] + 1.0) * (
-            C["tmax"] - C["tmin"]) / 2 + C["tmin"]
-    return mean
+    hidden = np.tanh(p_n @ W_1.T + B_1)
+    return (hidden @ w_2 + C["B_2"] + 1.0) * (
+        C["tmax"] - C["tmin"]) / 2 + C["tmin"]
 
 
 class DerrasEtAl2014(GMPE):
@@ -133,9 +130,8 @@ class DerrasEtAl2014(GMPE):
     is modelled via a hyperbolic tangent-sigmoid function which is then applied
     to the vector of normalised predictor variables. As a consequence the
     expected ground motion for each site is derived from a set of matrix
-    products from the respective weighting and bias vectors. This means that
-    vectorisation by ctx cannot be achieved and a loop is implemented
-    instead.
+    products from the respective weighting and bias vectors. The matrix
+    products are computed for all the sites at once.
     """
     region = "base"
 
@@ -169,10 +165,12 @@ class DerrasEtAl2014(GMPE):
         <.base.GroundShakingIntensityModel.compute>`
         for spec of input and result values.
         """
+        # the normalised inputs do not depend on the IMT
+        p_n = get_pn(self.region, ctx, _get_sof_dummy_variable(ctx.rake))
         for m, imt in enumerate(imts):
             C = self.COEFFS[imt]
             # Get the mean
-            mean[m] = get_mean(self.region, self.W_1, self.B_1, C, ctx)
+            mean[m] = get_mean(self.W_1, self.B_1, C, p_n)
             if imt.string == "PGV":
                 # Convert from log10 m/s to ln cm/s
                 mean[m] = mean[m] * LOG10 + np.log(100.0)
