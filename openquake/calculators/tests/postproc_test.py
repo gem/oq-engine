@@ -225,6 +225,7 @@ class PostProcTestCase(CalculatorTestCase):
         lk = list(dic07)
         lk.remove('Ss_seismicity')
         lk.remove('S1_seismicity')
+        lk.remove('custom_site_id')
         dic07_float = [dic07[k] for k in lk]
         dic07_float_ref = [0.5, 1.49, 1.3409, 0.8939, 0.4244, 0.4244, 0.2829]
         aae(dic07_float, dic07_float_ref, decimal=4)

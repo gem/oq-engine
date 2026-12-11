@@ -17,6 +17,7 @@
 # along with OpenQuake. If not, see <http://www.gnu.org/licenses/>.
 
 import os
+import ast
 import shutil
 import sys
 import time
@@ -49,6 +50,11 @@ def engine_profile(jobctx, nrows):
                            ext='org'))
 
 # ########################## run_site ############################## #
+
+def _parse_vs30(vs30):
+    # '260,365,530' -> '260 365 530', the format read by the engine
+    values = ast.literal_eval('(%s,)' % str(vs30).replace(' ', ','))
+    return ' '.join(str(v) for v in values)
 
 
 # NB: this is called by the action mosaic/.gitlab-ci.yml
@@ -94,8 +100,10 @@ def from_file(fname, mosaic_dir, asce_dir, concurrent_jobs,
     sites_df['model'] = geolocate(lonlats, mosaic_df)
     count_sites_per_model = collections.Counter(sites_df.model)
     print(count_sites_per_model)
-    if 'vs30' not in sites_df.keys():
+    if vs30 is not None:  # the command line overrides the vs30 column
         sites_df['vs30'] = [vs30] * len(sites_df)
+    elif 'vs30' not in sites_df.keys():
+        sites_df['vs30'] = ['760'] * len(sites_df)
     models = []
     for vs30, dvf in sites_df.groupby('vs30'):
         # vs30 is a string and can contain multiple values, like '260 365 530'
@@ -175,7 +183,7 @@ def from_file(fname, mosaic_dir, asce_dir, concurrent_jobs,
 
 def run_site(lonlat_or_fname, mosaic_dir=None, asce_dir=None,
              *, hc: int = None, slowest: int = None,
-             concurrent_jobs: int = None, vs30: float = 760,
+             concurrent_jobs: int = None, vs30: str = None,
              asce_version: str = oqvalidation.OqParam.asce_version.default,
              job_ini: str = None):
     """
@@ -191,12 +199,15 @@ def run_site(lonlat_or_fname, mosaic_dir=None, asce_dir=None,
     except ImportError:
         sys.exit('Please install the rtgmpy wheel')
     mosaic_dir = mosaic_dir or config.directory.mosaic_dir
+    if vs30 is not None:
+        vs30 = _parse_vs30(vs30)
     if lonlat_or_fname.endswith('.csv'):
         return from_file(lonlat_or_fname, mosaic_dir, asce_dir,
                          concurrent_jobs, asce_version, vs30, job_ini)
     sites = lonlat_or_fname.replace(',', ' ').replace(':', ',')
     params = get_params_from(
-        dict(sites=sites, vs30=vs30, asce_version=asce_version), mosaic_dir,
+        dict(sites=sites, vs30=vs30 or '760', asce_version=asce_version),
+        mosaic_dir,
         job_ini=job_ini)
     logging.root.handlers = []  # avoid breaking the logs
     [jobctx] = engine.create_jobs([params], config.distribution.log_level,
@@ -214,7 +225,8 @@ run_site.asce_dir = 'directory where to store the results'
 run_site.hc = 'previous calculation ID'
 run_site.slowest = 'profile and show the slowest operations'
 run_site.concurrent_jobs = 'maximum number of concurrent jobs'
-run_site.vs30 = 'vs30 value for the calculation; ignored if in lonlat csv file'
+run_site.vs30 = ('vs30 value(s), comma-separated, e.g. 260,365,530; '
+                 'it overrides the vs30 column of the csv file, if any')
 run_site.asce_version = dict(
     help='ASCE version',
     choices=oqvalidation.OqParam.asce_version.validator.choices)
