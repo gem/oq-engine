@@ -117,13 +117,15 @@ class SInterCan15Mid(GMPE):
             self.gsims, ctx, imts)[0]
 
         # Computing adjusted means
+        if self.sgn:
+            # the delta depends only on the distance, not on the IMT
+            delta = np.minimum((0.15-0.0007 * ctx.rrup), 0.35)
         for m, imt in enumerate(imts):
             cff = self.COEFFS_SITE[imt]
             mean[m] = ((mean_zh06[m] + np.log(cff['mf'])) * 0.1 +
                        mean_am09[m] * 0.5 + mean_ab15[m] * 0.2 +
                        (mean_ga14[m] + np.log(cff['mf'])) * 0.2)
             if self.sgn:
-                delta = np.minimum((0.15-0.0007 * ctx.rrup), 0.35)
                 mean[m] += self.sgn * delta
             sig[m] = get_sigma(imt)
 

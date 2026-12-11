@@ -84,12 +84,14 @@ class WesternCan15Mid(BooreAtkinson2011):
 
         # set original values
         super().compute(ctx, imts, mean, sig, tau, phi)
+        if self.sgn:
+            # the delta depends only on the distance, not on the IMT
+            # adjust mean values using the recommended delta
+            # (see Atkinson and Adams, 2013)
+            # adjust mean values using the reccomended delta
+            delta = np.minimum(0.1 + 0.0007 * ctx.rjb, 0.3) * LOG10
         for m, imt in enumerate(imts):
             if self.sgn:
-                # adjust mean values using the recommended delta
-                # (see Atkinson and Adams, 2013)
-                # adjust mean values using the reccomended delta
-                delta = np.minimum(0.1 + 0.0007 * ctx.rjb, 0.3) * LOG10
                 mean[m] += self.sgn * delta
             sig[m] = get_sigma(imt)
 

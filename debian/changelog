@@ -1,4 +1,10 @@
   [Christopher Brooks]
+  * Faster classical calculations with the Atkinson and Boore (1995),
+    Pankow and Pechmann (2004), Sgobba (2020), Aristeidou (2023) and
+    CanadaSHM6 in-slab GMPEs and the NBCC 2015 Western and Sinter
+    GMPEs: the terms depending only on the site or the rupture are
+    computed once for all the intensity measure types, with the same
+    results
   * Faster classical calculations with the Atkinson and Boore (2006)
     GMPEs and the NRCan15 site term: the distance terms are computed
     once for all the intensity measure types, with the same results

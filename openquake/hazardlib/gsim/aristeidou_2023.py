@@ -232,6 +232,8 @@ class AristeidouEtAl2023(GMPE):
         <.base.GroundShakingIntensityModel.compute>`
         for spec of input and result values.
         """
+        # the style of faulting depends only on the rake, not on the IMT
+        mechanism = _get_style_of_faulting(ctx.rake)
         for m, imt in enumerate(imts):
             strength_ratio_inside_bounds = check_bounds(
                 CONSTS["available_strength_ratios"], imt.strength_ratio)
@@ -251,8 +253,6 @@ class AristeidouEtAl2023(GMPE):
                     f"Strength ratio of {imt.strength_ratio} out of bounds:"
                     f" {min(CONSTS['available_strength_ratios'])} - "
                     f"{max(CONSTS['available_strength_ratios'])}")
-            mechanism = _get_style_of_faulting(ctx.rake)
-
             # Magnitude function:
             f_m = _get_magnitude_term(C, ctx)
 

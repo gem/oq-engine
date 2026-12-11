@@ -245,6 +245,12 @@ class SgobbaEtAl2020(GMPE):
         """
         Eq.1 - page 2
         """
+        # the sites do not depend on the IMT, so the lookup in the kdtree
+        # is done once for all the IMTs
+        points = np.array([ctx.lon, ctx.lat]).T  # shape (N, 2)
+        _dsts, idxs = self.kdt.query(points)
+        dat = Data(self.Smodel, self.cluster, self.PERIODS,
+                   self.betaS2S, idxs)
         for m, imt in enumerate(imts):
             # Ergodic coeffs
             C = self.COEFFS[imt]
@@ -257,10 +263,6 @@ class SgobbaEtAl2020(GMPE):
                 self.be_std = C['tau_ev']
                 self.be = 0.0
             # Site correction
-            points = np.array([ctx.lon, ctx.lat]).T  # shape (N, 2)
-            _dsts, idxs = self.kdt.query(points)
-            dat = Data(self.Smodel, self.cluster, self.PERIODS,
-                       self.betaS2S, idxs)
             sc = 0
             phi_S2Sref = C['phi_S2S_ref']
             Bs_model = np.zeros(ctx.sids.shape)
