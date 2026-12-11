@@ -21,6 +21,7 @@ Module exports :class:`SgobbaEtAl2020`
 
 import os
 import copy
+import functools
 import numpy as np
 import pandas as pd
 from scipy.constants import g as gravity_acc
@@ -52,10 +53,44 @@ CONSTS = {'Mh': 5.0,
           'PseudoDepth': 6.0}
 
 
-def _get_cluster_correction(dat, C, ctx, imt):
+def _interp_rows(x, xp, fp):
     """
-    Get cluster correction. The use can specify various options through
-    the cluster parameter. The available options are:
+    Return np.interp(x, xp, fp[i]) for all the rows fp[i] at once, with
+    the same arithmetic of np.interp. Used for the coefficients of the
+    sites, to avoid a Python loop over the sites.
+    """
+    if x <= xp[0]:
+        return fp[:, 0]
+    if x >= xp[-1]:
+        return fp[:, -1]
+    j = np.searchsorted(xp, x, side='right') - 1
+    if xp[j] == x:
+        return fp[:, j]
+    slope = (fp[:, j + 1] - fp[:, j]) / (xp[j + 1] - xp[j])
+    return slope * (x - xp[j]) + fp[:, j]
+
+
+@functools.lru_cache(maxsize=None)
+def _load_cluster(cluster):
+    """
+    Return the coefficients of the cluster correction and the ones of
+    their st.dev., read from the data folder only once per cluster
+    """
+    fname = os.path.join(DATA_FOLDER,
+                         'P_model_cluster{:d}.csv'.format(cluster))
+    data = np.loadtxt(fname, delimiter=",", skiprows=1)
+    # for st.dev.
+    fname2 = os.path.join(DATA_FOLDER,
+                          'beta_dP2P_cluster{:d}.csv'.format(cluster))
+    data2 = np.loadtxt(fname2, delimiter=",", skiprows=1)
+    return data, data2
+
+
+def _get_clusters(dat, ctx):
+    """
+    Get the cluster of each site. The use can specify various options
+    through the cluster parameter. The available options are:
+
     - cluster = ''
         In this case the code finds the most appropriate correction using
         the rupture position
@@ -65,17 +100,10 @@ def _get_cluster_correction(dat, C, ctx, imt):
         The code uses the correction for the given cluster
     """
     shape = ctx.sids.shape
-    correction = np.zeros(shape)
-    # st.dev.
-    tau_L2L = np.full(shape, C['tau_L2L'])
-    Bp_model = np.zeros(shape)
-    phi_P2P = np.full(shape, C['phi_P2P'])
-
-    # No cluster correction
-    if dat.cluster == 0:
-        return correction, tau_L2L, Bp_model, phi_P2P
-    # the code finds the most appropriate correction
     clusters = np.zeros(shape, dtype=int)
+    # no cluster correction if cluster == 0
+    if dat.cluster == 0:
+        return clusters
     if dat.cluster == '':
         mesh = Mesh(np.asarray(ctx.hypo_lon), np.asarray(ctx.hypo_lat))
         # midp = ctx.surface.get_middle_point()
@@ -89,25 +117,31 @@ def _get_cluster_correction(dat, C, ctx, imt):
             clusters[within] = int(key)
     else:
         clusters[:] = dat.cluster
+    return clusters
+
+
+def _cluster_correction(dat, C, clusters, imt):
+    """
+    Get the cluster correction of the sites, given their clusters
+    (0 for the sites without cluster)
+    """
+    shape = clusters.shape
+    correction = np.zeros(shape)
+    # st.dev.
+    tau_L2L = np.full(shape, C['tau_L2L'])
+    Bp_model = np.zeros(shape)
+    phi_P2P = np.full(shape, C['phi_P2P'])
     # if IN clusters apply corrections; OUT clusters retain defaults
     for cluster in np.unique(clusters[clusters != 0]):
         selected = clusters == cluster
         # Cluster coefficients
-        fname = 'P_model_cluster{:d}.csv'.format(cluster)
-        fname = os.path.join(DATA_FOLDER, fname)
-        data = np.loadtxt(fname, delimiter=",", skiprows=1)
-        # for st.dev.
-        fname2 = 'beta_dP2P_cluster{:d}.csv'.format(cluster)
-        fname2 = os.path.join(DATA_FOLDER, fname2)
-        data2 = np.loadtxt(fname2, delimiter=",", skiprows=1)
+        data, data2 = _load_cluster(int(cluster))
         # Compute the coefficients, once for each index of the sites
         per = imt.period
         uniq, inv = np.unique(dat.idxs[selected], return_inverse=True)
-        corr = np.array([np.interp(per, dat.PERIODS, data[int(idx)][0:5])
-                         for idx in uniq])
+        corr = _interp_rows(per, dat.PERIODS, data[uniq, 0:5])
         # compute st.dev.
-        bp = np.array([np.interp(per, dat.PERIODS, data2[int(idx)][0:5])
-                       for idx in uniq])
+        bp = _interp_rows(per, dat.PERIODS, data2[uniq, 0:5])
         correction[selected] = corr[inv]
         Bp_model[selected] = bp[inv]
         # Adding L2L correction
@@ -116,6 +150,13 @@ def _get_cluster_correction(dat, C, ctx, imt):
         tau_L2L[selected] = 0
         phi_P2P[selected] = 0
     return correction, tau_L2L, Bp_model, phi_P2P
+
+
+def _get_cluster_correction(dat, C, ctx, imt):
+    """
+    Get cluster correction for the sites of ctx, see _get_clusters
+    """
+    return _cluster_correction(dat, C, _get_clusters(dat, ctx), imt)
 
 
 def _get_distance_term(C, mag, ctx):
@@ -146,11 +187,9 @@ def _get_site_correction(data, shape, imt):
     phi_S2Sref = np.zeros(shape)
     per = imt.period
     uniq, inv = np.unique(data.idxs, return_inverse=True)
-    corr = np.array([np.interp(per, data.PERIODS, data.Smodel[int(idx)][0:5])
-                     for idx in uniq])
+    corr = _interp_rows(per, data.PERIODS, data.Smodel[uniq, 0:5])
     # stand.dev.
-    bs = np.array([np.interp(per, data.PERIODS, data.betaS2S[int(idx)][0:5])
-                   for idx in uniq])
+    bs = _interp_rows(per, data.PERIODS, data.betaS2S[uniq, 0:5])
     return corr[inv], bs[inv], phi_S2Sref
 
 
@@ -251,6 +290,8 @@ class SgobbaEtAl2020(GMPE):
         _dsts, idxs = self.kdt.query(points)
         dat = Data(self.Smodel, self.cluster, self.PERIODS,
                    self.betaS2S, idxs)
+        # the cluster of each site does not depend on the IMT
+        clusters = _get_clusters(dat, ctx)
         for m, imt in enumerate(imts):
             # Ergodic coeffs
             C = self.COEFFS[imt]
@@ -270,8 +311,8 @@ class SgobbaEtAl2020(GMPE):
                 sc, Bs_model, phi_S2Sref = _get_site_correction(
                     dat, ctx.sids.shape, imt)
 
-            cc, tau_L2L, Bp_model, phi_P2P = _get_cluster_correction(
-                dat, C, ctx, imt)
+            cc, tau_L2L, Bp_model, phi_P2P = _cluster_correction(
+                dat, C, clusters, imt)
             # Get mean
             mean[m] = (C['a'] + _get_magnitude_term(C, ctx.mag) +
                        _get_distance_term(C, ctx.mag, ctx) +
