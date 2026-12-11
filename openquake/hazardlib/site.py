@@ -570,9 +570,8 @@ class SiteCollection(object):
     # tested in classical/case_38
     def multiply(self, vs30s):
         """
-        Multiply a site collection with the given vs30 values.
-        NB: if there are multiple values the sites with vs30 = -999. are
-        multiplied, otherwise the given value is applied to all sites.
+        Multiply a site collection with the given vs30 values: each site is
+        copied once for each value.
         If there are several vs30 values, the custom_site_id of each copy
         ends with the index of its vs30.
         """
@@ -589,24 +588,10 @@ class SiteCollection(object):
             names.insert(0, 'custom_site_id')
         else:
             new_csi = False
-        ok = self['vs30'] == -999.
-        sites_to_multiply = ok.sum()
-        tot = sites_to_multiply * n + (N - sites_to_multiply)
-        array = numpy.empty(tot, dt)
+        array = numpy.empty(N * n, dt)
         j = 0
         multi_vs30 = len(vs30s) > 1
         for i, orig_rec in enumerate(self.array):
-            if multi_vs30 and not ok[i]:  # do not multiply
-                rec = array[j]
-                for name in names:
-                    if name == 'custom_site_id':
-                        rec[name] = (f'{j}'.encode('ascii') if new_csi
-                                     else orig_rec[name])
-                    else:
-                        rec[name] = orig_rec[name]
-                j += 1
-                continue
-            # else override the vs30
             for k, vs30 in enumerate(vs30s):
                 rec = array[j]
                 for name in names:
