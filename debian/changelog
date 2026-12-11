@@ -1,4 +1,7 @@
   [Michele Simionato]
+  * Faster classical calculations with the Zhao et al. (2016) GMPEs:
+    the site amplification is computed for all the sites at once,
+    with the same results
   * Faster classical calculations with the Derras et al. (2014) and
     Bayless and Abrahamson (2018) GMPEs: the matrix products of
     Derras et al. are computed for all the sites at once, and the
