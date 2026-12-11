@@ -666,6 +666,16 @@ class ClassicalTestCase(CalculatorTestCase):
         aac(sitecol.z1pt0, [41.306642, 228.885095, 31.070149] , atol=1e-6)
         aac(sitecol.z2pt5, [0.606824, 0.979697, 0.572241], atol=1e-6)
 
+    def test_case_38_override_all_sites(self):
+        # with override_vs30_all_sites the sites with a Vs30 from the site
+        # model are multiplied too
+        self.run_calc(case_38.__file__, 'job.ini',
+                      override_vs30_all_sites='true')
+        sitecol = self.calc.datastore['sitecol']
+        ae(sitecol.custom_site_id,
+           [b'1001:0', b'1001:1', b'1002:0', b'1002:1'])
+        aac(sitecol.vs30, [500, 800, 500, 800])
+
     def test_case_39(self):
         # Test that unsupported IMTs in an IMT-dependent weighting scheme
         # in a GMM logic tree are not raising an error if they are set to
