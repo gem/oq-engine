@@ -88,42 +88,15 @@ def _scale_features(X: np.ndarray) -> np.ndarray:
     return X * _SCALE + _MIN
 
 
-def _predict_ln_im(output_name: str, X_scaled: np.ndarray,
-                     sess: PicklableInferenceSession) -> np.ndarray:
+def _get_features(ctx):
     """
-    Evaluate the bundled ONNX model and return ln(IM) in training units.
-    """
-    input_name = sess.get_inputs()[0].name  # Should be 'float_input'
-
-    # Run inference only for the requested output
-    out = sess.run([output_name], {input_name: X_scaled})[0]
-    return np.asarray(out, dtype=float).reshape(-1)
-
-
-def _mean_and_std_from_ctx(gsim, ctx, imt):
-    """
-    Core prediction logic for a single IMT, using the vectorized `ctx`
-    (numpy.recarray) used by modern OpenQuake.
+    Return the scaled features used by the ONNX model, shape (N, 6).
+    They do not depend on the IMT, so they are computed only once.
 
     Parameters
     ----------
-    gsim : Mohammadi2023Turkiye instance
-    ctx  : numpy.recarray
+    ctx : numpy.recarray
         Must provide fields: mag, rake, rjb, vs30
-    imt  : IMT instance (PGA, PGV, SA(...))
-
-    Returns
-    -------
-    ln_im : np.ndarray, shape (N,)
-        ln(IM) in OQ units:
-           - ln(PGA), ln(SA) in g
-           - ln(PGV) in cm/s
-    sigma_intra : np.ndarray, shape (N,)
-        Intra-event stddev (σ_intra)
-    tau_inter   : np.ndarray, shape (N,)
-        Inter-event stddev (τ)
-    phi_total   : np.ndarray, shape (N,)
-        Total stddev (σ_total)
     """
     N = len(ctx)
 
@@ -143,52 +116,37 @@ def _mean_and_std_from_ctx(gsim, ctx, imt):
 
     # Order: Mw, Vs30, RJB, normal, reverse, strike_slip
     X = np.column_stack([Mw, Vs30, RJB, normal, reverse, strike_slip])
-    X_scaled = _scale_features(X).astype(np.float32)
+    return _scale_features(X).astype(np.float32)
 
-    # IMT identification
+
+def _get_key(imt):
+    """
+    Return the name of the ONNX output for the IMT and its kind
+    (PGA, PGV or SA)
+    """
     if imt.string == "PGA":
-        kind, period = "PGA", None
-        key = "ln(PGA)"
-
+        return "ln(PGA)", "PGA"
     elif imt.string == "PGV":
-        kind, period = "PGV", None
-        key = "ln(PGV)"
-
+        return "ln(PGV)", "PGV"
     elif imt.period:
-        period = float(imt.period)
-        kind = "SA"
-        key = f"ln(PSA={period})"
+        return f"ln(PSA={float(imt.period)})", "SA"
+    try:
+        imt_str = str(imt)
+    except Exception:
+        imt_str = repr(imt)
+    raise ValueError(f"IMT {imt_str} not supported in Mohammadi2023Turkiye")
 
-    else:
-        try:
-            imt_str = str(imt)
-        except Exception:
-            imt_str = repr(imt)
-        raise ValueError(f"IMT {imt_str} not supported in Mohammadi2023Turkiye")
 
-    # Prediction in training units, then convert to OQ units
-    ln_im_train = _predict_ln_im(key, X_scaled, gsim.session)
+def _predict_ln_im(keys, X_scaled, sess):
+    """
+    Evaluate the bundled ONNX model once and return the ln(IM) in
+    training units, one array for each output name in keys.
+    """
+    input_name = sess.get_inputs()[0].name  # Should be 'float_input'
 
-    if kind in ("PGA", "SA"):
-        # cm/s^2 -> g (still in ln)
-        ln_im = ln_im_train - np.log(981.0)
-    else:
-        # PGV already in cm/s
-        ln_im = ln_im_train
-
-    # Standard deviations from stds.csv (all in ln-units)
-    #   Sigma -> intra-event
-    #   Tau   -> inter-event
-    #   Phi   -> total
-    sigma_val = gsim.sigma_intra[key]  # intra-event
-    tau_val   = gsim.tau_inter[key]    # inter-event
-    phi_val   = gsim.phi_total[key]    # total
-
-    sigma_intra = np.full_like(ln_im, sigma_val)
-    tau_inter   = np.full_like(ln_im, tau_val)
-    phi_total   = np.full_like(ln_im, phi_val)
-
-    return ln_im, sigma_intra, tau_inter, phi_total
+    # Run inference only for the requested outputs
+    outs = sess.run(keys, {input_name: X_scaled})
+    return [np.asarray(out, dtype=float).reshape(-1) for out in outs]
 
 
 class Mohammadi2023Turkiye(GMPE):
@@ -252,11 +210,24 @@ class Mohammadi2023Turkiye(GMPE):
         """
         Compute method for Mohammadi et al. 2023 GSIM.
         """
-        for m, imt in enumerate(imts):
-            ln_im, sigma_intra, tau_inter, phi_total = _mean_and_std_from_ctx(
-                self, ctx, imt)
+        # features and model run are shared by all the IMTs
+        X_scaled = _get_features(ctx)
+        outputs = [_get_key(imt) for imt in imts]
+        ln_ims = _predict_ln_im([key for key, _ in outputs], X_scaled,
+                                self.session)
+        for m, ((key, kind), ln_im_t) in enumerate(zip(outputs, ln_ims)):
+            if kind in ("PGA", "SA"):
+                # cm/s^2 -> g (still in ln)
+                ln_im = ln_im_t - np.log(981.0)
+            else:
+                # PGV already in cm/s
+                ln_im = ln_im_t
             # Fill rows for IMT m
             mean[m, :] = ln_im
-            sig[m, :]  = phi_total     # TOTAL
-            tau[m, :]  = tau_inter     # INTER-EVENT
-            phi[m, :]  = sigma_intra   # INTRA-EVENT
+            # Standard deviations from stds.csv (all in ln-units)
+            #   Sigma -> intra-event
+            #   Tau   -> inter-event
+            #   Phi   -> total
+            sig[m, :] = self.phi_total[key]     # TOTAL
+            tau[m, :] = self.tau_inter[key]     # INTER-EVENT
+            phi[m, :] = self.sigma_intra[key]   # INTRA-EVENT

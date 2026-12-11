@@ -1,4 +1,7 @@
   [Christopher Brooks]
+  * Faster classical calculations with the Karimzadeh et al. (2023) and
+    Mohammadi et al. (2023) GMPEs: the ONNX model is evaluated once for
+    all the intensity measure types, with the same results
   * Faster classical calculations with the Atkinson and Boore (1995, 2006),
     Pankow and Pechmann (2004), Sgobba (2020), Aristeidou (2023), Phung et
     al. (2020), Zhang and Zhao (2005), Zhao et al. (2006, 2016), Boore and
