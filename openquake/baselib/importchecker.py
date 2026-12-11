@@ -79,7 +79,7 @@ KNOWN = {
 
 # directories and files skipped by default: the ansible tests, the
 # build script (setuptools is a build requirement) and the _unc package
-DEFAULT_EXCLUDES = ['ansible', 'setup.py', 'openquake/_unc']
+DEFAULT_EXCLUDES = ['ansible', 'setup.py', 'openquake/_unc', 'venv', "build"]
 
 # local (and possibly missing) files imported from sys.path, i.e.
 # local_settings.py in the current folder: they are not packages
