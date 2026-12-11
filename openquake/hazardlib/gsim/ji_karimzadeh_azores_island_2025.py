@@ -81,6 +81,13 @@ class JiEtAl2025Azores(GMPE):
         # Pseudo-depth constant used in distance term
         h_const = 3.0
 
+        # the distance terms do not depend on the IMT
+        # Geometric spreading distance (3 km pseudo-depth is fixed)
+        r_geo = np.sqrt(ctx.rjb ** 2 + h_const ** 2)
+        log_r_geo = np.log(r_geo)
+        # Anelastic attenuation term using approximate slant distance
+        r_hypo_approx = np.sqrt(ctx.rjb ** 2 + ctx.hypo_depth ** 2)
+
         for m, imt in enumerate(imts):
             # Load coefficients linked to current IMT
             C = self.COEFFS[imt]
@@ -107,12 +114,9 @@ class JiEtAl2025Azores(GMPE):
             # Geometric spreading coefficient
             slope_geo = C["c5"] + C["c6"] * (ctx.mag - 4.5)
 
-            # Geometric spreading distance (3 km pseudo-depth is fixed)
-            r_geo = np.sqrt(ctx.rjb ** 2 + h_const ** 2)
-            term_geo = slope_geo * np.log(r_geo)
+            term_geo = slope_geo * log_r_geo
 
             # Anelastic attenuation term using approximate slant distance
-            r_hypo_approx = np.sqrt(ctx.rjb ** 2 + ctx.hypo_depth ** 2)
             term_anel = C["c7"] * r_hypo_approx
 
             f_dis = term_geo + term_anel

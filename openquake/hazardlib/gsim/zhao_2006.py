@@ -380,16 +380,16 @@ class ZhaoEtAl2006SSlab(ZhaoEtAl2006Asc):
         <.base.GroundShakingIntensityModel.compute>`
         for spec of input and result values.
         """
+        # to avoid singularity at 0.0 (in the calculation of the
+        # slab correction term), replace 0 values with 0.1
+        # the distances do not depend on the IMT, so they are set once
+        d = np.array(ctx.rrup)  # make a copy
+        d[d == 0.0] = 0.1
         for m, imt in enumerate(imts):
             # extracting dictionary of coefficients specific to required
             # intensity measure type.
             C = self.COEFFS_ASC[imt]
             C_SSLAB = self.COEFFS_SSLAB[imt]
-
-            # to avoid singularity at 0.0 (in the calculation of the
-            # slab correction term), replace 0 values with 0.1
-            d = np.array(ctx.rrup)  # make a copy
-            d[d == 0.0] = 0.1
 
             # mean value as given by equation 1, p. 901, without considering
             # faulting style and intraslab terms (that is FR, SS, SSL = 0) and
@@ -511,18 +511,19 @@ class ZhaoEtAl2006SSlabNSHMP2014(ZhaoEtAl2006SSlab):
         <.base.GroundShakingIntensityModel.compute>`
         for spec of input and result values.
         """
+        # to avoid singularity at 0.0 (in the calculation of the
+        # slab correction term), replace 0 values with 0.1
+        # the distances and the magnitude do not depend on the IMT, so they
+        # are set once
+        d = np.array(ctx.rrup)  # make a copy
+        d[d == 0.0] = 0.1
+        rup_mag = np.clip(ctx.mag, 0., 7.8)
         for m, imt in enumerate(imts):
             # extracting dictionary of coefficients specific to required
             # intensity measure type.
             C = self.COEFFS_ASC[imt]
             C_SSLAB = self.COEFFS_SSLAB[imt]
 
-            # to avoid singularity at 0.0 (in the calculation of the
-            # slab correction term), replace 0 values with 0.1
-            d = np.array(ctx.rrup)  # make a copy
-            d[d == 0.0] = 0.1
-
-            rup_mag = np.clip(ctx.mag, 0., 7.8)
             # mean value as given by equation 1, p. 901, without considering
             # faulting style and intraslab terms (that is FR, SS, SSL = 0) and
             # inter and intra event terms, plus the magnitude-squared term
@@ -650,17 +651,17 @@ class ZhaoEtAl2006SSlabCascadia(ZhaoEtAl2006SSlab):
         <.base.GroundShakingIntensityModel.compute>`
         for spec of input and result values.
         """
+        # to avoid singularity at 0.0 (in the calculation of the
+        # slab correction term), replace 0 values with 0.1
+        # the distances do not depend on the IMT, so they are set once
+        d = np.array(ctx.rrup)  # make a copy
+        d[d == 0.0] = 0.1
         for m, imt in enumerate(imts):
             # extracting dictionary of coefficients specific to required
             # intensity measure type.
             C = self.COEFFS_ASC[imt]
             C_SSLAB = self.COEFFS_SSLAB[imt]
             C_SF = COEFFS_SITE_FACTORS[imt]
-
-            # to avoid singularity at 0.0 (in the calculation of the
-            # slab correction term), replace 0 values with 0.1
-            d = np.array(ctx.rrup)  # make a copy
-            d[d == 0.0] = 0.1
 
             # mean value as given by equation 1, p. 901, without considering
             # faulting style and intraslab terms (that is FR, SS, SSL = 0) and

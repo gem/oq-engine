@@ -153,6 +153,15 @@ class PhungEtAl2020Asc(GMPE):
         for spec of input and result values.
         """
         s = self.CONSTANTS
+        # the terms depending only on the magnitude, the distances, the dip
+        # and the Vs30 are the same for all the IMTs
+        cos_dip = np.cos(np.radians(ctx.dip))
+        cosh_mag = np.cosh(2 * np.maximum(ctx.mag - 4.5, 0))
+        dir_dist = np.maximum(1 - np.maximum(ctx.rrup - 40, 0) / 30, 0)
+        dir_mag = np.clip((ctx.mag - 5.5) / 0.8, 0., 1.)
+        fmag_lin = s['c2'] * (ctx.mag - 6)
+        log_vs = np.minimum(np.log(ctx.vs30 / 1130), 0)
+        vs_term = np.minimum(ctx.vs30, 1130) - 360
         for m, imt in enumerate(imts):
             C = self.COEFFS[imt]
 
@@ -160,20 +169,19 @@ class PhungEtAl2020Asc(GMPE):
             # main shock [1]
             lnmed += C['c1']
             # dip term [5]
-            lnmed += (C['c11'] + C['c11_b'] / np.cosh(2 * np.maximum(
-                ctx.mag - 4.5, 0))) * np.cos(np.radians(ctx.dip)) ** 2
+            lnmed += (C['c11'] + C['c11_b'] / cosh_mag) * cos_dip ** 2
             # hanging wall term [12]
-            lnmed += (ctx.rx >= 0) * C['c9'] * np.cos(np.radians(ctx.dip))\
+            lnmed += (ctx.rx >= 0) * C['c9'] * cos_dip\
                 * (C['c9_a'] + (1 - C['c9_a']) * np.tanh(ctx.rx / C['c9_b']))\
                 * (1 - np.sqrt(ctx.rjb ** 2 + ztor ** 2) / (ctx.rrup + 1))
             # directivity [11]
             lnmed += C['c8'] \
-                * np.maximum(1 - np.maximum(ctx.rrup - 40, 0) / 30, 0) \
-                * np.clip((ctx.mag - 5.5) / 0.8, 0., 1.) \
+                * dir_dist \
+                * dir_mag \
                 * np.exp(s['c8_a'] * (ctx.mag - C['c8_b']) ** 2) \
                 * self.d_dpp
             # fmag [6, 7]
-            lnmed += s['c2'] * (ctx.mag - 6)
+            lnmed += fmag_lin
             lnmed += (s['c2'] - C['c3']) / C['c_n'] \
                 * np.logaddexp(0.0, C['c_n'] * (C['c_m'] - ctx.mag))
             lnmed += _distance_attenuation(
@@ -181,10 +189,8 @@ class PhungEtAl2020Asc(GMPE):
 
             sa1130 = np.exp(lnmed)
             # site response [14, 15]
-            lnmed += C['phi1' + self.region] * np.minimum(
-                np.log(ctx.vs30 / 1130), 0)
-            lnmed += C['phi2'] * (np.exp(C['phi3'] * (
-                np.minimum(ctx.vs30, 1130) - 360)) - np.exp(
+            lnmed += C['phi1' + self.region] * log_vs
+            lnmed += C['phi2'] * (np.exp(C['phi3'] * vs_term) - np.exp(
                     C['phi3'] * (1130 - 360))) * np.log(
                         (sa1130 + C['phi4']) / C['phi4'])
             # basin term [16]

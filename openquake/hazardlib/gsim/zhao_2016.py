@@ -634,11 +634,12 @@ class ZhaoEtAl2016Asc(GMPE):
         <.base.GroundShakingIntensityModel.compute>`
         for spec of input and result values.
         """
+        # the site classes depend only on the Vs30, not on the IMT
+        _s_c, idx = _get_site_classification(ctx.vs30)
         for m, imt in enumerate(imts):
             C = self.COEFFS[imt]
             C_SITE = self.COEFFS_SITE[imt]
             trt = self.DEFINED_FOR_TECTONIC_REGION_TYPE
-            _s_c, idx = _get_site_classification(ctx.vs30)
             sa_rock = (get_magnitude_scaling_term(trt, C, ctx) +
                        get_sof_term(trt, C, ctx) +
                        get_depth_term(trt, C, ctx) +
