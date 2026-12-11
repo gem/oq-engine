@@ -471,6 +471,12 @@ class CanadaSHM6_InSlab_AtkinsonBoore2003SSlabCascadia55(
                                     PGA())
         pga_rock = 10 ** (pga_rock)
 
+        # the depth and the distance terms depend only on the magnitude,
+        # the depth and the distance, not on the IMT
+        hypo_depth = np.clip(ctx.hypo_depth, 0, 100.)
+        delta = 0.00724 * 10 ** (0.507 * mag)
+        R = np.sqrt(ctx.rrup ** 2 + delta ** 2)
+
         for m, imt in enumerate(imts):
 
             extrapolate = False
@@ -494,10 +500,6 @@ class CanadaSHM6_InSlab_AtkinsonBoore2003SSlabCascadia55(
 
             # compute actual mean and convert from log10 to ln and units from
             # cm/s**2 to g
-            hypo_depth = np.clip(ctx.hypo_depth, 0, 100.)
-            delta = 0.00724 * 10 ** (0.507 * mag)
-            R = np.sqrt(ctx.rrup ** 2 + delta ** 2)
-
             s_amp = _compute_soil_amplification(C, ctx, pga_rock, imt)
 
             mean[m] = (
