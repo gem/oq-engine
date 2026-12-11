@@ -89,8 +89,6 @@ def test_vs30_column_is_used_without_option(tmp_path, monkeypatch):
     # one job for each model, with the vs30 value of its site
     vs30s = sorted(c.args[0]['vs30'] for c in get_params.call_args_list)
     assert vs30s == ['300', '500']
-    # without --vs30 the sites of the site model keep their vs30
-    assert 'override_vs30_all_sites' not in get_params.return_value
 
 
 def test_vs30_option_overrides_vs30_column(tmp_path, monkeypatch):
@@ -104,7 +102,6 @@ def test_vs30_option_overrides_vs30_column(tmp_path, monkeypatch):
     dic = get_params.call_args.args[0]
     assert dic['vs30'] == '260 365 530'
     assert dic['siteid'] == 'JPN-a JPN-b'
-    assert get_params.return_value['override_vs30_all_sites'] == 'true'
 
 
 def test_several_vs30_values_for_one_model_are_refused(tmp_path, monkeypatch):

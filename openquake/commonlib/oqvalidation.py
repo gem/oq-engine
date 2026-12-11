@@ -74,13 +74,6 @@ override_vs30:
   Example: *override_vs30 = 800*
   Default: None
 
-override_vs30_all_sites:
-  If True, override_vs30 applies also to the sites with a Vs30 from the
-  site model. Without it, with several Vs30 values only the sites without
-  a Vs30 from the site model are multiplied
-  Example: *override_vs30_all_sites = true*
-  Default: False
-
 aggregate_by:
   Used to compute aggregate losses and aggregate loss curves in risk
   calculations. Takes in input one or more exposure tags.
@@ -1201,7 +1194,6 @@ class OqParam(valid.ParamSet):
 
     hazard_imtls = {}
     override_vs30 = valid.Param(valid.positivefloats, ())
-    override_vs30_all_sites = valid.Param(valid.boolean, False)
     aggregate_by = valid.Param(valid.namelists, [])
     aggregate_exposure = valid.Param(valid.boolean, False)
     aggregate_loss_curves_types = valid.Param(

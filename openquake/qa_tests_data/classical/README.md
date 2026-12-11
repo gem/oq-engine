@@ -37,7 +37,6 @@
 |case\_36|Test magnitude-dependent aspect ratios|
 |case\_37|Christchurch GMPEs|
 |case\_38|Example with custom site id and BCHydro GMPEs|
-|case\_38\_override\_all\_sites|Test override_vs30_all_sites with two values and a site model
 |case\_39|Test checking of IMT-dependent weights with unsupported IMTs|
 |case\_39\_disagg\_by\_src|Test disagg_by_src with IMT-dependent weights|
 |case\_40|NGAEast GMPEs|

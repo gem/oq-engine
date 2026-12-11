@@ -1,8 +1,7 @@
   [Michele Simionato]
-  * oq mosaic: --vs30 overrides the vs30 of all the sites, also of the sites
-    with a vs30 from the site model; the new job parameter
-    override_vs30_all_sites does it, and the engine keeps its behaviour
-    otherwise
+  * override_vs30 overrides the vs30 of all the sites, also of those with a
+    vs30 from the site model: with several values each site is copied for
+    each value, so that oq mosaic --vs30 overrides every site
   * The ASCE 7 and ASCE 41 tables have one row for each vs30 value of a site
     when several vs30 values are given: custom_site_id ends with the index of
     the vs30 (e.g. CCA1:0) and each row uses its own vs30

@@ -105,8 +105,6 @@ def from_file(fname, mosaic_dir, asce_dir, concurrent_jobs,
     elif 'vs30' not in sites_df.keys():
         sites_df['vs30'] = ['760'] * len(sites_df)
     models = []
-    # with --vs30 the value overrides the one of the site model of all sites
-    override_all = vs30 is not None
     for vs30, dvf in sites_df.groupby('vs30'):
         # vs30 is a string and can contain multiple values, like '260 365 530'
         # it is used to set override_vs30 in `get_params_from` and then
@@ -129,8 +127,6 @@ def from_file(fname, mosaic_dir, asce_dir, concurrent_jobs,
             dic = dict(sites=sites, vs30=str(vs30), asce_version=asce_version,
                        siteid=' '.join(map(str, ids[model])))
             params = get_params_from(dic, mosaic_dir, job_ini=job_ini)
-            if override_all:
-                params['override_vs30_all_sites'] = 'true'
             params['exports'] = 'csv'
             params['export_dir'] = os.path.abspath(
                 os.path.join(asce_dir, model))
@@ -215,8 +211,6 @@ def run_site(lonlat_or_fname, mosaic_dir=None, asce_dir=None,
         dict(sites=sites, vs30=vs30 or '760', asce_version=asce_version),
         mosaic_dir,
         job_ini=job_ini)
-    if vs30 is not None:  # with --vs30 it overrides the site model of all
-        params['override_vs30_all_sites'] = 'true'
     logging.root.handlers = []  # avoid breaking the logs
     [jobctx] = engine.create_jobs([params], config.distribution.log_level,
                                   None, getpass.getuser(), hc)
