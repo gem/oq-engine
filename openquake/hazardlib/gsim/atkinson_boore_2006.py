@@ -242,17 +242,20 @@ def _extract_coeffs(self, imt):
     return C_HR, C_BC, C_SR, SC
 
 
-def _get_mean(self, vs30, mag, rrup, imt, scale_fac):
+def _get_dists(rrup):
+    # distance terms: they do not depend on the IMT, so they are computed
+    # once for all the IMTs and passed to _get_mean
+    rrup = _clip_distances(rrup)
+    return (rrup, _compute_f0_factor(rrup), _compute_f1_factor(rrup),
+            _compute_f2_factor(rrup))
+
+
+def _get_mean(self, vs30, mag, dists, imt, scale_fac):
     """
     Compute and return mean
     """
     C_HR, C_BC, C_SR, SC = _extract_coeffs(self, imt)
-
-    rrup = _clip_distances(rrup)
-
-    f0 = _compute_f0_factor(rrup)
-    f1 = _compute_f1_factor(rrup)
-    f2 = _compute_f2_factor(rrup)
+    rrup, f0, f1, f2 = dists
 
     pga_bc = _get_pga_bc(
         self.COEFFS_BC[PGA()], f0, f1, f2, SC, mag, rrup, vs30, scale_fac)
@@ -420,22 +423,26 @@ class AtkinsonBoore2006(GMPE):
         if self.CUTOFF_RRUP:  # for SGS subclass
             ctx = ctx.copy()
             ctx.rrup[ctx.rrup <= self.CUTOFF_RRUP] = self.CUTOFF_RRUP
+        # the distances and the stress drop scaling factor do not depend
+        # on the IMT, so they are computed once for all the IMTs
+        dists = _get_dists(ctx.rrup)
+        if self.mag_eq == "NA":
+            if 'Modified' in self.__class__.__name__:
+                # stress drop scaling factor is now a property of magnitude
+                scale_fac = _get_stress_drop_scaling_factor(ctx.mag)
+            else:
+                scale_fac = 0
         for m, imt in enumerate(imts):
             if self.mag_eq == "NA":
-                if 'Modified' in self.__class__.__name__:
-                    # stress drop scaling factor is now a property of magnitude
-                    scale_fac = _get_stress_drop_scaling_factor(ctx.mag)
-                else:
-                    scale_fac = 0
                 mean[m] = _get_mean(
-                    self, ctx.vs30, ctx.mag, ctx.rrup, imt,
+                    self, ctx.vs30, ctx.mag, dists, imt,
                     scale_fac=scale_fac)
                 set_sig(self.kind, None, sig[m], tau[m], phi[m])
             else:
                 mag = _convert_magnitude(self.mag_eq, ctx.mag)
                 # stress drop scaling factor defined in subroutine getAB06
                 mean[m] = _get_mean(
-                    self, ctx.vs30, mag, ctx.rrup, imt,
+                    self, ctx.vs30, mag, dists, imt,
                     scale_fac=self.scale_fac)
                 mean[m] = clip_mean(imt, mean[m])
                 set_sig(self.kind, None, sig[m], tau[m], phi[m])

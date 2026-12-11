@@ -1,4 +1,7 @@
   [Christopher Brooks]
+  * Faster classical calculations with the Atkinson and Boore (2006)
+    GMPEs and the NRCan15 site term: the distance terms are computed
+    once for all the intensity measure types, with the same results
   * Removed an unreachable SA(4 s) /= 0.550 block from
     CanadaSHM6_InSlab_AtkinsonBoore2003SSlabCascadia55 (and the
     Cascadia30 variant). The class caps MAX_SA at 3.0 s, so SA(4 s)
