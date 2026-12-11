@@ -42,12 +42,12 @@ def test_cluster_selection_independent_of_batch():
                             names='sids,hypo_lon,hypo_lat')
     coeffs = model.COEFFS[PGA()]
     dat = Data(None, '', model.PERIODS, None, np.zeros(3, dtype=int),
-               model.cluster_coeffs)
+               model.cluster_coeffs, model.regions)
     combined = _cluster_correction(
         dat, coeffs, _get_clusters(dat, ctx), PGA())
     for i in range(len(ctx)):
         one = Data(None, '', model.PERIODS, None, np.zeros(1, dtype=int),
-                   model.cluster_coeffs)
+                   model.cluster_coeffs, model.regions)
         separate = _cluster_correction(
             one, coeffs, _get_clusters(one, ctx[i:i+1]), PGA())
         for batch_values, single_values in zip(combined, separate):

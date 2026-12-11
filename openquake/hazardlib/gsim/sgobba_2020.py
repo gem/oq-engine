@@ -92,12 +92,9 @@ def _get_clusters(dat, ctx):
         # midp = ctx.surface.get_middle_point()
         # mesh = Mesh(np.array([midp.longitude]),np.array([midp.latitude]))
 
-        for key in REGIONS:
-            coo = np.array(REGIONS[key])
-            pnts = [Point(lo, la) for lo, la in zip(coo[:, 0], coo[:, 1])]
-            poly = Polygon(pnts)
+        for key, poly in dat.regions.items():
             within = poly.intersects(mesh) & (clusters == 0)
-            clusters[within] = int(key)
+            clusters[within] = key
     else:
         clusters[:] = dat.cluster
     return clusters
@@ -172,17 +169,18 @@ def _get_site_correction(data, shape, imt):
 class Data(object):
     """Helper class"""
     def __init__(self, smodel, cluster, periods, betaS2S, idxs,
-                 cluster_coeffs):
+                 cluster_coeffs, regions):
         self.Smodel = smodel
         self.cluster = copy.copy(cluster)
         self.PERIODS = periods
         self.betaS2S = betaS2S
         self.idxs = idxs
         self.cluster_coeffs = cluster_coeffs
+        self.regions = regions
 
 
-# NB: the implementation here is HORRIBLE performance-wise,
-# because it is using KDTree and pandas!
+# NB: the coefficients and the region polygons are read or built in
+# __init__; compute does one KDTree query and the cluster tests per call
 class SgobbaEtAl2020(GMPE):
     """
     Implements the GMM proposed by Sgobba et al. (2020).
@@ -269,6 +267,12 @@ class SgobbaEtAl2020(GMPE):
                 DATA_FOLDER, 'beta_dP2P_cluster{:d}.csv'.format(cluster))
             data2 = np.loadtxt(fname2, delimiter=",", skiprows=1)
             self.cluster_coeffs[cluster] = data, data2
+        # Region polygons of the clusters, built once
+        self.regions = {}
+        for key in REGIONS:
+            coo = np.array(REGIONS[key])
+            pnts = [Point(lo, la) for lo, la in zip(coo[:, 0], coo[:, 1])]
+            self.regions[int(key)] = Polygon(pnts)
 
     def compute(self, ctx: np.recarray, imts, mean, sig, tau, phi):
         """
@@ -279,7 +283,7 @@ class SgobbaEtAl2020(GMPE):
         points = np.array([ctx.lon, ctx.lat]).T  # shape (N, 2)
         _dsts, idxs = self.kdt.query(points)
         dat = Data(self.Smodel, self.cluster, self.PERIODS,
-                   self.betaS2S, idxs, self.cluster_coeffs)
+                   self.betaS2S, idxs, self.cluster_coeffs, self.regions)
         # the cluster of each site does not depend on the IMT
         clusters = _get_clusters(dat, ctx)
         for m, imt in enumerate(imts):
