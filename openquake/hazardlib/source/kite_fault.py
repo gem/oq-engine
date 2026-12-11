@@ -70,8 +70,9 @@ def _get_meshes(omsh, rup_s, rup_d, f_strike, f_dip):
         The floating step along the dip. Same convention as `f_strike`, with
         the fraction referred to the rupture width (i.e. to `rup_d`)
     :returns:
-        A list of :class:`openquake.hazardlib.geo.mesh.Mesh` instances, one
-        for each rupture
+        A list of pairs (first column, :class:`openquake.hazardlib.geo.mesh.
+        Mesh` instance), one for each rupture; the first column of the
+        rupture in the fault mesh is its position along strike
     """
     meshes = []
 
@@ -116,7 +117,7 @@ def _get_meshes(omsh, rup_s, rup_d, f_strike, f_dip):
                 msh = Mesh(omsh.lons[j:j + rup_d, i:i + rup_s],
                            omsh.lats[j:j + rup_d, i:i + rup_s],
                            omsh.depths[j:j + rup_d, i:i + rup_s])
-                meshes.append(msh)
+                meshes.append((int(i), msh))
     return meshes
 
 
@@ -345,13 +346,14 @@ class KiteFaultSource(ParametricSeismicSource):
             if only_rates:
                 yield np.full(len(sampled), occ_rate)
                 continue
-            for msh in sampled:
+            for col, msh in sampled:
                 surf = KiteSurface(msh)
                 hypocenter = surf.get_center()
-                # Yield an instance of a ParametricProbabilisticRupture
-                yield ppr(mag, self.rake, self.tectonic_region_type,
+                rup = ppr(mag, self.rake, self.tectonic_region_type,
                           hypocenter, surf, occ_rate,
                           self.temporal_occurrence_model)
+                rup.strike_column = col  # the position along strike
+                yield rup
 
     def _gen_meshes(self):
         """
@@ -364,8 +366,9 @@ class KiteFaultSource(ParametricSeismicSource):
 
         :yields:
             Triples (magnitude, occurrence rate of each rupture, list of
-            rupture meshes). The rate of each rupture is the annual rate of
-            the magnitude divided by the number of ruptures
+            pairs (first column, rupture mesh)). The rate of each rupture
+            is the annual rate of the magnitude divided by the number of
+            ruptures
         """
         surface = self.surface
         for mag, mag_occ_rate in self.get_annual_occurrence_rates():

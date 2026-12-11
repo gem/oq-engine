@@ -326,6 +326,7 @@ def get_csm(oq, full_lt, dstore=None):
         infer_occur_rates=oq.infer_occur_rates,
         filter_sourcecodes=oq.filter_sourcecodes,
         dip_spacing=oq.dip_spacing)
+    converter.ignore_hypo_depths = oq.calculation_mode == 'displacement'
     full_lt.ses_seed = oq.ses_seed
 
     # NB: the source models file must be in the shared directory
