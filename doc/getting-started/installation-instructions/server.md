@@ -272,6 +272,20 @@ When the reverse proxy is configured, add the following to `openquake/server/loc
 USE_REVERSE_PROXY = True
 ```
 
+### HTTPS
+
+When HTTPS ends on *nginx* (or on another proxy in front of it) and the requests reach *gunicorn* over plain HTTP, Django must know that the original request used HTTPS, otherwise it refuses the login form. If the proxy always sets the `X-Forwarded-Proto` header, replacing any value sent by the client (with *nginx*, `proxy_set_header X-Forwarded-Proto $scheme;`), and *gunicorn* can be reached only through the proxy, add to `openquake/server/local_settings.py`:
+```python
+SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+```
+Otherwise list the HTTPS addresses of the server in `CSRF_TRUSTED_ORIGINS` (e.g. `['https://example.org']`). The proxy should also pass the `Host` header of the original request (with *nginx*, `proxy_set_header Host $http_host;`); `USE_X_FORWARDED_HOST` is needed only if the proxy sends it as `X-Forwarded-Host` instead.
+
+When the WebUI is reached only over HTTPS, the session and CSRF cookies can be sent only over HTTPS:
+```python
+SESSION_COOKIE_SECURE = True
+CSRF_COOKIE_SECURE = True
+```
+
 ### Security headers
 
 The WebUI sends with every response the headers telling the browsers not to show it inside a frame of any site (`X-Frame-Options: DENY`), to use the declared content type of the files, not to send its URLs to the external sites linked by its pages, and to isolate its windows from the ones of other sites. The defaults are set in `openquake/server/settings.py` and can be changed in `openquake/server/local_settings.py`. For instance, to let the pages of the WebUI itself (but no other site) show the WebUI inside a frame:
