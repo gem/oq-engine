@@ -274,11 +274,11 @@ USE_REVERSE_PROXY = True
 
 ### HTTPS
 
-When HTTPS ends on *nginx* (or on another proxy in front of it) and the requests reach *gunicorn* over plain HTTP, Django must know that the original request used HTTPS, otherwise it refuses the login form. If the proxy always sets the `X-Forwarded-Proto` header, replacing any value sent by the client (with *nginx*, `proxy_set_header X-Forwarded-Proto $scheme;`), and *gunicorn* can be reached only through the proxy, add to `openquake/server/local_settings.py`:
+When HTTPS ends on *nginx* (or on another proxy in front of it) and the requests reach *gunicorn* over plain HTTP, Django must know that the original request used HTTPS, otherwise it refuses the login form. The proxy where HTTPS ends must always set the `X-Forwarded-Proto` header, replacing any value sent by the client (with *nginx*, `proxy_set_header X-Forwarded-Proto $scheme;`), and *gunicorn* must be reachable only through the proxy. Then add to `openquake/server/local_settings.py`:
 ```python
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 ```
-Otherwise list the HTTPS addresses of the server in `CSRF_TRUSTED_ORIGINS` (e.g. `['https://example.org']`). The proxy should also pass the `Host` header of the original request (with *nginx*, `proxy_set_header Host $http_host;`); `USE_X_FORWARDED_HOST` is needed only if the proxy sends it as `X-Forwarded-Host` instead.
+If another *nginx* stands between that proxy and *gunicorn*, it must pass the header on unchanged (`proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;`), since its own `$scheme` is `http`. The proxy should also pass the `Host` header of the original request (with *nginx*, `proxy_set_header Host $http_host;`); `USE_X_FORWARDED_HOST` is needed only if the proxy sends it as `X-Forwarded-Host` instead.
 
 When the WebUI is reached only over HTTPS, the session and CSRF cookies can be sent only over HTTPS:
 ```python

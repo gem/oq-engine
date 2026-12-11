@@ -43,13 +43,11 @@ WEBUI_ACCESS_LOG_DIR = '/var/log/oq-engine'
 
 # When HTTPS ends on a proxy that forwards the requests to the WebUI over
 # plain HTTP, Django must know that the original request used HTTPS,
-# otherwise it refuses the login form. If the proxy always sets
+# otherwise it refuses the login form. The proxy must always set
 # X-Forwarded-Proto, replacing any value sent by the client (with nginx:
-# proxy_set_header X-Forwarded-Proto $scheme), and the WebUI can be
-# reached only through the proxy, uncomment the next line
+# proxy_set_header X-Forwarded-Proto $scheme), and the WebUI must be
+# reachable only through the proxy; then uncomment the next line
 # SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
-# otherwise list the HTTPS addresses of the server
-# CSRF_TRUSTED_ORIGINS = ['https://<domain_name_of_the_server>']
 # When the WebUI is reached only over HTTPS, send the session and CSRF
 # cookies only over HTTPS
 # SESSION_COOKIE_SECURE = True
