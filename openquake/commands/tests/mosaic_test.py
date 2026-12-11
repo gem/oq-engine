@@ -104,13 +104,17 @@ def test_vs30_option_overrides_vs30_column(tmp_path, monkeypatch):
     assert dic['siteid'] == 'JPN-a JPN-b'
 
 
-def test_several_vs30_values_for_one_model_are_refused(tmp_path, monkeypatch):
+def test_several_vs30_values_for_one_model_are_logged(tmp_path, monkeypatch):
     sites = tmp_path / 'sites.csv'
     sites.write_text(SITES_JPN_VS30)
-    _mock_run_site(monkeypatch, ['JPN', 'JPN'])
-    with pytest.raises(SystemExit, match='overwrite'):
+    get_params = _mock_run_site(monkeypatch, ['JPN', 'JPN'])
+    info = Mock()
+    monkeypatch.setattr(mosaic.logging, 'info', info)
+    with pytest.raises(InterruptedError):  # the jobs are created
         mosaic.from_file(str(sites), str(tmp_path), str(tmp_path / 'asce'),
                          None, 'ASCE7-16', None)
+    assert get_params.call_count == 2  # one job for each vs30 value
+    assert 'summary ASCE tables show only one' in info.call_args.args[0]
 
 
 def test_no_asce_results_is_an_error(tmp_path, monkeypatch):

@@ -134,8 +134,9 @@ def from_file(fname, mosaic_dir, asce_dir, concurrent_jobs,
             allparams.append(params)
             models.append(model)
     if len(set(models)) < len(models):
-        sys.exit('Several vs30 values for the same model: the ASCE results '
-                 'would overwrite each other. Run one vs30 value per model')
+        logging.info('The vs30 column of the csv file has several values for '
+                     'the same model: the summary ASCE tables show only one '
+                     'of them, the ASCE files of each vs30 value are kept')
     print('Considering %d sites (excluding USA)' %
           (sum(len(ls) for ls in ids.values())))
 
