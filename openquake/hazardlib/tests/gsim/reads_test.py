@@ -37,7 +37,7 @@ class ReadsInComputeTestCase(unittest.TestCase):
                     with open(fname) as f:
                         f.read()
 
-            utils._forbid_reads(Reader)
+            utils.forbid_reads(Reader)
             with self.assertRaises(AssertionError) as ctx:
                 Reader().compute(None, [], None, None, None, None)
             self.assertIn('data.txt', str(ctx.exception))
@@ -47,6 +47,6 @@ class ReadsInComputeTestCase(unittest.TestCase):
             def compute(self, ctx, imts, mean, sig, tau, phi):
                 return 'done'
 
-        utils._forbid_reads(Calculator)
+        utils.forbid_reads(Calculator)
         self.assertEqual(
             Calculator().compute(None, [], None, None, None, None), 'done')

@@ -50,7 +50,7 @@ def _audit(event, args):
             _READS.append(path)
 
 
-def _forbid_reads(cls):
+def forbid_reads(cls):
     # the files of a GSIM are read in __init__: compute must open none
     orig = cls.__dict__.get('compute')
     if orig is None:  # inherited: checked in the class defining it
@@ -84,7 +84,7 @@ def _install_checks():
             pass
     for cls in set(registry.values()):
         if isinstance(cls, type):
-            _forbid_reads(cls)
+            forbid_reads(cls)
 
 
 sys.addaudithook(_audit)
