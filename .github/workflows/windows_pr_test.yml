@@ -54,14 +54,14 @@ jobs:
           set PIP_DEFAULT_TIMEOUT=100
           python -m pip install pip --upgrade
           #echo Branch to test %BRANCH%
-          #if %BRANCH%=="" (python install.py devel) else (python install.py devel --version %BRANCH%)
+          #if %BRANCH%=="" (python install.py --opt-deps test devel) else (python install.py --opt-deps test devel --version %BRANCH%)
           write-Host "Branch to test $($Env:BRANCH)"
           #
           if ($Env:BRANCH)
           {
             Write-Host "Install with workflow_dispatch"
-            Write-Host "python install.py devel --version ${env:BRANCH}"
-            python install.py devel --version ${env:BRANCH}
+            Write-Host "python install.py --opt-deps test devel --version ${env:BRANCH}"
+            python install.py devel --opt-deps test --version ${env:BRANCH}
           }
           else
           {
@@ -79,21 +79,23 @@ jobs:
             if ($Env:BRANCH)
             {
               Write-Host "Install with workflow_dispatch"
-              Write-Host "python install.py devel"
-              python install.py devel
+              Write-Host "python install.py --opt-deps test devel"
+              python install.py --opt-deps test devel
             }
             else
             {
               Write-Host "Install on PR"
               Write-Host "Head ref: $env:GITHUB_HEAD_REF"
               Write-Host "python install.py devel"
-              python install.py devel
+              python install.py --opt-deps test devel
             }
-            C:\Users\runneradmin\openquake\Scripts\activate.ps1
-            python -m pip install pytest flake8
+            # already made by "--opt-deps test"
+            # C:\Users\runneradmin\openquake\Scripts\activate.ps1
+            # python -m pip install pytest flake8
           }
-          C:\Users\runneradmin\openquake\Scripts\activate.ps1
-          python -m pip install pytest flake8
+          # already made by "--opt-deps test"
+          # C:\Users\runneradmin\openquake\Scripts\activate.ps1
+          # python -m pip install pytest flake8
       - name: Test importing pyproj and hazardlib in both orders, to check the pyproj wheel
         run: |
           C:\Users\runneradmin\openquake\Scripts\activate.ps1
