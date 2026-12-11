@@ -223,9 +223,10 @@ def _get_nl_site_response(ctx, ln_ir_outcrop, coeff_nl, lowess_matrix):
     fnl_0 = f2 * np.log((np.exp(ln_ir_outcrop) + f3) / f3)
     idxs = np.argmin(fnl_0, axis=0)
 
-    # Applying correction as described at page 2093 in BA18
-    for i, j in enumerate(idxs):
-        fnl_0[j:, i] = min(fnl_0[:, i])
+    # Applying correction as described at page 2093 in BA18: from the
+    # minimum on, each column is set to its minimum
+    below = np.arange(num_freqs)[:, None] >= idxs[None, :]
+    fnl_0 = np.where(below, fnl_0.min(axis=0)[None, :], fnl_0)
     # Smooth after flattening, as in smooth2(fNL_mod0, 20, 'lowess').
     return lowess_matrix @ fnl_0
 
