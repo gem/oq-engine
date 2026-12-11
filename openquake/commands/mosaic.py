@@ -61,8 +61,8 @@ def _parse_vs30(vs30):
 def from_file(fname, mosaic_dir, asce_dir, concurrent_jobs,
               asce_version, vs30, job_ini=None):
     """
-    Run an AELO analysis on the given sites and returns an array with
-    the ASCE-41 parameters.
+    Run an AELO analysis on the given sites, store the ASCE 7 and ASCE 41
+    parameters of each model in asce_dir and return the calculation IDs.
 
     The CSV file must contain in each row a site identifier
     starting with the 3-character code of the mosaic model that covers it, and
@@ -133,6 +133,9 @@ def from_file(fname, mosaic_dir, asce_dir, concurrent_jobs,
             # del params['postproc_func']
             allparams.append(params)
             models.append(model)
+    if len(set(models)) < len(models):
+        sys.exit('Several vs30 values for the same model: the ASCE results '
+                 'would overwrite each other. Run one vs30 value per model')
     print('Considering %d sites (excluding USA)' %
           (sum(len(ls) for ls in ids.values())))
 
@@ -169,8 +172,7 @@ def from_file(fname, mosaic_dir, asce_dir, concurrent_jobs,
     dt = (time.time() - t0) / 60
     print('Total time: %.1f minutes' % dt)
     if not asce:
-        # serious problem to debug
-        breakpoint()
+        sys.exit('No ASCE results: see the errors above')
     for name, table in asce.items():
         fname = os.path.abspath(f'{asce_dir}/{name}.org')
         with open(fname, 'w') as f:
@@ -187,7 +189,7 @@ def run_site(lonlat_or_fname, mosaic_dir=None, asce_dir=None,
              asce_version: str = oqvalidation.OqParam.asce_version.default,
              job_ini: str = None):
     """
-    Run a PSHA analysis on the given sites or given a CSV file
+    Run an AELO analysis on the given sites or given a CSV file
     formatted as described in the 'from_file' function. For instance
 
     # oq mosaic run_site 10,20:30,40:50,60
@@ -258,7 +260,6 @@ def build_params(model, trunclevel, mindist, extreme_gmv, gmf):
         if trunclevel != TRUNC_LEVEL:
             params['truncation_level'] = str(trunclevel)
         # params['minimum_intensity'] = '1.0'
-        os.environ['OQ_SAMPLE_SITES'] = '.01'
     else:  # rups only
         params['minimum_magnitude'] = '5.0'
         params['ground_motion_fields'] = 'false'
@@ -268,7 +269,7 @@ def build_params(model, trunclevel, mindist, extreme_gmv, gmf):
               'minimum_distance', 'extreme_gmv'):
         logging.info('%s = %s' % (p, params[p]))
     logging.root.handlers = []  # avoid breaking the logs
-    params['mosaic_model'] = logs.get_tag(ini)
+    params['mosaic_model'] = model
     return params
 
 
@@ -281,6 +282,23 @@ def sample_rups(models, gmfs=False, *,
     Sample the ruptures of the given models in the mosaic
     with an effective investigation time of 100,000 years
     """
+    # the environment variable applies only to the calculations of this call
+    old = os.environ.get('OQ_SAMPLE_SITES')
+    if gmfs:
+        os.environ['OQ_SAMPLE_SITES'] = '.01'
+    try:
+        _sample_rups(models, gmfs, trunclevel=trunclevel, mindist=mindist,
+                     extreme_gmv=extreme_gmv, slowest=slowest)
+    finally:
+        if old is None:
+            os.environ.pop('OQ_SAMPLE_SITES', None)
+        else:
+            os.environ['OQ_SAMPLE_SITES'] = old
+
+
+def _sample_rups(models, gmfs=False, *, trunclevel, mindist, extreme_gmv,
+                 slowest):
+    # the calculations behind sample_rups
     if not config.directory.mosaic_dir:
         sys.exit('mosaic_dir is not specified in openquake.cfg')
 
@@ -341,6 +359,7 @@ def impact(exposure_hdf5='', *,
     """
     if not exposure_hdf5 and not config.directory.mosaic_dir:
         sys.exit('mosaic_dir is not specified in openquake.cfg')
+    impact_res.update(count_errors=0, res_list=[])  # reset the results
     trt = ''
     truncation_level = ''  # depends on the magnitude
     ses_seed = '42'

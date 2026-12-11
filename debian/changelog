@@ -1,4 +1,13 @@
   [Michele Simionato]
+  * The ASCE 7 and ASCE 41 tables have one row for each vs30 value of a site
+    when several vs30 values are given: custom_site_id ends with the index of
+    the vs30 (e.g. CCA1:0) and each row uses its own vs30
+  * The siteid column of the ASCE 7 and ASCE 41 tables is the custom_site_id
+    of each site, instead of SITE0 for single-site calculations
+  * oq mosaic refuses several vs30 values for the same model, whose ASCE
+    results would overwrite each other
+  * Fixed oq mosaic sample_rups, which failed with an AttributeError when
+    building the parameters of the jobs
   * oq mosaic run_site accepts several vs30 values, comma-separated
     (e.g. 260,365,530), and the --vs30 option overrides the vs30
     column of the csv file

@@ -1665,13 +1665,14 @@ def view_relevant_sources(token, dstore):
 
 def asce_fix(asce, siteid):
     """
-    Add 'siteid' field to the asce dictionaries and change 'n.a.'-> nan
+    Add 'siteid' field to the asce dictionaries and change 'n.a.'-> nan.
+    The siteid is the custom_site_id of the record, if it has one.
     """
     dic = json.loads(asce.decode('ascii'))
     for k, v in dic.items():
         if v == 'n.a.':
             dic[k] = numpy.nan
-    dic['siteid'] = siteid
+    dic['siteid'] = dic.get('custom_site_id', siteid)
     return dic
 
 
