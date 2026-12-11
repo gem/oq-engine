@@ -21,8 +21,6 @@ import sys
 import csv
 import glob
 import logging
-import pkgutil
-import importlib
 import unittest
 import tokenize
 
@@ -31,8 +29,7 @@ import pandas
 from openquake.baselib.general import (
     all_equals, RecordBuilder, random_filter, humansize)
 from openquake.hazardlib import contexts, imt
-import openquake.hazardlib.gsim as gsim_pkg
-from openquake.hazardlib.gsim.base import registry
+from openquake.hazardlib.gsim import get_available_gsims
 
 NORMALIZE = False
 MAXSIZE = 600_000
@@ -75,16 +72,9 @@ def forbid_reads(cls):
 
 
 def install_checks():
-    # import all the GSIM modules, to fill the registry, and check them
-    for info in pkgutil.walk_packages(gsim_pkg.__path__,
-                                      gsim_pkg.__name__ + '.'):
-        try:
-            importlib.import_module(info.name)
-        except ImportError:  # optional dependencies not installed
-            pass
-    for cls in set(registry.values()):
-        if isinstance(cls, type):
-            forbid_reads(cls)
+    # the GSIM package imports all its modules, so the registry is full
+    for cls in get_available_gsims().values():
+        forbid_reads(cls)
 
 
 sys.addaudithook(_audit)
