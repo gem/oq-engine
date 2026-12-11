@@ -70,8 +70,12 @@ which means that not specifying them will raise an error when running
 a calculation for which they are required.
 
 override_vs30:
-  Optional Vs30 parameter to override the site model Vs30
-  Example: *override_vs30 = 800*
+  Optional Vs30 parameter to override the Vs30 of all the sites, also of the
+  sites with a Vs30 from the site model. With several values, each site is
+  copied once for each value, and its custom_site_id ends with the index of
+  the value (e.g. 1001:0, 1001:1). A single value does not change the
+  custom_site_id
+  Example: *override_vs30 = 500 800*
   Default: None
 
 aggregate_by:
