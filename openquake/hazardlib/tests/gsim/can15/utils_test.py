@@ -94,3 +94,17 @@ class GetEquivalenDistanceEastTestCase(unittest.TestCase):
         self.assertAlmostEqual(comp_rrup, expected_rrup, places=2)
         expected_rjb = 12.36326
         self.assertAlmostEqual(comp_rjb, expected_rjb, places=2)
+
+    def test_get_distances_ab06_batch_elementwise(self):
+        # ztor must be computed per rupture, not as a batch-wide maximum
+        mag = np.array([5.0, 7.5])
+        repi = np.array([20., 20.])
+        comp_rjb, comp_rrup = get_equivalent_distances_east(
+            mag, repi, focal_depth=10., ab06=True)
+        # same result as calling mag=7.5 alone
+        scalar_rjb, scalar_rrup = get_equivalent_distances_east(
+            7.5, 20., focal_depth=10., ab06=True)
+        self.assertAlmostEqual(comp_rjb[1], scalar_rjb)
+        self.assertAlmostEqual(comp_rrup[1], scalar_rrup)
+        np.testing.assert_allclose(
+            comp_rrup, [21.33213592, 3.71020059], rtol=1e-6)
