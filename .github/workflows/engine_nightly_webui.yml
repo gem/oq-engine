@@ -43,7 +43,7 @@ jobs:
           pip3 install -U pip wheel setuptools
           #
           echo "branch to test: ${BRANCH}"
-          python install.py devel --opt-deps impact
+          python install.py devel --opt-deps test,impact
       - name: Server 'IMPACT' mode tests
         env:
           OQ_APPLICATION_MODE: IMPACT
