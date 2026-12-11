@@ -26,7 +26,7 @@ jobs:
       matrix:
         #os: [windows-2022, windows-2025]
         os: [windows-2022]
-        python-version: ["3.13"]
+        python-version: ["3.13", "3.14"]
     steps:
       - name: Check out the codebase.
         uses: actions/checkout@v6
