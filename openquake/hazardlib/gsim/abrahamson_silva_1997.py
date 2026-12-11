@@ -172,16 +172,16 @@ class AbrahamsonSilva1997(GMPE):
         S = _get_site_class(ctx.vs30)
 
         # compute pga on rock (used then to compute site amplification factor)
-        C = self.COEFFS[PGA()]
-        pga_rock = np.exp(_compute_mean_on_rock(C, ctx.mag, ctx.rrup, F, HW))
+        C_PGA = self.COEFFS[PGA()]
+        pga_rock = np.exp(_compute_mean_on_rock(C_PGA, ctx.mag, ctx.rrup, F, HW))
 
         for m, imt in enumerate(imts):
+            C = self.COEFFS[imt]
             # compute mean for the given imt (do not repeat the calculation if
             # imt is PGA, just add the site amplification term)
-            if imt.period == 0:
+            if imt.name == 'PGA':
                 mean[m] = np.log(pga_rock) + S * _compute_f5(C, pga_rock)
             else:
-                C = self.COEFFS[imt]
                 mean[m] = (_compute_mean_on_rock(C, ctx.mag, ctx.rrup, F, HW) +
                            S * _compute_f5(C, pga_rock))
 

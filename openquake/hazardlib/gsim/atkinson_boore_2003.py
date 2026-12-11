@@ -150,7 +150,7 @@ def _compute_soil_linear_factor(pga_rock, imt):
                                        100) / 400)
             sl[pga_greater_equal_500] = 1 - (1. / imt.period - 1)
 
-        if is_SA_less_equal_05 or imt.period == 0:
+        if is_SA_less_equal_05 or imt.name == 'PGA':
             sl[pga_between_100_500] = (1 - (pga_rock[pga_between_100_500] -
                                        100) / 400)
 
@@ -259,7 +259,9 @@ class AtkinsonBoore2003SInter(GMPE):
             mean[m] = mean[m] * LOG10 + np.log(0.01 / g)
 
             if imt.period == 4.0:
-                mean[m] /= 0.550
+                # SA(4s) = SA(3s) / 0.550 in linear space; mean is in
+                # ln-units so subtract ln(0.550)
+                mean[m] -= np.log(0.550)
 
             sig[m] = C['sigma'] * LOG10
             if 's2' in C.dtype.names:  # in the Gupta subclass
@@ -327,7 +329,9 @@ class AtkinsonBoore2003SSlab(AtkinsonBoore2003SInter):
             mean[m] = mean[m] * LOG10 + np.log(0.01 / g)
 
             if imt.period == 4.0:
-                mean[m] /= 0.550
+                # SA(4s) = SA(3s) / 0.550 in linear space; mean is in
+                # ln-units so subtract ln(0.550)
+                mean[m] -= np.log(0.550)
 
             sig[m] = C['sigma'] * LOG10
             if 's2' in C.dtype.names:  # in the Gupta subclass

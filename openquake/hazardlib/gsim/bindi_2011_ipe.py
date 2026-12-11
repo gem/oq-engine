@@ -150,8 +150,7 @@ class BindiEtAl2011Rhypo(GMPE):
 
     DEFINED_FOR_INTENSITY_MEASURE_COMPONENT = const.IMC.HORIZONTAL
 
-    DEFINED_FOR_STANDARD_DEVIATION_TYPES = {
-        const.StdDev.TOTAL, const.StdDev.INTER_EVENT, const.StdDev.INTRA_EVENT}
+    DEFINED_FOR_STANDARD_DEVIATION_TYPES = {const.StdDev.TOTAL}
 
     REQUIRES_SITES_PARAMETERS = set()
 
@@ -169,13 +168,12 @@ class BindiEtAl2011Rhypo(GMPE):
         for m, imt in enumerate(imts):
             C = self.COEFFS[imt]
             mean[m] = _compute_mean_rhypo(C, ctx.mag, ctx.rhypo)
-            sig[m] = np.sqrt(C['be'] ** 2 + C['we'] ** 2)
-            tau[m] = C['be']
-            phi[m] = C['we']
+            sig[m] = C['sigma']
 
-    #: Coefficient table constructed from the electronic suplements of the
-    #: original paper.Table 1 .page 331
+    #: Coefficient table from Bindi et al. (2011) Table 1, page 331.
+    #: The paper publishes only a total sigma for the hypocentral-distance
+    #: model (no between-/within-event decomposition).
     COEFFS = CoeffsTable(table="""\
-    IMT       a1     a2      a3           a4   sigma     we      be
-    MMI      1.071  1.003  2.621   0.0005567   0.710   0.227   0.373
+    IMT       a1     a2      a3           a4   sigma
+    MMI      1.071  1.003  2.621   0.0005567   0.710
     """)
