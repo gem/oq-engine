@@ -23,7 +23,7 @@ import pandas as pd
 from openquake.hazardlib import contexts
 from openquake.hazardlib.tests.gsim.mgmpe.dummy import new_ctx
 from openquake.hazardlib.gsim.sgobba_2020 import (
-    SgobbaEtAl2020, Data, _get_cluster_correction)
+    SgobbaEtAl2020, Data, _get_clusters, _cluster_correction)
 from openquake.hazardlib.imt import PGA
 
 CDIR = os.path.dirname(__file__)
@@ -42,10 +42,12 @@ def test_cluster_selection_independent_of_batch():
                             names='sids,hypo_lon,hypo_lat')
     coeffs = model.COEFFS[PGA()]
     dat = Data(None, '', model.PERIODS, None, np.zeros(3, dtype=int))
-    combined = _get_cluster_correction(dat, coeffs, ctx, PGA())
+    combined = _cluster_correction(
+        dat, coeffs, _get_clusters(dat, ctx), PGA())
     for i in range(len(ctx)):
         one = Data(None, '', model.PERIODS, None, np.zeros(1, dtype=int))
-        separate = _get_cluster_correction(one, coeffs, ctx[i:i+1], PGA())
+        separate = _cluster_correction(
+            one, coeffs, _get_clusters(one, ctx[i:i+1]), PGA())
         for batch_values, single_values in zip(combined, separate):
             np.testing.assert_allclose(batch_values[i], single_values[0])
 

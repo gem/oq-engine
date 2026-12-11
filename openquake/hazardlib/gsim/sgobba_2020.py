@@ -152,13 +152,6 @@ def _cluster_correction(dat, C, clusters, imt):
     return correction, tau_L2L, Bp_model, phi_P2P
 
 
-def _get_cluster_correction(dat, C, ctx, imt):
-    """
-    Get cluster correction for the sites of ctx, see _get_clusters
-    """
-    return _cluster_correction(dat, C, _get_clusters(dat, ctx), imt)
-
-
 def _get_distance_term(C, mag, ctx):
     """
     Eq.3 - page 3
