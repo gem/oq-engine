@@ -70,15 +70,16 @@ class PankowPechmann2004(GMPE):
         <.base.GroundShakingIntensityModel.compute>`
         for spec of input and result values.
         """
+        # the magnitude and the site terms do not depend on the IMT
+        M = ctx.mag - 6
+
+        # In the original formulation of the GMPE, distinction is only made
+        # between rock and soil ctx, which I assumed separated by the Vs30
+        # value of 910m/s (see equation 5 of the paper)
+        gamma = np.where(ctx.vs30 > 910., 0, 1)
         for m, imt in enumerate(imts):
             C = self.COEFFS[imt]
-            M = ctx.mag - 6
             R = np.sqrt(ctx.rjb ** 2 + C['h'] ** 2)
-
-            # In the original formulation of the GMPE, distinction is only made
-            # between rock and soil ctx, which I assumed separated by the Vs30
-            # value of 910m/s (see equation 5 of the paper)
-            gamma = np.where(ctx.vs30 > 910., 0, 1)
 
             mean[m] = (C['b1'] +
                        C['b2'] * M +

@@ -73,21 +73,23 @@ class AtkinsonBoore1995GSCBest(GMPE):
         <.base.GroundShakingIntensityModel.compute>`
         for spec of input and result values.
         """
+        # the distances and the magnitudes do not depend on the IMT, so
+        # they are computed once for all the IMTs
+
+        # clip rhypo at 10 (this is the minimum distance used in
+        # deriving the equation), see page 22, this avoids singularity
+        # in mean value equation
+        rhypo = ctx.rhypo.copy()
+        rhypo[rhypo < 10] = 10
+
+        # convert magnitude from Mblg to Mw
+        mag = np.where(ctx.mag <= 5.5, ctx.mag * 0.98 - 0.39,
+                       2.715 - 0.277 * ctx.mag + 0.127 * ctx.mag * ctx.mag)
+        # functional form as explained in 'Youngs_fit_to_AB95lookup.doc'
+        f1 = np.minimum(np.log(rhypo), np.log(70.))
+        f2 = np.maximum(np.log(rhypo / 130.), 0)
         for m, imt in enumerate(imts):
             C = self.COEFFS[imt]
-
-            # clip rhypo at 10 (this is the minimum distance used in
-            # deriving the equation), see page 22, this avoids singularity
-            # in mean value equation
-            rhypo = ctx.rhypo.copy()
-            rhypo[rhypo < 10] = 10
-
-            # convert magnitude from Mblg to Mw
-            mag = np.where(ctx.mag <= 5.5, ctx.mag * 0.98 - 0.39,
-                           2.715 - 0.277 * ctx.mag + 0.127 * ctx.mag * ctx.mag)
-            # functional form as explained in 'Youngs_fit_to_AB95lookup.doc'
-            f1 = np.minimum(np.log(rhypo), np.log(70.))
-            f2 = np.maximum(np.log(rhypo / 130.), 0)
             mean[m] = (
                 C['c1'] + C['c2'] * mag + C['c3'] * mag ** 2 +
                 (C['c4'] + C['c5'] * mag) * f1 +
