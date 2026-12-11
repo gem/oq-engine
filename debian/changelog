@@ -1,4 +1,4 @@
-  [Christopher Brooks]
+  [Michele Simionato]
   * Faster classical calculations with the Sgobba et al. (2020) GMPE: the
     cluster of each site is found once for all the intensity measure
     types and the cluster coefficients are read once, with the same
@@ -11,6 +11,8 @@
     Western and Sinter GMPEs and the NRCan15 site term: the terms depending
     only on the site, the distance or the magnitude are computed once for all
     the intensity measure types, with the same results
+
+  [Christopher Brooks]
   * Removed an unreachable SA(4 s) /= 0.550 block from
     CanadaSHM6_InSlab_AtkinsonBoore2003SSlabCascadia55 (and the
     Cascadia30 variant). The class caps MAX_SA at 3.0 s, so SA(4 s)
