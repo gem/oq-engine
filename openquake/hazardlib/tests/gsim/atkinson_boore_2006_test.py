@@ -107,10 +107,10 @@ class AtkinsonBoore2006Modified2011TestCase(BaseGSIMTestCase):
                    max_discrep_percentage=1.0)
 
     def test_pga_bc_uses_pga_stress_coeffs(self):
-        # PGA-on-BC that feeds the nonlinear site term must be evaluated
-        # with PGA's row of AB06 Table 7, not the target IMT's row.
-        # Pre-fix the SA(T) values below differed by up to ~0.1 ln units
-        # on vs30 < 760.
+        # PGA on the NEHRP B/C boundary (Vs30 ~ 760 m/s) that feeds the
+        # nonlinear site term must be evaluated with PGA's row of AB06
+        # Table 7, not the target IMT's row. Pre-fix the SA(T) values
+        # below differed by up to ~0.1 ln units on Vs30 < 760.
         gmm = AtkinsonBoore2006Modified2011()
         ctx = RuptureContext()
         ctx.sids = numpy.array([0, 1, 2], dtype=numpy.uint32)
