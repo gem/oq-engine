@@ -120,6 +120,8 @@ class Zhang_Zhao2005SInter(GMPE):
         ctx = ctx.copy()
         zslope = ctx.slope == 0.0
         ctx.slope[zslope] = ctx.freeface_ratio[zslope]
+        # the term depending on the distances does not depend on the IMT
+        sd_term = _SDinter_term(ctx)
         for m, imt in enumerate(imts):
             c = np.zeros((5, len(ctx.sids)))  # slope coeffs updated
             for i in range(5):
@@ -128,7 +130,7 @@ class Zhang_Zhao2005SInter(GMPE):
                 c[i, ~zslope] = self.COEFFS_SLOPE[imt][f'c{i+4}']
 
             mean[m] = (
-                _SDinter_term(ctx) +
+                sd_term +
                 _compute_site_term(ctx, c[0], c[1], c[2], c[3], c[4]))
             mean[m] = mean[m] * LOG10
             sig[m] = self.COEFFS_SLOPE[imt]['sigma'] * LOG10
@@ -161,6 +163,8 @@ class Zhang_Zhao2005SSlab(Zhang_Zhao2005SInter):
         ctx = ctx.copy()
         zslope = ctx.slope == 0.0
         ctx.slope[zslope] = ctx.freeface_ratio[zslope]
+        # the term depending on the distances does not depend on the IMT
+        sd_term = _SDslab_term(ctx)
         for m, imt in enumerate(imts):
             c = np.zeros((5, len(ctx.sids)))  # slope coeffs updated
             for i in range(5):
@@ -169,7 +173,7 @@ class Zhang_Zhao2005SSlab(Zhang_Zhao2005SInter):
                 c[i, ~zslope] = self.COEFFS_SLOPE[imt][f'c{i+4}']
 
             mean[m] = (
-                _SDslab_term(ctx) +
+                sd_term +
                 _compute_site_term(ctx, c[0], c[1], c[2], c[3], c[4]))
             mean[m] = mean[m] * LOG10
             sig[m] = self.COEFFS_SLOPE[imt]['sigma'] * LOG10
@@ -197,6 +201,8 @@ class Zhang_Zhao2005Crust(Zhang_Zhao2005SInter):
         ctx = ctx.copy()
         zslope = ctx.slope == 0.0
         ctx.slope[zslope] = ctx.freeface_ratio[zslope]
+        # the term depending on the distances does not depend on the IMT
+        sd_term = _SDCrust_term(ctx, ctx.rake, ctx.mag)
         for m, imt in enumerate(imts):
             c = np.zeros((5, len(ctx.sids)))  # slope coeffs updated
             for i in range(5):
@@ -205,7 +211,7 @@ class Zhang_Zhao2005Crust(Zhang_Zhao2005SInter):
                 c[i, ~zslope] = self.COEFFS_SLOPE[imt][f'c{i+4}']
 
             mean[m] = (
-                _SDCrust_term(ctx, ctx.rake, ctx.mag) +
+                sd_term +
                 _compute_site_term(ctx,  c[0], c[1], c[2], c[3], c[4]))
 
             mean[m] = mean[m] * LOG10

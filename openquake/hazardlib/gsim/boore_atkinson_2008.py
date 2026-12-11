@@ -118,6 +118,14 @@ class BooreAtkinson2008(GMPE):
         # compute PGA on rock conditions - needed to compute non-linear
         # site amplification term
         pga4nl = _get_pga_on_rock(self.COEFFS[PGA()], ctx)
+        if self.kind in ('2011', 'prime'):
+            # correction factor (see Atkinson and Boore, 2011; equation 5
+            # at page 1126 and nga08_gm_tmr.for line 508); it depends only on
+            # the magnitude and the distance, so it is the same for all IMTs
+            corr_fact = 10.0**(np.clip(3.888 - 0.674 * ctx.mag, 0, None) -
+                               (np.clip(2.933 - 0.510 * ctx.mag, 0, None) *
+                                np.log10(ctx.rjb + 10.)))
+            log_corr = np.log(corr_fact)
         for m, imt in enumerate(imts):
             C = self.COEFFS[imt]
             C_SR = self.COEFFS_SOIL_RESPONSE[imt]
@@ -139,12 +147,7 @@ class BooreAtkinson2008(GMPE):
                     _get_site_amplification_non_linear(ctx.vs30, pga4nl, C_SR)
 
             if self.kind in ('2011', 'prime'):
-                # correction factor (see Atkinson and Boore, 2011; equation 5
-                # at page 1126 and nga08_gm_tmr.for line 508
-                corr_fact = 10.0**(np.clip(3.888 - 0.674 * ctx.mag, 0, None) -
-                                   (np.clip(2.933 - 0.510 * ctx.mag, 0, None) *
-                                    np.log10(ctx.rjb + 10.)))
-                mean[m] = mean[m] + np.log(corr_fact)
+                mean[m] = mean[m] + log_corr
 
             if self.kind == 'hawaii':
                 hawaii_adjust(mean[m], ctx, imt)

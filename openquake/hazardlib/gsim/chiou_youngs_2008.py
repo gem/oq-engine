@@ -207,6 +207,8 @@ class ChiouYoungs2008(GMPE):
         <.base.GroundShakingIntensityModel.compute>`
         for spec of input and result values.
         """
+        # the Vs30 term does not depend on the IMT
+        vs_term = ctx.vs30.clip(-np.inf, 1130) - 360
         for m, imt in enumerate(imts):
             # extracting dictionary of coefficients specific to required
             # intensity measure type.
@@ -216,7 +218,7 @@ class ChiouYoungs2008(GMPE):
             ln_y_ref = _get_ln_y_ref(ctx, C)
             # exp1 and exp2 are parts of eq. 10 and eq. 13b,
             # calculate it once for both.
-            exp1 = np.exp(C['phi3'] * (ctx.vs30.clip(-np.inf, 1130) - 360))
+            exp1 = np.exp(C['phi3'] * vs_term)
             exp2 = np.exp(C['phi3'] * (1130 - 360))
 
             mean[m] = _get_mean(ctx, C, ln_y_ref, exp1, exp2)

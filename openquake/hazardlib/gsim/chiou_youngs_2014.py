@@ -879,6 +879,9 @@ class ChiouYoungs2014ACME2019(ChiouYoungs2014):
         <.base.GroundShakingIntensityModel.compute>`
         for spec of input and result values.
         """
+        # the Vs30 terms do not depend on the IMT
+        vs_term = ctx.vs30.clip(-np.inf, REF_VS) - 360
+        log_vs = np.log(ctx.vs30 / REF_VS).clip(-np.inf, 0)
         for m, imt in enumerate(imts):
             C = self.COEFFS[imt]
             # intensity on a reference soil is used for both mean
@@ -886,7 +889,7 @@ class ChiouYoungs2014ACME2019(ChiouYoungs2014):
             ln_y_ref = _get_ln_y_ref(ctx, C)
             # exp1 and exp2 are parts of eq. 12 and eq. 13,
             # calculate it once for both.
-            exp1 = np.exp(C['phi3'] * (ctx.vs30.clip(-np.inf, REF_VS) - 360))
+            exp1 = np.exp(C['phi3'] * vs_term)
             exp2 = np.exp(C['phi3'] * (REF_VS - 360))
             # Add site effects to an intensity. Implements eq. 13b.
             eta = epsilon = 0.
@@ -894,7 +897,7 @@ class ChiouYoungs2014ACME2019(ChiouYoungs2014):
                 # first line of eq. 12
                 ln_y_ref + eta
                 # second line
-                + C['phi1'] * np.log(ctx.vs30 / REF_VS).clip(-np.inf, 0)
+                + C['phi1'] * log_vs
                 # third line
                 + C['phi2'] * (exp1 - exp2)
                 * np.logaddexp(0.0, ln_y_ref + eta - np.log(C['phi4']))

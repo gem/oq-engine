@@ -385,24 +385,23 @@ class McVerry2006Asc(GMPE):
         # primed coeffs
         C_PGA = self.COEFFS_PRIMED[PGA()]
         C_PGA_unprimed = self.COEFFS_UNPRIMED[PGA()]
+        # the site class, the flags for the rake angles, the volcanic path
+        # distance and the deltas do not depend on the IMT
+        # Get S term to determine if consider site term is applied
+        S = _get_site_class(self.kind, ctx)
+        # Flags for rake angles
+        CN, CR = _get_fault_mechanism_flags(ctx.rake)
+        # Get volcanic path distance
+        rvol = ctx.rrup if self.kind.startswith("vol") else 0.
+        # Get delta_C and delta_D terms for site class
+        delta_C, delta_D = _get_deltas(self.kind, ctx)
         for m, imt in enumerate(imts):
             C = self.COEFFS_PRIMED[imt]
 
-            # Get S term to determine if consider site term is applied
-            S = _get_site_class(self.kind, ctx)
             # Abrahamson and Silva (1997) hanging wall term. This is not used
             # in the latest version of GMPE but is defined in functional form
             # in the paper so we keep it here as a placeholder
             f4HW = _compute_f4(C, ctx.mag, ctx.rrup)
-
-            # Flags for rake angles
-            CN, CR = _get_fault_mechanism_flags(ctx.rake)
-
-            # Get volcanic path distance
-            rvol = ctx.rrup if self.kind.startswith("vol") else 0.
-
-            # Get delta_C and delta_D terms for site class
-            delta_C, delta_D = _get_deltas(self.kind, ctx)
             # Compute lnPGA_ABCD primed
             lnPGAp_ABCD = _compute_mean(
                 self.kind, C_PGA, S, ctx.mag, ctx.rrup, rvol,
@@ -648,26 +647,24 @@ class McVerry2006Chch(McVerry2006AscSC):
         # primed coeffs
         C_PGA = self.COEFFS_PRIMED[PGA()]
         C_PGA_unprimed = self.COEFFS_UNPRIMED[PGA()]
+        # the site class, the flags for the rake angles, the volcanic path
+        # distance and the deltas do not depend on the IMT
+        # Get S term to determine if consider site term is applied
+        S = _get_site_class(self.kind, ctx)
+        # Flags for rake angles
+        CN, CR = _get_fault_mechanism_flags(ctx.rake)
+        # Get volcanic path distance
+        rvol = ctx.rrup if self.kind.startswith("vol") else 0.
+        # Get delta_C and delta_D terms for site class
+        delta_C, delta_D = _get_deltas(self.kind, ctx)
         for m, imt in enumerate(imts):
             C = self.COEFFS_PRIMED[imt]
             SC = self.COEFFS_STRESS[imt]
-
-            # Get S term to determine if consider site term is applied
-            S = _get_site_class(self.kind, ctx)
 
             # Abrahamson and Silva (1997) hanging wall term. This is not used
             # in the latest version of GMPE but is defined in functional form
             # in the paper so we keep it here as a placeholder
             f4HW = _compute_f4(C, ctx.mag, ctx.rrup)
-
-            # Flags for rake angles
-            CN, CR = _get_fault_mechanism_flags(ctx.rake)
-
-            # Get volcanic path distance
-            rvol = ctx.rrup if self.kind.startswith("vol") else 0.
-
-            # Get delta_C and delta_D terms for site class
-            delta_C, delta_D = _get_deltas(self.kind, ctx)
 
             # Get Atkinson and Boore (2006) stress drop factors (only for the
             # stress-drop subclass) and the "additional epistemic uncertainty"
