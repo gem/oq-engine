@@ -68,7 +68,7 @@ def _get_equivalent_distances_east(wid, lng, mag, repi, focal_depth=10.,
     # this computes a minimum ztor value - used for AB2006
     if ab06:
         ztor_ab06 = 21-2.5*mag
-        dtop = np.max([ztor_ab06, dtop])
+        dtop = np.maximum(ztor_ab06, dtop)
     ztor = np.maximum(dtop, 0)
     # find the average distance to the fault projection
     dsurf = np.maximum(repi - 0.3 * lng, 0.1)

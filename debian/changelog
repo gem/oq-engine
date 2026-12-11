@@ -15,6 +15,10 @@
     AB06 (2006) eqs. 5-6 and Atkinson & Boore (2011). Only triggered
     when scale_fac != 0, i.e. in AtkinsonBoore2006Modified2011;
     non-modified subclasses unaffected
+  * Fixed per-rupture ZTOR floor in the AB06 distance conversion used by
+    EasternCan15 (Low/Mid/Upp): the previous np.max collapsed to a batch-wide
+    scalar, applying the small-magnitude floor to large-magnitude ruptures in
+    mixed-magnitude contexts
   * Removed an unreachable SA(4 s) /= 0.550 block from
     CanadaSHM6_InSlab_AtkinsonBoore2003SSlabCascadia55 (and the
     Cascadia30 variant). The class caps MAX_SA at 3.0 s, so SA(4 s)
