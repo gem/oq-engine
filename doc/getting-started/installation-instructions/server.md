@@ -278,13 +278,14 @@ When HTTPS ends on *nginx* (or on another proxy in front of it) and the requests
 ```python
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 ```
-If another *nginx* stands between that proxy and *gunicorn*, it must pass the header on unchanged (`proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;`), since its own `$scheme` is `http`. The proxy should also pass the `Host` header of the original request (with *nginx*, `proxy_set_header Host $http_host;`); `USE_X_FORWARDED_HOST` is needed only if the proxy sends it as `X-Forwarded-Host` instead.
+If another *nginx* stands between that proxy and *gunicorn*, it must pass the header on unchanged (`proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;`), since its own `$scheme` is `http`, and it must be reachable only from that proxy. The proxy should also pass the `Host` header of the original request (with *nginx*, `proxy_set_header Host $http_host;`); `USE_X_FORWARDED_HOST` is needed only if the proxy sends it as `X-Forwarded-Host` instead.
 
 When the WebUI is reached only over HTTPS, the session and CSRF cookies can be sent only over HTTPS:
 ```python
 SESSION_COOKIE_SECURE = True
 CSRF_COOKIE_SECURE = True
 ```
+The proxy where HTTPS ends should also redirect `http` to `https` and send the `Strict-Transport-Security` header (with *nginx*, `add_header Strict-Transport-Security "max-age=63072000" always;`), so that the browsers stop using plain `http` for the server after their first visit.
 
 ### Security headers
 

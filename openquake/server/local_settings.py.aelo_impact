@@ -42,6 +42,7 @@ WEBUI_ACCESS_LOG_DIR = '/var/log/oq-engine'
 # USE_X_FORWARDED_HOST only if the proxy sends it as X-Forwarded-Host
 # instead, replacing any value sent by the client
 # USE_X_FORWARDED_HOST = True
+# The same holds for USE_X_FORWARDED_PORT and the X-Forwarded-Port header
 # USE_X_FORWARDED_PORT = True
 
 # When HTTPS ends on a proxy that forwards the requests to the WebUI over
