@@ -20,7 +20,6 @@ Module exports :class:`SgobbaEtAl2020`
 """
 
 import os
-import copy
 import numpy as np
 import pandas as pd
 from scipy.constants import g as gravity_acc
@@ -52,10 +51,28 @@ CONSTS = {'Mh': 5.0,
           'PseudoDepth': 6.0}
 
 
-def _get_cluster_correction(dat, C, ctx, imt):
+def _interp_rows(x, xp, fp):
     """
-    Get cluster correction. The use can specify various options through
-    the cluster parameter. The available options are:
+    Return np.interp(x, xp, fp[i]) for all the rows fp[i] at once, with
+    the same arithmetic of np.interp. Used for the coefficients of the
+    sites, to avoid a Python loop over the sites.
+    """
+    if x <= xp[0]:
+        return fp[:, 0]
+    if x >= xp[-1]:
+        return fp[:, -1]
+    j = np.searchsorted(xp, x, side='right') - 1
+    if xp[j] == x:
+        return fp[:, j]
+    slope = (fp[:, j + 1] - fp[:, j]) / (xp[j + 1] - xp[j])
+    return slope * (x - xp[j]) + fp[:, j]
+
+
+def _get_clusters(cluster, regions, ctx):
+    """
+    Get the cluster of each site. The use can specify various options
+    through the cluster parameter. The available options are:
+
     - cluster = ''
         In this case the code finds the most appropriate correction using
         the rupture position
@@ -65,49 +82,45 @@ def _get_cluster_correction(dat, C, ctx, imt):
         The code uses the correction for the given cluster
     """
     shape = ctx.sids.shape
+    clusters = np.zeros(shape, dtype=int)
+    # no cluster correction if cluster == 0
+    if cluster == 0:
+        return clusters
+    if cluster == '':
+        mesh = Mesh(np.asarray(ctx.hypo_lon), np.asarray(ctx.hypo_lat))
+        # midp = ctx.surface.get_middle_point()
+        # mesh = Mesh(np.array([midp.longitude]),np.array([midp.latitude]))
+
+        for key, poly in regions.items():
+            within = poly.intersects(mesh) & (clusters == 0)
+            clusters[within] = key
+    else:
+        clusters[:] = cluster
+    return clusters
+
+
+def _cluster_correction(dat, coeffs, C, clusters, imt):
+    """
+    Get the cluster correction of the sites, given their clusters
+    (0 for the sites without cluster)
+    """
+    shape = clusters.shape
     correction = np.zeros(shape)
     # st.dev.
     tau_L2L = np.full(shape, C['tau_L2L'])
     Bp_model = np.zeros(shape)
     phi_P2P = np.full(shape, C['phi_P2P'])
-
-    # No cluster correction
-    if dat.cluster == 0:
-        return correction, tau_L2L, Bp_model, phi_P2P
-    # the code finds the most appropriate correction
-    clusters = np.zeros(shape, dtype=int)
-    if dat.cluster == '':
-        mesh = Mesh(np.asarray(ctx.hypo_lon), np.asarray(ctx.hypo_lat))
-        # midp = ctx.surface.get_middle_point()
-        # mesh = Mesh(np.array([midp.longitude]),np.array([midp.latitude]))
-
-        for key in REGIONS:
-            coo = np.array(REGIONS[key])
-            pnts = [Point(lo, la) for lo, la in zip(coo[:, 0], coo[:, 1])]
-            poly = Polygon(pnts)
-            within = poly.intersects(mesh) & (clusters == 0)
-            clusters[within] = int(key)
-    else:
-        clusters[:] = dat.cluster
     # if IN clusters apply corrections; OUT clusters retain defaults
     for cluster in np.unique(clusters[clusters != 0]):
         selected = clusters == cluster
         # Cluster coefficients
-        fname = 'P_model_cluster{:d}.csv'.format(cluster)
-        fname = os.path.join(DATA_FOLDER, fname)
-        data = np.loadtxt(fname, delimiter=",", skiprows=1)
-        # for st.dev.
-        fname2 = 'beta_dP2P_cluster{:d}.csv'.format(cluster)
-        fname2 = os.path.join(DATA_FOLDER, fname2)
-        data2 = np.loadtxt(fname2, delimiter=",", skiprows=1)
+        data, data2 = coeffs[int(cluster)]
         # Compute the coefficients, once for each index of the sites
         per = imt.period
         uniq, inv = np.unique(dat.idxs[selected], return_inverse=True)
-        corr = np.array([np.interp(per, dat.PERIODS, data[int(idx)][0:5])
-                         for idx in uniq])
+        corr = _interp_rows(per, dat.PERIODS, data[uniq, 0:5])
         # compute st.dev.
-        bp = np.array([np.interp(per, dat.PERIODS, data2[int(idx)][0:5])
-                       for idx in uniq])
+        bp = _interp_rows(per, dat.PERIODS, data2[uniq, 0:5])
         correction[selected] = corr[inv]
         Bp_model[selected] = bp[inv]
         # Adding L2L correction
@@ -138,34 +151,29 @@ def _get_magnitude_term(C, mag):
                     C['b2'] * (mag - CONSTS['Mh']))
 
 
-def _get_site_correction(data, shape, imt):
+def _get_site_correction(dat, smodel, betaS2S, shape, imt):
     """
     Get site correction
     """
     # Compute the coefficients, once for each index of the sites
     phi_S2Sref = np.zeros(shape)
     per = imt.period
-    uniq, inv = np.unique(data.idxs, return_inverse=True)
-    corr = np.array([np.interp(per, data.PERIODS, data.Smodel[int(idx)][0:5])
-                     for idx in uniq])
+    uniq, inv = np.unique(dat.idxs, return_inverse=True)
+    corr = _interp_rows(per, dat.PERIODS, smodel[uniq, 0:5])
     # stand.dev.
-    bs = np.array([np.interp(per, data.PERIODS, data.betaS2S[int(idx)][0:5])
-                   for idx in uniq])
+    bs = _interp_rows(per, dat.PERIODS, betaS2S[uniq, 0:5])
     return corr[inv], bs[inv], phi_S2Sref
 
 
 class Data(object):
-    """Helper class"""
-    def __init__(self, smodel, cluster, periods, betaS2S, idxs):
-        self.Smodel = smodel
-        self.cluster = copy.copy(cluster)
-        self.PERIODS = periods
-        self.betaS2S = betaS2S
+    """Helper class: the indexes of the sites and the periods"""
+    def __init__(self, idxs, periods):
         self.idxs = idxs
+        self.PERIODS = periods
 
 
-# NB: the implementation here is HORRIBLE performance-wise,
-# because it is using KDTree and pandas!
+# NB: the coefficients and the region polygons are read or built in
+# __init__; compute does one KDTree query and the cluster tests per call
 class SgobbaEtAl2020(GMPE):
     """
     Implements the GMM proposed by Sgobba et al. (2020).
@@ -235,11 +243,34 @@ class SgobbaEtAl2020(GMPE):
             df.set_index('id', inplace=True)
             self.df = df
             assert event_id in df.index.values
-        # Site coefficients
-        fname = os.path.join(DATA_FOLDER, "S_model.csv")
-        self.Smodel = np.loadtxt(fname, delimiter=",", skiprows=1)
-        fname = os.path.join(DATA_FOLDER, "beta_dS2S.csv")
-        self.betaS2S = np.loadtxt(fname, delimiter=",", skiprows=1)
+        # Site coefficients, only if the site correction is applied
+        self.Smodel = self.betaS2S = None
+        if site and bedrock is False:
+            fname = os.path.join(DATA_FOLDER, "S_model.csv")
+            self.Smodel = np.loadtxt(fname, delimiter=",", skiprows=1)
+            fname = os.path.join(DATA_FOLDER, "beta_dS2S.csv")
+            self.betaS2S = np.loadtxt(fname, delimiter=",", skiprows=1)
+        # Cluster coefficients, only for the clusters that can be used
+        if cluster == '':
+            ids = [int(key) for key in REGIONS]
+        else:
+            ids = [int(cluster)] if int(cluster) else []
+        self.cluster_coeffs = {}
+        for cl in ids:
+            fname = os.path.join(DATA_FOLDER,
+                                 'P_model_cluster{:d}.csv'.format(cl))
+            data = np.loadtxt(fname, delimiter=",", skiprows=1)
+            # for st.dev.
+            fname2 = os.path.join(
+                DATA_FOLDER, 'beta_dP2P_cluster{:d}.csv'.format(cl))
+            data2 = np.loadtxt(fname2, delimiter=",", skiprows=1)
+            self.cluster_coeffs[cl] = data, data2
+        # Region polygons of the clusters, built once
+        self.regions = {}
+        for key in REGIONS:
+            coo = np.array(REGIONS[key])
+            pnts = [Point(lo, la) for lo, la in zip(coo[:, 0], coo[:, 1])]
+            self.regions[int(key)] = Polygon(pnts)
 
     def compute(self, ctx: np.recarray, imts, mean, sig, tau, phi):
         """
@@ -249,8 +280,9 @@ class SgobbaEtAl2020(GMPE):
         # is done once for all the IMTs
         points = np.array([ctx.lon, ctx.lat]).T  # shape (N, 2)
         _dsts, idxs = self.kdt.query(points)
-        dat = Data(self.Smodel, self.cluster, self.PERIODS,
-                   self.betaS2S, idxs)
+        dat = Data(idxs, self.PERIODS)
+        # the cluster of each site does not depend on the IMT
+        clusters = _get_clusters(self.cluster, self.regions, ctx)
         for m, imt in enumerate(imts):
             # Ergodic coeffs
             C = self.COEFFS[imt]
@@ -268,10 +300,10 @@ class SgobbaEtAl2020(GMPE):
             Bs_model = np.zeros(ctx.sids.shape)
             if self.site and self.bedrock is False:
                 sc, Bs_model, phi_S2Sref = _get_site_correction(
-                    dat, ctx.sids.shape, imt)
+                    dat, self.Smodel, self.betaS2S, ctx.sids.shape, imt)
 
-            cc, tau_L2L, Bp_model, phi_P2P = _get_cluster_correction(
-                dat, C, ctx, imt)
+            cc, tau_L2L, Bp_model, phi_P2P = _cluster_correction(
+                dat, self.cluster_coeffs, C, clusters, imt)
             # Get mean
             mean[m] = (C['a'] + _get_magnitude_term(C, ctx.mag) +
                        _get_distance_term(C, ctx.mag, ctx) +

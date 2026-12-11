@@ -1,4 +1,8 @@
   [Michele Simionato]
+  * Faster classical calculations with the Sgobba et al. (2020) GMPE: the
+    cluster of each site is found once for all the intensity measure
+    types and the cluster coefficients are read once, with the same
+    results
   * Faster classical calculations with the Karimzadeh et al. (2023) and
     Mohammadi et al. (2023) GMPEs: the ONNX model is evaluated once for
     all the intensity measure types, with the same results
