@@ -42,8 +42,10 @@ def _audit(event, args):
     # the audit hook sees the files opened by Python and by the libraries
     if _READS is not None and event == 'open':
         path = args[0]
-        # importing a module is not the reading of a data file
-        if isinstance(path, str) and not path.endswith(('.py', '.pyc')):
+        # importing a module and the caches of the bytecode and of numba
+        # (in __pycache__) are not the reading of a data file
+        if (isinstance(path, str) and not path.endswith(('.py', '.pyc'))
+                and '__pycache__' not in path.split(os.sep)):
             _READS.append(path)
 
 
