@@ -1,3 +1,8 @@
+  [Michele Simionato]
+  * Added the site ID to the ASCE 7 output: the ASCE 7 and the ASCE 41
+    tables now both have the custom_site_id column, so they can be
+    matched site by site
+
   [Christopher Brooks]
   * Removed an unreachable SA(4 s) /= 0.550 block from
     CanadaSHM6_InSlab_AtkinsonBoore2003SSlabCascadia55 (and the
