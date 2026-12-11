@@ -46,6 +46,17 @@ _PERIOD_TO_INDEX = {
     0.03: 2, 0.05: 3, 0.075: 4, 0.1: 5, 0.15: 6, 0.2: 7, 0.25: 8,
     0.3: 9, 0.4: 10, 0.5: 11, 0.75: 12, 1.0: 13, 1.5: 14, 2.0: 15}
 
+def _get_features(ctx):
+    """
+    Return the features in the order expected by the model, shape (N, 3):
+    [Mw, RJB, Focal Depth]. They do not depend on the IMT.
+    """
+    Mw = np.asarray(ctx.mag, dtype=float)
+    RJB = np.asarray(ctx.rjb, dtype=float)
+    hypo_depth = np.asarray(ctx.hypo_depth, dtype=float)
+    return np.column_stack([Mw, RJB, hypo_depth])
+
+
 def _predict_im(sess: PicklableInferenceSession, X: np.ndarray) -> np.ndarray:
     """
     Evaluate the bundled ONNX model and return outputs for all IMTs
@@ -57,56 +68,24 @@ def _predict_im(sess: PicklableInferenceSession, X: np.ndarray) -> np.ndarray:
     out = sess.run([out_name], {input_name: X.astype(np.float32)})[0]
     return np.asarray(out, dtype=float)
 
-def _mean_and_std_from_ctx(gsim, ctx, imt):
-    Mw = np.asarray(ctx.mag, dtype=float)
-    RJB = np.asarray(ctx.rjb, dtype=float)
-    hypo_depth = np.asarray(ctx.hypo_depth, dtype=float)
 
-    # Order expected by the model: [Mw, RJB, Focal Depth]
-    X = np.column_stack([Mw, RJB, hypo_depth])
-
+def _get_key_index(imt):
+    """
+    Return the name of the model output for the IMT, its column in the
+    model outputs and its kind (PGA, PGV or SA)
+    """
     if imt.string == "PGA":
-        kind = "PGA"
-        key = "ln(PGA)"
-        index = 0
+        return "ln(PGA)", 0, "PGA"
     elif imt.string == "PGV":
-        kind = "PGV"
-        key = "ln(PGV)"
-        index = 1
+        return "ln(PGV)", 1, "PGV"
     elif imt.period:
         period = float(imt.period)
-        kind = "SA"
-        key = f"ln(PSA={period})"
         if period not in _PERIOD_TO_INDEX:
-            raise ValueError(f"Period {period} not supported in Karimzadeh2023Azores.")
-        index = _PERIOD_TO_INDEX[period]
-    else:
-        raise ValueError(f"IMT {imt} not supported in Karimzadeh2023Azores.")
+            raise ValueError(
+                f"Period {period} not supported in Karimzadeh2023Azores.")
+        return f"ln(PSA={period})", _PERIOD_TO_INDEX[period], "SA"
+    raise ValueError(f"IMT {imt} not supported in Karimzadeh2023Azores.")
 
-    # Predict all IMTs at once (N, 16).
-    all_outputs = _predict_im(gsim.session, X)
-
-    # Extract the requested IMT
-    ln_im_train = all_outputs[:, index]
-
-    # Outputs are already in ln(cm/s^2) and ln(cm/s).
-    if kind in ("PGA", "SA"):
-        # Convert ln(cm/s^2) to ln(g)
-        ln_im = ln_im_train - np.log(981.0)
-    else:
-        # PGV remains in ln(cm/s)
-        ln_im = ln_im_train
-
-    # Stds from stds.csv
-    sigma_val = gsim.sigma_intra[key]
-    tau_val   = gsim.tau_inter[key]
-    phi_val   = gsim.phi_total[key]
-
-    sigma_intra = np.full_like(ln_im, sigma_val)
-    tau_inter   = np.full_like(ln_im, tau_val)
-    phi_total   = np.full_like(ln_im, phi_val)
-
-    return ln_im, sigma_intra, tau_inter, phi_total
 
 class Karimzadeh2023Azores(GMPE):
     """
@@ -163,10 +142,21 @@ class Karimzadeh2023Azores(GMPE):
         """
         Compute method for Karimzadeh2023Azores GSIM.
         """
+        # the model predicts all the IMTs at once, so it runs only once
+        all_outputs = _predict_im(self.session, _get_features(ctx))
         for m, imt in enumerate(imts):
-            ln_im, sigma_intra, tau_inter, phi_total = _mean_and_std_from_ctx(
-                self, ctx, imt)
+            key, index, kind = _get_key_index(imt)
+            # Extract the requested IMT
+            ln_im_train = all_outputs[:, index]
+            # Outputs are already in ln(cm/s^2) and ln(cm/s).
+            if kind in ("PGA", "SA"):
+                # Convert ln(cm/s^2) to ln(g)
+                ln_im = ln_im_train - np.log(981.0)
+            else:
+                # PGV remains in ln(cm/s)
+                ln_im = ln_im_train
             mean[m, :] = ln_im
-            sig[m, :]  = phi_total     # TOTAL
-            tau[m, :]  = tau_inter     # INTER-EVENT
-            phi[m, :]  = sigma_intra   # INTRA-EVENT
+            # Stds from stds.csv
+            sig[m, :] = self.phi_total[key]     # TOTAL
+            tau[m, :] = self.tau_inter[key]     # INTER-EVENT
+            phi[m, :] = self.sigma_intra[key]   # INTRA-EVENT
