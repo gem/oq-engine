@@ -23,6 +23,7 @@ from openquake.baselib import config, use_server
 from openquake.baselib.general import safeprint
 from openquake.hazardlib import valid
 from openquake.commonlib import logs, datastore
+from openquake.commonlib.auth import api_key_error
 from openquake.engine.engine import create_jobs, run_jobs
 from openquake.engine.export import core
 from openquake.baselib.general import confirm
@@ -127,6 +128,12 @@ def main(
     Run a calculation using the traditional command line API
     """
     user_name = getpass.getuser()
+
+    # in a server installation the database is reached through the internal
+    # API of the WebUI, which needs its key: say how to set it, if missing
+    error = api_key_error()
+    if error:
+        sys.exit(error)
 
     if not run:
         # configure a basic logging
