@@ -426,6 +426,7 @@ class AtkinsonBoore2006(GMPE):
         # the distances and the stress drop scaling factor do not depend
         # on the IMT, so they are computed once for all the IMTs
         dists = _get_dists(ctx.rrup)
+        # mag_eq "NA": the magnitude is used as it is, without conversion
         if self.mag_eq == "NA":
             if 'Modified' in self.__class__.__name__:
                 # stress drop scaling factor is now a property of magnitude
