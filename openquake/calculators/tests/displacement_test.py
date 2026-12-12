@@ -41,8 +41,7 @@ DIST = ('<rake>-90.0</rake>', '<rake>-90.0</rake><hypoDepthDist>'
 
 class DisplacementTestCase(CalculatorTestCase):
 
-    def test_case_1(self):
-        self.run_calc(case_1.__file__, 'job.ini')
+    def check_case_1(self):
         dstore = self.calc.datastore
         hcurves = dstore['hcurves-rlzs'][:]
         self.assertEqual(hcurves.shape, (1, 1, 1, 5))
@@ -78,13 +77,15 @@ class DisplacementTestCase(CalculatorTestCase):
             f.readline()  # metadata
             self.assertEqual(f.readline().split(',')[0], 'source_id')
 
-    def test_case_1_investigation_time(self):
+    def test_case_1(self):
         # as in the classical calculator the curves are probabilities of
         # exceedance in the investigation time and the maps refer to the
         # poes in that time, while mean_rates_by_src stays annual: the
-        # 5000-year displacement is the same with 1 and 50 years
+        # 5000-year displacement is the same with 1 and 50 years. This
+        # first run (1 year) is also the one checked by check_case_1
         self.run_calc(case_1.__file__, 'job.ini',
                       poes=str(-numpy.expm1(-1 / 5000)))
+        self.check_case_1()
         dstore = self.calc.datastore
         curve1 = dstore['hcurves-stats'][0, 0, 0].astype(float)
         hmap1 = dstore['hmaps-stats'][0, 0, 0]
@@ -110,16 +111,9 @@ class DisplacementTestCase(CalculatorTestCase):
         numpy.testing.assert_allclose(
             dstore['mean_rates_by_src'][:], bysrc1, rtol=1e-6)
 
-    def test_case_4_investigation_time(self):
-        # multi-fault ruptures with infer_occur_rates = true over 50 years:
-        # their probabilities of no occurrence refer to that time (here the
-        # P0 of case_4 to the power 50), and the rates inferred from them
-        # are annual (#12260). Reference: the annual rates of the 2 ruptures
-        # within maximum_distance (the third reaches the surface too, but is
-        # 19.66 km away), from the model equations integrated with mpmath
-        annual = numpy.array([0.182622518715, 0.182252871092,
-                              0.175129447371, 0.111614969651,
-                              0.0116108750233])
+    def case_4_job(self):
+        # case_4 with the P0 of each rupture (its probability of no
+        # occurrence) raised to the power 50, as for 50 years
         tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp)
         job = os.path.join(tmp, 'case_4')
@@ -133,14 +127,7 @@ class DisplacementTestCase(CalculatorTestCase):
                                    'investigation_time="50.0"')
         with open(fname, 'w', encoding='utf-8') as f:
             f.write(xml)
-        self.run_calc(job, 'job.ini', investigation_time='50')
-        dstore = self.calc.datastore
-        numpy.testing.assert_allclose(
-            dstore['mean_rates_by_src'][0, 0, :, 0], annual, rtol=1e-6)
-        # 0.440406 at 1 m (before #12260, 1.0)
-        numpy.testing.assert_allclose(
-            dstore['hcurves-rlzs'][0, 0, 0], -numpy.expm1(-50 * annual),
-            rtol=1e-6)
+        return job
 
     def test_missing_investigation_time(self):
         params = readinput.get_params(
@@ -173,8 +160,10 @@ class DisplacementTestCase(CalculatorTestCase):
 
     def test_case_3(self):
         # two source-model realizations selecting different source models:
-        # R = 2 but each source group is active in a single realization
-        self.run_calc(case_3.__file__, 'job.ini')
+        # R = 2 but each source group is active in a single realization.
+        # The curves are for 50 years, checked against the annual rates at
+        # the end (mean_rates_by_src does not depend on investigation_time)
+        self.run_calc(case_3.__file__, 'job.ini', investigation_time='50')
         dstore = self.calc.datastore
         self.assertEqual(self.calc.full_lt.get_num_paths(), 2)
         cmakers = self.calc.csm.get_cmakers()
@@ -203,10 +192,6 @@ class DisplacementTestCase(CalculatorTestCase):
         self.assertEqual({r[0] for r in rows}, {'1', '2'})
         [fname2] = export(('hcurves/mean', 'csv'), dstore)
         self.assertTrue(os.path.exists(fname2))
-
-    def test_case_3_investigation_time(self):
-        self.run_calc(case_3.__file__, 'job.ini', investigation_time='50')
-        dstore = self.calc.datastore
         annual = dstore['mean_rates_by_src'][:].sum(axis=-1, dtype=float)
         numpy.testing.assert_allclose(
             dstore['hcurves-stats'][:, 0], -numpy.expm1(-50 * annual),
@@ -214,8 +199,11 @@ class DisplacementTestCase(CalculatorTestCase):
 
     def test_case_4(self):
         # a multiFaultSource built from kite sections: the PFD distances
-        # come from the multi-surface 'segments' reference line
-        self.run_calc(case_4.__file__, 'job.ini')
+        # come from the multi-surface 'segments' reference line. The
+        # ruptures have infer_occur_rates = true over 50 years (case_4_job):
+        # their probabilities of no occurrence refer to that time, and the
+        # rates inferred from them are annual (#12260)
+        self.run_calc(self.case_4_job(), 'job.ini', investigation_time='50')
         dstore = self.calc.datastore
         hcurves = dstore['hcurves-rlzs'][:]
         self.assertEqual(hcurves.shape, (1, 1, 1, 5))
@@ -236,6 +224,18 @@ class DisplacementTestCase(CalculatorTestCase):
         # the 2-section rupture spans both kites (no gap bridging)
         self.assertAlmostEqual(float(multi.x_l[0]), 0.25425, places=4)
         self.assertAlmostEqual(float(multi.length[0]), 77.313, places=2)
+        # reference: the annual rates of the 2 ruptures within
+        # maximum_distance (the third reaches the surface too, but is 19.66
+        # km away), from the model equations integrated with mpmath
+        annual = numpy.array([0.182622518715, 0.182252871092,
+                              0.175129447371, 0.111614969651,
+                              0.0116108750233])
+        numpy.testing.assert_allclose(
+            dstore['mean_rates_by_src'][0, 0, :, 0], annual, rtol=1e-6)
+        # 0.440406 at 1 m (before #12260, 1.0)
+        numpy.testing.assert_allclose(
+            dstore['hcurves-rlzs'][0, 0, 0], -numpy.expm1(-50 * annual),
+            rtol=1e-6)
 
     def test_case_5(self):
         # a heavy CSV-backed model (Kuehn2024PrimaryFD, aggregate definition)
@@ -389,13 +389,15 @@ class DisplacementTestCase(CalculatorTestCase):
                   'srcs_weights="0.5 0.5"'),
                  ('id="A"', 'id="F:01"'), ('id="B"', 'id="F:02"')]
         mags = [('1.0E-3</occurRates>', '1.0E-3 5.0E-4</occurRates>')]
-        refs = [self.check_depths(
+        checks = {'plain': ([], None, 'A'), 'mutex': (mutex, None, 'F:01'),
+                  'sampled': (mags, {'OQ_SAMPLE_SOURCES': '0.5'}, 'A')}
+        refs = {name: self.check_depths(
             {sm: (sm, edits + [LOWER])}, {sm: (sm, edits + [LOWER, DIST])},
-            env, src_id) for edits, env, src_id in [
-                ([], None, 'A'), (mutex, None, 'F:01'),
-                (mags, {'OQ_SAMPLE_SOURCES': '0.5'}, 'A')]]
-        self.assertEqual(list(refs[1][2]), [5, 12])  # mutex: A and B
-        self.assertEqual(list(refs[2][0]), [b'A'])  # sampled: B dropped
+            env, src_id) for name, (edits, env, src_id) in checks.items()}
+        # mutex: A and B
+        self.assertEqual(list(refs['mutex'][2]), [5, 12])
+        # sampled: B dropped
+        self.assertEqual(list(refs['sampled'][0]), [b'A'])
 
     def test_case_10_hypocentral_depths_branches(self):
         # the depths only in the second of two source models: the two
