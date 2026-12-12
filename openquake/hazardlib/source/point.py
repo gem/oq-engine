@@ -256,11 +256,13 @@ class PointSource(ParametricSeismicSource):
 
     def get_psdist(self, m, mag, psdist, magdist, radii=None):
         """
-        :returns: the effective pointsource distance for the given magnitude
+        :returns: the effective pointsource distance for the given magnitude,
+            including the extent of the cell for collapsed point sources
+            so that a site close to an underlying point is treated as close
         """
         if radii is None:
             radii = self._get_rupture_projection_radii()
-        return psdist + min(radii[m], magdist[mag] / 2)
+        return self.extent + (psdist + min(radii[m], magdist[mag] / 2))
 
     def _get_rupture_projection_radii(self, magd=None):
         """
@@ -283,10 +285,11 @@ class PointSource(ParametricSeismicSource):
 
     def get_planar(self, shift_hypo=False, iruptures=False):
         """
+        :param iruptures: use the mean nodal plane and hypocenter per magnitude
         :returns: a dictionary mag -> list of arrays of shape (U, 3)
         """
-        magd = [(r, mag) for mag, r in self.get_annual_occurrence_rates()]
-        if isinstance(self, CollapsedPointSource) and not iruptures:
+        collapsed = isinstance(self, CollapsedPointSource)
+        if collapsed and not iruptures:
             out = AccumDict(accum=[])
             total_rates = dict(self.get_annual_occurrence_rates())
             for src in self.pointsources:
@@ -298,11 +301,22 @@ class PointSource(ParametricSeismicSource):
                     out += {mag: [pla]}
             return out
 
-        hdd = numpy.array(self.hypocenter_distribution.data)
+        magd = [(r, mag) for mag, r in self.get_annual_occurrence_rates()]
+        if iruptures and not collapsed:  # collapsed sources store the means
+            avg = calc_average([self])  # over nodal planes and hypocenters
+            np = NodalPlane(avg['strike'], avg['dip'], avg['rake'])
+            planin = self.get_planin(magd, [(1., np)])
+            hdd = numpy.array([(1., avg['dep'])])
+            dip_fracs = numpy.array([avg['hypo_dip_frac']])
+        else:
+            planin = self.get_planin(magd)
+            hdd = numpy.array(self.hypocenter_distribution.data)
+            dip_fracs = (None if self.hypo_dip_fracs is None else
+                         numpy.array([0.5 if f is None else f
+                                      for f in self.hypo_dip_fracs]))
         clon, clat = self.location.x, self.location.y
         usd = self.upper_seismogenic_depth
         lsd = self.lower_seismogenic_depth
-        planin = self.get_planin()
         if isinstance(self.rupture_aspect_ratio, MagDepAspectRatio):
             # Get the mag-dependent aratio for each rup
             rar = numpy.array([[self.get_aspect_ratio(planin.mag[m, n])
@@ -311,9 +325,6 @@ class PointSource(ParametricSeismicSource):
         else:
             # Regular aratio
             rar = self.rupture_aspect_ratio
-        dip_fracs = (None if self.hypo_dip_fracs is None else
-                     numpy.array([0.5 if f is None else f
-                                  for f in self.hypo_dip_fracs]))
         planar = build_planar(
             planin, hdd, clon, clat, usd, lsd, rar, shift_hypo, dip_fracs)
         dic = {mag: [pla.reshape(-1, 3)]   # MND3
@@ -345,12 +356,9 @@ class PointSource(ParametricSeismicSource):
         """
         Generate one rupture for each magnitude, called only if nphc > 1
         """
-        avg = calc_average([self])  # over nodal planes and hypocenters
-        np = NodalPlane(avg['strike'], avg['dip'], avg['rake'])
-        yield from self.restrict(
-            np, avg['dep'], avg['hypo_dip_frac'])._gen_ruptures(iruptures=True)
+        yield from self._gen_ruptures(iruptures=True)
 
-    def count_nphc(self):
+    def count_num_nphc(self):
         """
         :returns: the number of nodal planes times the number of hypocenters
         """
@@ -362,7 +370,7 @@ class PointSource(ParametricSeismicSource):
         See :meth:
         `openquake.hazardlib.source.base.BaseSeismicSource.count_ruptures`.
         """
-        return len(self.get_annual_occurrence_rates()) * self.count_nphc()
+        return len(self.get_annual_occurrence_rates()) * self.count_num_nphc()
 
     def modify_set_lower_seismogenic_depth(self, lsd):
         """
@@ -505,7 +513,6 @@ class CollapsedPointSource(PointSource):
 
     def __init__(self, source_id, pointsources):
         self.source_id = source_id
-        self.pdata = psources_to_pdata(pointsources, source_id)
         if hasattr(pointsources[0], 'mmax_offset'):
             self.mmax_offset = pointsources[0].mmax_offset
         if hasattr(pointsources[0], 'width_of_mfd_bin'):
@@ -515,13 +522,7 @@ class CollapsedPointSource(PointSource):
             pointsources[0].magnitude_scaling_relationship)
         self.temporal_occurrence_model = (
             pointsources[0].temporal_occurrence_model)
-        vars(self).update(calc_average(pointsources))
-        self.location = Point(self.lon, self.lat, self.dep)
-        self.nodal_plane_distribution = PMF(
-            [(1., NodalPlane(self.strike, self.dip, self.rake))])
-        self.hypocenter_distribution = PMF([(1., self.dep)])
-        self.hypo_dip_fracs = (self.hypo_dip_frac,)
-        self.extent = self.get_extent(pointsources)
+        self._update_pointsources(pointsources)
 
     def get_extent(self, pointsources):
         """
@@ -560,11 +561,11 @@ class CollapsedPointSource(PointSource):
             rates = self._rates = sorted(acc.items())
         return list(rates)
 
-    def count_nphc(self):
+    def count_num_nphc(self):
         """
         :returns: the total number of nodal planes and hypocenters
         """
-        return sum(src.count_nphc() for src in self.pointsources)
+        return self._num_nphc
 
     def iter_ruptures(self, **kwargs):
         """
@@ -572,16 +573,6 @@ class CollapsedPointSource(PointSource):
         """
         for src in self.pointsources:
             yield from src.iter_ruptures(**kwargs)
-
-    # CollapsedPointSource
-    def iruptures(self):
-        """
-        :yields: the underlying ruptures with mean nodal plane and hypocenter
-        """
-        np = NodalPlane(self.strike, self.dip, self.rake)
-        yield from self.restrict(
-            np, self.location.z, self.hypo_dip_frac)._gen_ruptures(
-            iruptures=True)
 
     def modify(self, modification, parameters):
         if modification == 'set_recurrow':
@@ -622,6 +613,7 @@ class CollapsedPointSource(PointSource):
 
     def _update_pointsources(self, pointsources):
         self.pdata = psources_to_pdata(pointsources, self.source_id)
+        self._num_nphc = sum(src.count_num_nphc() for src in pointsources)
         self.__dict__.pop('_rates', None)  # see get_annual_occurrence_rates
         vars(self).update(calc_average(pointsources))
         self.location = Point(self.lon, self.lat, self.dep)
@@ -630,17 +622,6 @@ class CollapsedPointSource(PointSource):
         self.hypocenter_distribution = PMF([(1., self.dep)])
         self.hypo_dip_fracs = (self.hypo_dip_frac,)
         self.extent = self.get_extent(pointsources)
-
-    def get_psdist(self, m, mag, psdist, magdist, radii=None):
-        """
-        :returns:
-            the effective pointsource distance for the given magnitude,
-            measured from the centroid, i.e. including the extent of
-            the cell, so that a site close to an underlying point source
-            is never considered far
-        """
-        return self.extent + super().get_psdist(
-            m, mag, psdist, magdist, radii)
 
     def count_ruptures(self):
         """

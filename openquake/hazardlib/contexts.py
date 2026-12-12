@@ -383,14 +383,13 @@ def _sextets_multi(cmaker, src, magdist, ks, sites, cd, psdists, radii):
     # only if some site is within the pointsource distance (in alaska
     # building them upfront was taking 1/3 of the total runtime)
     planardict = None
-    for m, rup in enumerate(src.iruptures()):
-        mag = rup.mag
+    means = src.get_planar(iruptures=True)
+    for m, (mag, meanpla) in enumerate(means.items()):
         if mag > maxmag or mag < minmag:
             continue
         mdist = magdist[mag]
-        # far sites use the mean rupture from src.iruptures(),
+        # far sites use the mean rupture,
         # close sites use all the nodal planes/hypocenters
-        meanpla = [rup.surface.array.reshape(-1, 3)]
         # NB: having a good psdist is essential for performance!
         psdist = numpy.array([src.get_psdist(m, mag, psd, magdist, radii)
                               for psd in psdists])
