@@ -301,7 +301,7 @@ def _count_nogrid(src, cdist, magdist):
     for psrc in getattr(src, 'pointsources', [src]):
         mdists = [magdist[mag] for mag, _rate in
                   psrc.get_annual_occurrence_rates() if mag in magdist]
-        nctxs += psrc.count_nphc() * numpy.searchsorted(
+        nctxs += psrc.count_num_nphc() * numpy.searchsorted(
             cdist, mdists, 'right').sum()
     return nctxs
 
@@ -338,7 +338,7 @@ def _sextets(cmaker, src, sitecol, psdists):
 
     ks = tuple(range(len(psdists)))
     # splitting by magnitude
-    if src.count_nphc() == 1:
+    if src.count_num_nphc() == 1:
         yield from _sextets_single(cmaker, src, magdist, ks, sites)
     else:
         yield from _sextets_multi(cmaker, src, magdist, ks, sites,
@@ -661,7 +661,7 @@ def estimate_nctxs(cmaker, srcs, sitecol):
     groups = {}
     for src in srcs:
         mags = tuple(mag for mag, _rate in src.get_annual_occurrence_rates())
-        nphc = src.count_nphc()
+        nphc = src.count_num_nphc()
         # With one rupture per magnitude, close and far sites use it alike.
         radii = (() if nphc == 1 else
                  tuple(src._get_rupture_projection_radii()))
