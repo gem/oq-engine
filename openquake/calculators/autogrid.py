@@ -437,10 +437,8 @@ def _pick_distance(best, rows, results, ref, imtls, oq, keep, site_fraction):
         _, norm = _map_errors(hmaps, ref, list(imtls), keep)
         frac, se = _exceedance_stats(norm, site_fraction)
         if frac <= .01 + se:
-            logging.info('Choosing pointsource_distance=%s (p99_norm=%.4f): '
-                         '%.2f%% outside tolerance, standard error %.2f%%',
-                         row.pointsource_distance, row.p99_norm,
-                         100 * frac, 100 * se)
+            logging.info('Choosing pointsource_distance=%s (p99_norm=%.4f)',
+                         row.pointsource_distance, row.p99_norm)
             return row
     return best
 
