@@ -17,7 +17,8 @@
 # along with OpenQuake.  If not, see <http://www.gnu.org/licenses/>.
 """
 Removing a job from the WebUI is refused while the job is running: it has
-to be aborted first. The jobs are registered in the scratch database of
+to be aborted first. Only the owner can remove a job, and a job that does
+not exist gives 404. The jobs are registered in the scratch database of
 the tests.
 """
 import pytest
@@ -73,3 +74,22 @@ def test_job_not_running_is_removed(client, make_job, status):
     answer, job_id = _remove(client, make_job, status)
     assert answer['success'] == str(job_id)
     assert logs.dbcmd('get_job', job_id) is None
+
+
+@pytest.mark.django_db
+def test_missing_job_is_not_found(client):
+    # before, the answer was 200 with an error message
+    resp = client.post('/v1/calc/999999999/remove', HTTP_HOST='localhost')
+    assert resp.status_code == 404, resp.content
+    assert resp.json() == {'error': 'Job 999999999 not found'}
+
+
+@pytest.mark.django_db
+def test_job_of_another_user_is_forbidden(client, make_job):
+    # before, the answer was 200 with an error message naming the owner
+    job_id = make_job('another_user', 'complete')
+    resp = client.post('/v1/calc/%d/remove' % job_id, HTTP_HOST='localhost')
+    assert resp.status_code == 403, resp.content
+    assert resp.json() == {
+        'error': 'Job %d can be removed only by its owner' % job_id}
+    assert logs.dbcmd('get_job', job_id).status == 'complete'
