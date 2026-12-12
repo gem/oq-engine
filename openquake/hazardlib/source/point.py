@@ -256,11 +256,13 @@ class PointSource(ParametricSeismicSource):
 
     def get_psdist(self, m, mag, psdist, magdist, radii=None):
         """
-        :returns: the effective pointsource distance for the given magnitude
+        :returns: the effective pointsource distance for the given magnitude,
+            including the extent of the cell for collapsed point sources
+            so that a site close to an underlying point is treated as close
         """
         if radii is None:
             radii = self._get_rupture_projection_radii()
-        return psdist + min(radii[m], magdist[mag] / 2)
+        return self.extent + (psdist + min(radii[m], magdist[mag] / 2))
 
     def _get_rupture_projection_radii(self, magd=None):
         """
@@ -345,10 +347,13 @@ class PointSource(ParametricSeismicSource):
         """
         Generate one rupture for each magnitude, called only if nphc > 1
         """
+        yield from self.mean_source()._gen_ruptures(iruptures=True)
+
+    def mean_source(self):
+        """Return the source with the mean nodal plane and hypocenter."""
         avg = calc_average([self])  # over nodal planes and hypocenters
         np = NodalPlane(avg['strike'], avg['dip'], avg['rake'])
-        yield from self.restrict(
-            np, avg['dep'], avg['hypo_dip_frac'])._gen_ruptures(iruptures=True)
+        return self.restrict(np, avg['dep'], avg['hypo_dip_frac'])
 
     def count_nphc(self):
         """
@@ -505,7 +510,6 @@ class CollapsedPointSource(PointSource):
 
     def __init__(self, source_id, pointsources):
         self.source_id = source_id
-        self.pdata = psources_to_pdata(pointsources, source_id)
         if hasattr(pointsources[0], 'mmax_offset'):
             self.mmax_offset = pointsources[0].mmax_offset
         if hasattr(pointsources[0], 'width_of_mfd_bin'):
@@ -515,13 +519,7 @@ class CollapsedPointSource(PointSource):
             pointsources[0].magnitude_scaling_relationship)
         self.temporal_occurrence_model = (
             pointsources[0].temporal_occurrence_model)
-        vars(self).update(calc_average(pointsources))
-        self.location = Point(self.lon, self.lat, self.dep)
-        self.nodal_plane_distribution = PMF(
-            [(1., NodalPlane(self.strike, self.dip, self.rake))])
-        self.hypocenter_distribution = PMF([(1., self.dep)])
-        self.hypo_dip_fracs = (self.hypo_dip_frac,)
-        self.extent = self.get_extent(pointsources)
+        self._update_pointsources(pointsources)
 
     def get_extent(self, pointsources):
         """
@@ -564,7 +562,9 @@ class CollapsedPointSource(PointSource):
         """
         :returns: the total number of nodal planes and hypocenters
         """
-        return sum(src.count_nphc() for src in self.pointsources)
+        if not hasattr(self, '_nphc'):  # older pickled sources
+            self._nphc = sum(src.count_nphc() for src in self.pointsources)
+        return self._nphc
 
     def iter_ruptures(self, **kwargs):
         """
@@ -573,15 +573,9 @@ class CollapsedPointSource(PointSource):
         for src in self.pointsources:
             yield from src.iter_ruptures(**kwargs)
 
-    # CollapsedPointSource
-    def iruptures(self):
-        """
-        :yields: the underlying ruptures with mean nodal plane and hypocenter
-        """
-        np = NodalPlane(self.strike, self.dip, self.rake)
-        yield from self.restrict(
-            np, self.location.z, self.hypo_dip_frac)._gen_ruptures(
-            iruptures=True)
+    def mean_source(self):
+        """The collapsed source already has the mean geometry."""
+        return self
 
     def modify(self, modification, parameters):
         if modification == 'set_recurrow':
@@ -622,6 +616,7 @@ class CollapsedPointSource(PointSource):
 
     def _update_pointsources(self, pointsources):
         self.pdata = psources_to_pdata(pointsources, self.source_id)
+        self._nphc = sum(src.count_nphc() for src in pointsources)
         self.__dict__.pop('_rates', None)  # see get_annual_occurrence_rates
         vars(self).update(calc_average(pointsources))
         self.location = Point(self.lon, self.lat, self.dep)
@@ -630,17 +625,6 @@ class CollapsedPointSource(PointSource):
         self.hypocenter_distribution = PMF([(1., self.dep)])
         self.hypo_dip_fracs = (self.hypo_dip_frac,)
         self.extent = self.get_extent(pointsources)
-
-    def get_psdist(self, m, mag, psdist, magdist, radii=None):
-        """
-        :returns:
-            the effective pointsource distance for the given magnitude,
-            measured from the centroid, i.e. including the extent of
-            the cell, so that a site close to an underlying point source
-            is never considered far
-        """
-        return self.extent + super().get_psdist(
-            m, mag, psdist, magdist, radii)
 
     def count_ruptures(self):
         """

@@ -458,6 +458,11 @@ class CollapsedPointSourceTestCase(unittest.TestCase):
         aac(ps1.num_ruptures, 2)
         aac(ps2.num_ruptures, 4)
         aac(cps.num_ruptures, 6)
+        self.assertEqual(cps.count_nphc(), 3)
+        del cps._nphc  # simulate a source pickled before the count was cached
+        self.assertEqual(cps.count_nphc(), 3)
+        cps._update_pointsources([ps1])
+        self.assertEqual(cps.count_nphc(), 1)
 
     def test_preserves_scaling_rate(self):
         ps1 = make_point_source()
