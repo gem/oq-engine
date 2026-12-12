@@ -170,6 +170,7 @@ class PointSource(ParametricSeismicSource):
         'set_hypo_depth_dist',
     }
     ps_grid_spacing = 0  # updated in CollapsedPointSource
+    extent = 0.  # updated in CollapsedPointSource
 
     def __init__(self, source_id, name, tectonic_region_type,
                  mfd, rupture_mesh_spacing,
@@ -246,12 +247,12 @@ class PointSource(ParametricSeismicSource):
     # used in the source filtering
     def max_radius(self, maxdist, radii=None):
         """
-        :returns: max radius, without the ps_grid_spacing half diagonal
+        :returns: max radius including the extent of the source
         """
         if radii is None:  # compute the radius of the maximum magnitude
             mag, rate = self.get_annual_occurrence_rates()[-1]
             radii = self._get_rupture_projection_radii([(rate, mag)])
-        return min(radii[-1], maxdist / 2)
+        return self.extent + min(radii[-1], maxdist / 2)
 
     def get_psdist(self, m, mag, psdist, magdist, radii=None):
         """
