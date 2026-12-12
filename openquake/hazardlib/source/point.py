@@ -565,8 +565,6 @@ class CollapsedPointSource(PointSource):
         """
         :returns: the total number of nodal planes and hypocenters
         """
-        if not hasattr(self, '_nphc'):  # older pickled sources
-            self._nphc = sum(src.count_nphc() for src in self.pointsources)
         return self._nphc
 
     def iter_ruptures(self, **kwargs):
