@@ -48,7 +48,7 @@ from openquake.baselib import parallel, hdf5
 from openquake.baselib.general import humansize, block_splitter
 from openquake.hazardlib import valid, source_reader
 from openquake.hazardlib.calc.displacement import (
-    calc_rates, DEFAULT_RED_CFG)
+    calc_rates, DEFAULT_RED_CFG, FLOATING_CODES, SurfaceRuptures)
 from openquake.hazardlib.calc.mean_rates import to_probs
 from openquake.hazardlib.map_array import (
     MapArray, compute_hazard_maps, rates_dt)
@@ -164,6 +164,38 @@ def set_pfd_methods(cmakers, methods):
             cmaker.defaultdict[name] = F64(0.)
 
 
+def _mags(mags):
+    # compact magnitude list for the log, i.e. "5.05, 5.15, ... (12 values)"
+    mags = sorted(mags)
+    if len(mags) > 4:
+        return '%s, %s, ..., %s (%d values)' % (
+            mags[0], mags[1], mags[-1], len(mags))
+    return ', '.join(map(str, mags))
+
+
+def _surface_ctxs(src, cmaker, sitecol, tolerance):
+    # the contexts of the ruptures of the source at the surface
+    if src.code not in FLOATING_CODES:
+        # the ruptures are given one by one (no float): a rupture with a
+        # buried top edge is a blind rupture by construction
+        return [ctx for ctx in cmaker.get_ctxs(src, sitecol)
+                if float(numpy.asarray(ctx.ztor).flat[0]) <= tolerance]
+    # the down-dip float gives the geometry, not a probability: the
+    # surface positions carry the whole rate of their magnitude and
+    # P(SR | m) comes from the primary surface-rupture model only
+    surf = SurfaceRuptures(src, tolerance)
+    ctxs = list(cmaker.get_ctxs(surf, sitecol))
+    if surf.blind:
+        logging.warning(
+            'Source %s: the ruptures of magnitude %s have positions along '
+            'strike where no top edge is within '
+            'surface_rupture_depth_tolerance_km=%s of the surface; there '
+            'they are treated as blind and give no displacement hazard '
+            '(annual rate %.3e discarded)', src.source_id, _mags(surf.blind),
+            tolerance, sum(surf.blind.values()))
+    return ctxs
+
+
 def displacement(srcs, cmaker, sitecol, pfd_lt, rlzs, monitor):
     """
     Compute the displacement rates of a block of sources for the active
@@ -196,10 +228,7 @@ def displacement(srcs, cmaker, sitecol, pfd_lt, rlzs, monitor):
         t0 = time.time()
         basename = valid.basename(src)
         style = style_from_rake(getattr(src, 'rake', 0.0))
-        # a rupture contributes only if its top edge reaches the surface
-        # (surface_rupture_depth_tolerance_km), like oq-pfdha
-        ctxs = [ctx for ctx in cmaker.get_ctxs(src, sitecol)
-                if float(numpy.asarray(ctx.ztor).flat[0]) <= tolerance]
+        ctxs = _surface_ctxs(src, cmaker, sitecol, tolerance)
         if ctxs:
             src_rate = src_rates.setdefault(
                 basename, numpy.zeros((N, M, L1), F64))

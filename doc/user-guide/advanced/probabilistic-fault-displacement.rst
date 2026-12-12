@@ -19,9 +19,9 @@ How it works
 -------------
 
 The engine reads a standard fault source model (simple, complex or
-multi-fault sources). For each rupture whose top edge reaches within
-``surface_rupture_depth_tolerance_km`` of the surface, and for each
-hazard site, it computes annual exceedance rates of displacement:
+multi-fault sources). For each rupture at the surface (see below) and
+for each hazard site, it computes annual exceedance rates of
+displacement:
 
 - the *principal* rate, for displacement on the fault trace itself,
   ``lambda_p = rate * P(SR) * P(D > d | SR) * W_p(r)``;
@@ -32,7 +32,41 @@ hazard site, it computes annual exceedance rates of displacement:
 conditional probability of exceeding the displacement level ``d``,
 ``W_p(r)`` a rupture-location weight that accounts for the uncertainty
 on the actual surface trace, and ``G(r)`` the distributed-rupture
-weight. The faulting style (normal, reverse or strike-slip) of each
+weight.
+
+``P(SR | m)``, from the primary surface-rupture model of the logic-tree
+branch, gives the probability that a rupture of magnitude ``m`` breaks
+the surface; it may also depend on the style of faulting or on the
+geometry of the fault. Simple, complex and kite fault sources
+float their ruptures along strike and down dip, giving each position the
+same share of the rate of the magnitude. The fraction of positions at
+the surface depends on the mesh and is not applied on top of
+``P(SR | m)``: for each magnitude and position along strike, the rate of
+the positions down dip is shared by the positions there whose top edge
+is within ``surface_rupture_depth_tolerance_km`` of the surface, which
+provide the trace and its length, and ``P(SR | m)`` is applied once. On
+a fault of varying width, the rate at a position along strike is
+proportional to its number of positions down dip, and the hazard still
+depends on the discretization. The hypocentral depth distribution of a
+simple fault source (``hypoDepthDist``) is not used, with a warning: it
+would select the positions down dip, i.e. act as a second probability of
+surface rupture.
+
+Where no position along strike reaches the surface, the rate there is
+discarded as blind and the engine logs a warning. So a fault whose top
+edge (for a simple fault, its upper seismogenic depth) is deeper than
+the tolerance gives no displacement hazard, principal or distributed,
+whatever ``P(SR | m)``; the depth taken from a PSHA model may need
+changing. As in the classical calculator, a kite fault source generates
+no rupture for a magnitude that does not fit its surface, and that rate
+is lost. The ruptures of characteristic, multi-fault and non-parametric
+sources are given one by one: one whose top edge is deeper than the
+tolerance is skipped, without a warning (for a surface made of several
+sections, the top edge is the area-weighted mean of theirs). So a
+non-parametric source listing the positions of a floating fault can give
+a lower hazard than the fault.
+
+The faulting style (normal, reverse or strike-slip) of each
 rupture is derived from its rake: normal for -150 <= rake <= -30,
 reverse for 30 <= rake <= 150, strike-slip otherwise, and it is used
 to select the models that apply to the source.
@@ -72,9 +106,11 @@ The PFD-specific parameters are:
 - ``near_far_threshold_km``: distance (km) below which a site is in
   the Visini et al. (2025) distributed-faulting 'near' regime.
   Default: 0.2.
-- ``surface_rupture_depth_tolerance_km``: a rupture contributes to
-  the hazard only if its top edge reaches within this depth (km);
-  deeper (buried) ruptures are skipped. Default: 0.01.
+- ``surface_rupture_depth_tolerance_km``: a rupture is at the surface
+  if its top edge reaches within this depth (km). The floating sources
+  use it to select the positions that carry the hazard (see above), not
+  to reduce the rate; the buried ruptures of the other sources are
+  skipped. Default: 0.01.
 
 The standard statistics parameters work as in the classical
 calculator: ``mean``, ``std``, ``max``, ``quantile_hazard_curves``,
@@ -249,10 +285,14 @@ where these are small. ``mean_rates_by_src`` contains annual rates.
 Caveats
 --------
 
-- only ruptures that break (almost) the surface contribute to the
-  hazard: ruptures with a top edge deeper than
-  ``surface_rupture_depth_tolerance_km`` are ignored, so the
-  calculator is meant for active, shallow faulting sources
+- only sources that reach (almost) the surface contribute to the
+  hazard: a source with no rupture having the top edge within
+  ``surface_rupture_depth_tolerance_km`` is blind and is ignored, so
+  the calculator is meant for active, shallow faulting sources
+- the probability of surface rupture is the business of the primary
+  surface-rupture model alone: do not correct the magnitude-frequency
+  distribution of a floating source for the buried float positions,
+  the engine already assigns their rate to the positions at the surface
 - the displacement models are empirical regressions calibrated on
   specific datasets and faulting styles (see the tables below); a
   model should be applied only to sources with a compatible

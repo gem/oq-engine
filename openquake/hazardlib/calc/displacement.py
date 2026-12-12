@@ -21,13 +21,21 @@ Probabilistic Fault Displacement (PFD) rate kernel.
 
 The kernel is the engine-idiomatic port of oq-pfdha's
 ``calc/hazard.py::_compute_rupture_contribution`` plus its
-``calc/location_weight.py``. It computes, per surface-rupturing rupture and
-per site, the annual exceedance rates of fault displacement:
+``calc/location_weight.py``. It computes, per rupture and per site, the
+annual exceedance rates of fault displacement:
 
 .. math::
 
     \lambda_{\mathrm{principal}} = \mathrm{rate} \cdot P_{sr} \cdot P_{fd,\mathrm{primary}} \cdot W_p(r)
     \lambda_{\mathrm{distributed}} = \mathrm{rate} \cdot P_{sr} \cdot P_{dist,\mathrm{combined}}(r) \cdot G(r)
+
+``P_sr = P(SR | m)`` is the ONLY probability that the rupture breaks the
+surface, given by the primary surface-rupture model of the logic-tree
+branch. In particular the ``rate`` of a floating rupture is the rate of its
+magnitude and position along strike, marginalized over the positions down
+dip (:func:`collapse_downdip`): the fraction of positions that touch the
+surface depends on the mesh and must not act as a second surface-rupture
+probability on top of ``P_sr``.
 
 ``W_p(r)`` is the rupture-location weight (see :func:`location_weight`) and
 the distributed weight is its complement ``G = 1 - W_p`` on both paths:
@@ -60,9 +68,13 @@ each ``(ctx, ...) -> array``), keyed by the slot names
 Visini rank-2 combined pipeline is not part of this kernel
 yet; a Visini chain is routed through the generic SR x FD path until then.
 """
+import copy
 from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
+
+from openquake.hazardlib.codes import (
+    SIMPLE_FAULT, COMPLEX_FAULT, KITE_FAULT)
 
 #: default Monte-Carlo / epistemic reduction; the mean is oq-pfdha's
 #: default and is exact inside the rate sum (expectation is linear), so
@@ -70,6 +82,109 @@ import numpy as np
 #: legacy central-estimate heuristic that deviates at high displacement
 #: levels.
 DEFAULT_RED_CFG = {'method': 'mean'}
+
+
+#: codes of the source typologies whose ruptures are floated over the fault
+#: surface (simple, complex and kite fault sources). The ruptures of the
+#: other typologies are given one by one and are never collapsed.
+FLOATING_CODES = (SIMPLE_FAULT, COMPLEX_FAULT, KITE_FAULT)
+
+
+def collapse_downdip(ruptures, depth_tolerance_km: float):
+    """
+    Marginalize the down-dip float of the ruptures of a floating source.
+
+    A floating source spreads the rate of each magnitude over all the
+    positions of the rupture on the fault surface, along strike and down
+    dip. Whether a rupture of that magnitude breaks the surface is the
+    business of the primary surface-rupture model alone, ``P(SR | m)``:
+    the fraction of float positions that happen to touch the surface
+    depends on the mesh, and is not applied on top of ``P(SR | m)``. So,
+    for each magnitude and each position along strike, the rates of the
+    positions down dip are summed and shared by the positions there whose
+    top edge is at the surface, in proportion to their own rates; these
+    provide the geometry. On any mesh, the rate generated at each position
+    along strike is kept where a position there reaches the surface, and
+    is blind elsewhere (see below); the positions themselves, and so the
+    hazard at a site, still depend on the discretization.
+
+    :param ruptures: all the ruptures of ONE floating source, each with
+        ``mag``, ``occurrence_rate``, ``surface.get_top_edge_depth()`` and,
+        for complex and kite faults, ``strike_column``, the first column of
+        the rupture in the fault mesh (simple faults have the same positions
+        down dip in every column). Their ``occurrence_rate`` is modified in
+        place.
+    :param depth_tolerance_km: a top edge within this depth is at the surface
+    :returns: ``(surface_ruptures, blind)`` where ``blind`` maps the
+        magnitudes having positions along strike with no rupture at the
+        surface to their (dropped) rate: the geometry declares the fault
+        buried there, so there is no trace to carry the hazard
+    """
+    groups = {}
+    for rup in ruptures:
+        key = (rup.mag, getattr(rup, 'strike_column', None))
+        groups.setdefault(key, []).append(rup)
+    out, blind = [], {}
+    for (mag, _col), rups in groups.items():
+        total = sum(rup.occurrence_rate for rup in rups)
+        surf = [rup for rup in rups
+                if rup.surface.get_top_edge_depth() <= depth_tolerance_km]
+        surf_rate = sum(rup.occurrence_rate for rup in surf)
+        if surf_rate <= 0.:
+            blind[mag] = blind.get(mag, 0.) + total
+            continue
+        factor = total / surf_rate
+        for rup in surf:
+            rup.occurrence_rate *= factor
+        out.extend(surf)
+    return out, blind
+
+
+class SurfaceRuptures(object):
+    """
+    A floating source seen by the PFD calculator: the same source, except
+    that :meth:`iter_ruptures` yields only the positions at the surface,
+    carrying the rate of the positions down dip with the same magnitude and
+    position along strike (see :func:`collapse_downdip`). It is meant to
+    be passed to
+    :meth:`openquake.hazardlib.contexts.ContextMaker.get_ctxs` in place of
+    the source, so that no context is built for the buried positions.
+
+    The hypocentral depth distribution of a simple fault source
+    (``hypoDepthDist``) is not used: it would select the positions down dip,
+    i.e. act as a second probability of surface rupture; the PFD models do
+    not use the hypocentre. ``hypo_depths_ignored`` says if the source has
+    one.
+
+    After :meth:`iter_ruptures` has run, ``blind`` maps the magnitudes
+    having positions along strike that do not reach the surface to the
+    dropped rate.
+    """
+    def __init__(self, src, depth_tolerance_km):
+        self.hypo_depths_ignored = bool(getattr(src, 'hypo_depth_list', ()))
+        if self.hypo_depths_ignored:
+            src = copy.copy(src)  # the ruptures float over the whole width
+            src.hypo_depth_list = ()
+            src._num_ruptures = 0  # count again without the depths
+        self.src = src
+        self.depth_tolerance_km = depth_tolerance_km
+        self.blind = {}
+
+    def __getattr__(self, name):
+        if name == 'src':  # not initialized yet (i.e. when unpickling)
+            raise AttributeError(name)
+        return getattr(self.src, name)
+
+    def iter_ruptures(self, **kwargs):
+        allrups = list(self.src.iter_ruptures(**kwargs))
+        if self.src.code != SIMPLE_FAULT and any(
+                getattr(rup, 'strike_column', None) is None
+                for rup in allrups):
+            raise ValueError(
+                'Source %s: a rupture without strike_column, so its '
+                'position along strike is unknown' % self.src.source_id)
+        rups, self.blind = collapse_downdip(allrups, self.depth_tolerance_km)
+        return iter(rups)
 
 
 def location_weight(r, r_threshold_km: float, r_sigma_km: float,
