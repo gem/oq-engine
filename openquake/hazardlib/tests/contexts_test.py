@@ -700,6 +700,28 @@ def _sorted_rows(ctx):
 
 
 class FromSrcsPsdistsTestCase(unittest.TestCase):
+    def test_cell_straddling_maximum_distance(self):
+        # The centroid is about 28 km from the site, but the first point
+        # is only 17 km away. Only its rupture is within the 25 km cutoff.
+        points = [PointSource(
+            str(i), 'pointsource', '*', ArbitraryMFD([5.], [.1]),
+            1., PointMSR(), 1., tom, 0., 20., Point(lon, lat),
+            PMF([(1., NodalPlane(0., 90., 0.))]), PMF([(1., 5.)]))
+            for i, (lon, lat) in enumerate([(0., 0.), (.2, .01)])]
+        for point in points:
+            point.grp_id = 0
+        [src] = grid_point_sources(points, 45.)
+        sites = SiteCollection([Site(Point(-.15, 0.))])
+        cmaker = contexts.simple_cmaker(
+            [valid.gsim('ToroEtAl2002')], ['PGA'],
+            maximum_distance={'default': [(4., 25.), (6., 25.)]})
+        expected = cmaker.from_srcs(points, sites)
+        actual = cmaker.from_srcs([src], sites)
+        self.assertEqual(len(expected), 1)
+        self.assertEqual(len(actual), 1)
+        aac(actual.rrup, expected.rrup)
+        aac(actual.occurrence_rate, expected.occurrence_rate)
+
     def test_batch_magnitudes(self):
         # Batching must preserve magnitude-dependent filtering and the
         # original context rows, including the few-sites rupture IDs.
