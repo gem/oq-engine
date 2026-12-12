@@ -138,30 +138,41 @@ The recommended way is to calibrate the point-source approximations with::
 
 	$ oq engine --calibrate job.ini
 
-With this setting the engine determines both ``ps_grid_spacing`` and ``pointsource_distance`` (unless the
-``pointsource_distance`` is set in the job.ini) by comparing the hazard of the point sources on a sample of sites
-with the hazard of the exact calculation, and then stops. The chosen values are logged, and they are stored in the
-datastore.
+The engine compares the hazard maps of the point sources on a sample of
+sites with reference maps computed without gridding. It logs the chosen
+values, stores them in the datastore and stops.
 
 The calibration works as follows (in engine v3.27, it may change in the future):
 
-- the sample has at most 300 sites, it uses a single GMPE per tectonic region type, the two intensity measure types
-  closest to 0.2 s and 1 s and one intensity level every two;
-- the point sources of each group are sampled: a random third of them is used in the calibration, with a fixed seed,
-  so that the results are reproducible; if the sample of a group is empty, its first point source is used;
-- the reference is the calculation without gridding and with a ``pointsource_distance`` of 100 km (1000 km would be
-  exact, but too expensive for large maximum distances);
-- the candidates are the grid spacings 50, 25 and 15 km, each one with the ``pointsource_distance`` values 15, 25, 50
-  and 75 km (if the ``pointsource_distance`` is set in the job.ini, only that value is tried);
-- the errors are normalized by ``0.002 + 0.01 * |reference|``, as in ``numpy.testing.assert_allclose`` with
-  ``atol=0.002`` and ``rtol=0.01``, and a candidate is acceptable if the 99th percentile of the normalized error on
-  the hazard maps is at most 1, i.e. the hazard maps are close within these tolerances;
-- the acceptable candidate with the smallest weight is chosen, where the weight is the estimated cost of the
-  calculation on the sampled point sources, which ranks the candidates like the cost of the full calculation; if no
-  candidate is acceptable, the candidates with a normalized error within 10% of the smallest one are considered, and
-  the cheapest of them is chosen.
+- The engine uses at most 300 sites, one GMPE per source group, the two
+  intensity measure types closest to 0.2 s and 1 s, and every other
+  intensity level.
+- It samples a random third of the point sources in each group with a
+  fixed seed for reproducibility. If the sample is empty, it uses the
+  first point source in the group.
+- The reference uses a ``pointsource_distance`` of 100 km to limit the cost
+  for models with large maximum distances.
+- With automatic spacing, the engine tries 45, 30 and 15 km in that order.
+  At each spacing it tests point-source distances of 15, 25, 50 and 75 km.
+  A spacing or distance specified in the job file stays fixed.
+- The engine divides the absolute difference in each hazard map value by
+  ``0.002 + 0.02 * |reference|``, with accelerations in g. It stops at the
+  first spacing where the 99th percentile of this normalized error
+  (``p99_norm``) is at most 1 for at least one distance.
+- At that spacing the engine chooses the cheapest qualifying distance.
+  A cheaper distance with ``1 < p99_norm <= 1.1`` also qualifies if the
+  fraction of map values outside tolerance exceeds 1% by at most one
+  estimated standard error. The estimate groups values by site because
+  the periods and probabilities of exceedance at a site are correlated.
+  Masked values near the maximum distance are excluded. The allowance
+  decreases as the sample covers more sites and vanishes when all sites
+  are used. The calibration table reports the original errors.
+- If no spacing passes, the engine chooses the cheapest candidate whose
+  ``p99_norm`` is within 10% of the minimum. The weight estimates the cost
+  of calculating hazard for the sampled point sources.
 
-For the Canada model of the mosaic (CND, 482,898 sites) on current master, the calibration log is the following. The
+An earlier calibration of the Canada model (CND, 482,898 sites) used
+candidate spacings of 50, 25 and 15 km and a relative tolerance of 1%. The
 whole preclassical phase, which includes the calibration, takes about one minute on 16 cores::
 
 	 psgs   psd      weight   mean_err    p99_err  p99_norm

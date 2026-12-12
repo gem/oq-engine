@@ -1674,6 +1674,42 @@ class ContextReductionTestCase(unittest.TestCase):
 
 
 class CalibrateBatchTestCase(unittest.TestCase):
+
+    def test_distance_near_tolerance(self):
+        # Like ALS, with 14 out of 1200 values just over the tolerance
+        # at 50 km. At 25 km the excess is too frequent and at 15 km
+        # it is too large. A marginal result cannot change the spacing.
+        ref = numpy.zeros((300, 2, 2))
+        cm = mock.Mock(imtls=['PGA', 'SA(1.0)'])
+
+        def result(weight, count, error):
+            rates = ref.copy()
+            rates[:count, 0, 0] = autogrid.ATOL * error
+            return dict(rates=rates, weight=weight)
+
+        coarse = {autogrid.REFERENCE: dict(rates=ref, band=ref),
+                  (45, 50): result(1, 14, 1.02)}
+        fine = {(30, 15): result(2, 14, 1.12),
+                (30, 25): result(3, 40, 1.02),
+                (30, 50): result(4, 14, 1.02),
+                (30, 75): result(5, 9, 1.02)}
+        with mock.patch.object(autogrid, 'run_calibration',
+                               side_effect=[coarse, fine]), \
+                mock.patch.object(autogrid, 'get_hmaps',
+                                  side_effect=lambda r, im, oq: r):
+            best = autogrid.select_candidate(
+                {}, {0: cm}, ref, None, [30, 45], [15, 25, 50, 75], None,
+                site_fraction=.02)
+        self.assertEqual(best, (30, 50))
+
+    def test_exceedance_stats(self):
+        # Two perfectly correlated values per site count as one site.
+        norm = numpy.array([[[0., 0.]], [[2., 2.]], [[numpy.nan] * 2]])
+        aac(autogrid._exceedance_stats(norm, .75), [.5, .25])
+        aac(autogrid._exceedance_stats(norm, 1.), [.5, 0.])
+        norm[1, 0, 1] = numpy.nan
+        aac(autogrid._exceedance_stats(norm, .75), [1 / 3, 2 / 9])
+
     # a batch of point sources with no rupture close to the sites gives an
     # empty list of contexts, also for the reference (it happened in OPA)
     def test_no_contexts(self):

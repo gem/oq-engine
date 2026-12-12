@@ -29,8 +29,10 @@ pairs (ps_grid_spacing, pointsource_distance); the cheapest candidate with
 a 99th percentile of the error on the hazard maps, normalized by
 ATOL + RTOL * |reference| (as in numpy.testing.assert_allclose), below 1
 is chosen or, if there is none, the cheapest candidate with an error close
-to the smallest one. The values of the hazard maps depending on the
-ruptures within a grid diagonal from the maximum distance are ignored,
+to the smallest one. At the selected spacing, a cheaper distance just
+outside the tolerance can be chosen within the sampling uncertainty.
+The hazard map values depending on ruptures within a grid diagonal
+from the maximum distance are ignored,
 since there the error depends on the arbitrary cutoff.
 """
 import copy
@@ -74,8 +76,9 @@ MAX_PAIRS = 10_000_000  # target pairs per calibration source batch
 # subtasks, since the number of blocks depends on concurrent_tasks
 MIN_WEIGHT = 1_000_000
 NSITES = 300  # size of the sample of sites
-# when no candidate is within the tolerance, the candidates with an error
+# When no candidate is within the tolerance, the candidates with an error
 # up to 10% larger than the smallest one are considered equivalent
+# Also cap the allowance for sampling uncertainty at 10% of the tolerance.
 CLOSE = .1
 # the points of a cell are within a diagonal from the location of the
 # collapsed point source, which is inside the cell
@@ -303,8 +306,8 @@ def calibrate(csm, cmakers, sitecol, oq, h5=None):
     hazard maps of the point sources on a sample of sites with the
     reference ones. The grid spacings are tried from the largest to the
     smallest, each one with all the distances, stopping at the first
-    spacing with a candidate within the tolerance; then the candidate
-    within the tolerance with the smallest weight is chosen.
+    spacing with a candidate within the tolerance. The cheapest distance
+    is chosen allowing for site sampling uncertainty (see _pick_distance).
 
     If ps_grid_spacing is a fixed value, only the pointsource_distance
     is calibrated, keeping that spacing.
@@ -332,7 +335,8 @@ def calibrate(csm, cmakers, sitecol, oq, h5=None):
     # a complete SiteCollection, so that the tasks receive only the sample
     sites = SiteCollection.from_(sitecol.reduce(NSITES).array)
     sites.make_complete()
-    return select_candidate(sgs, cmakers, sites, oq, spacings, distances, h5)
+    return select_candidate(sgs, cmakers, sites, oq, spacings, distances, h5,
+                            len(sites) / len(sitecol))
 
 
 def run_calibration(keys, sgs, sites, cmakers, h5):
@@ -347,12 +351,14 @@ def run_calibration(keys, sgs, sites, cmakers, h5):
     return parallel.Starmap(calibrate_group, args, h5=h5).reduce()
 
 
-def select_candidate(sgs, cmakers, sites, oq, spacings, distances, h5):
+def select_candidate(sgs, cmakers, sites, oq, spacings, distances, h5,
+                     site_fraction=1.):
     """
     Compare the candidates on the prepared sample of sites and return the
     best parameters; the candidates are stored in the datastore as
     `calibration`, if h5 is given.
 
+    :param site_fraction: fraction of calculation sites in the sample
     :returns: a pair (ps_grid_spacing, pointsource_distance) or None if
               there are no point sources close to the sample of sites
     """
@@ -377,24 +383,55 @@ def select_candidate(sgs, cmakers, sites, oq, spacings, distances, h5):
             refres = results.pop(REFERENCE)
             ref = get_hmaps(refres['rates'], imtls, oq)
             keep = _boundary_mask(refres, ref, imtls, oq)
-        rows.extend(_get_rows(results, ref, imtls, oq, keep))
-        if any(row.p99_norm <= 1. for row in rows):
+        strict, marginal = [], []
+        for row, near in _get_rows(results, ref, imtls, oq, keep,
+                                   site_fraction):
+            rows.append(row)
+            if row.p99_norm <= 1.:
+                strict.append(row)
+            elif near:
+                marginal.append(row)
+        if strict:
             break
     _log_rows(rows, len(sites))
     if h5:  # store the candidates, see `oq show calibration`
         h5.create_df('calibration', pandas.DataFrame(rows), nsites=len(sites))
-    good = [row for row in rows if row.p99_norm <= 1.]
-    if not good:  # the candidates close to the most precise one
-        minerr = min(row.p99_norm for row in rows)
-        good = [row for row in rows if row.p99_norm <= minerr * (1 + CLOSE)]
-    best = min(good, key=lambda row: row.weight)  # the cheapest
-    if best.p99_norm > 1.:
+    if strict:
+        # Prefer a strict candidate when weights are equal.
+        best = min(strict + marginal, key=lambda row: row.weight)
+        if best.p99_norm > 1.:
+            logging.info('Choosing pointsource_distance=%s '
+                         '(p99_norm=%.4f)', best.pointsource_distance,
+                         best.p99_norm)
+    else:
+        # No spacing passed. Compare all candidates close to the best.
+        limit = min(row.p99_norm for row in rows) * (1 + CLOSE)
+        best = min((row for row in rows if row.p99_norm <= limit),
+                   key=lambda row: row.weight)
         logging.warning(
             'ps_grid_spacing=%s, pointsource_distance=%s: p99_err = %.4f g '
             '> ATOL + RTOL * |reference| (p99_norm=%.2f)',
             best.ps_grid_spacing, best.pointsource_distance,
             best.p99_err, best.p99_norm)
     return best.ps_grid_spacing, best.pointsource_distance
+
+
+# Estimate the standard error of the fraction outside the tolerance.
+# This is approximate for the evenly spaced sample in geohash order.
+# Each site is one observation since its IMTs and PoEs are correlated.
+# Weight by the number of unmasked values at each site.
+def _exceedance_stats(norm, site_fraction):
+    sizes = (~numpy.isnan(norm)).sum(axis=(1, 2))
+    counts = (norm > 1.).sum(axis=(1, 2))
+    n = numpy.count_nonzero(sizes)
+    if n < 2:
+        return numpy.nan, numpy.nan  # cannot estimate sampling uncertainty
+    frac = counts.sum() / sizes.sum()
+    residuals = counts - frac * sizes
+    # Finite population correction for sampling sites without replacement
+    variance = (1. - site_fraction) * n / (n - 1) * (residuals @ residuals)
+    se = numpy.sqrt(variance) / sizes.sum()
+    return frac, se
 
 
 # log the candidates, with the errors in g (the normalized p99 is the
@@ -439,6 +476,15 @@ def _boundary_mask(result, ref, imtls, oq, boundary_factor=5):
     return keep
 
 
+# Absolute and normalized errors for the uniform hazard spectrum.
+def _map_errors(hmaps, ref, imts, keep):
+    uhs = [m for m, imt in enumerate(imts) if imt.startswith(('PGA', 'SA'))]
+    errs = numpy.abs(hmaps[:, uhs] - ref[:, uhs])  # shape (N, U, P)
+    if keep is not None:
+        errs = numpy.where(keep[:, uhs], errs, numpy.nan)
+    return errs, errs / (ATOL + RTOL * numpy.abs(ref[:, uhs]))
+
+
 def uhs_errors(hmaps, ref, imts, keep=None):
     """
     :param hmaps: hazard maps in g, with the IMTs along the second axis
@@ -453,25 +499,29 @@ def uhs_errors(hmaps, ref, imts, keep=None):
         ATOL + RTOL * |ref|, so that a value is close when it is <= 1
         (as in numpy.testing.assert_allclose)
     """
-    uhs = [m for m, imt in enumerate(imts) if imt.startswith(('PGA', 'SA'))]
-    errs = numpy.abs(hmaps[:, uhs] - ref[:, uhs])  # shape (N, U, P)
-    if keep is not None:
-        errs = numpy.where(keep[:, uhs], errs, numpy.nan)
-    norm = errs / (ATOL + RTOL * numpy.abs(ref[:, uhs]))
+    return _error_stats(*_map_errors(hmaps, ref, imts, keep))
+
+
+# Summarize the absolute errors per PoE and the normalized errors overall.
+def _error_stats(errs, norm):
     return (numpy.nanmean(errs, axis=(0, 1)),
             numpy.nanpercentile(errs, 99, axis=(0, 1)),
             numpy.nanpercentile(norm, 99))
 
 
-# yield a Candidate with spacing, distance, weight, mean_err, p99_err and
-# p99_norm, see uhs_errors; mean_err and p99_err are the maxima over the
-# poes, only p99_norm is used to choose the candidate
-def _get_rows(results, ref, imtls, oq, keep=None):
+# Yield each candidate and whether sampling uncertainty allows a near miss.
+# The mean and p99 absolute errors are the maxima over the PoEs.
+def _get_rows(results, ref, imtls, oq, keep, site_fraction):
     imts = list(imtls)
     # sorted, so that the choice among equal weights does not depend on
     # the order in which the tasks finish
     for key, result in sorted(results.items()):
         hmaps = get_hmaps(result['rates'], imtls, oq)
-        mean_err, p99_err, p99_norm = uhs_errors(hmaps, ref, imts, keep)
+        errs, norm = _map_errors(hmaps, ref, imts, keep)
+        mean_err, p99_err, p99_norm = _error_stats(errs, norm)
+        near = False
+        if site_fraction < 1. and 1. < p99_norm <= 1. + CLOSE:
+            frac, se = _exceedance_stats(norm, site_fraction)
+            near = frac <= .01 + se
         yield Candidate(*key, result['weight'], mean_err.max(),
-                        p99_err.max(), p99_norm)
+                        p99_err.max(), p99_norm), near

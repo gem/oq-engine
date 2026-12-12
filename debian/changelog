@@ -1,4 +1,6 @@
   [Michele Simionato]
+  * Account for sampling uncertainty when choosing pointsource_distance
+    in the calibration of gridded point sources
   * Fixed a bug in ps_grid_spacing that could discard ruptures within
     maximum_distance when the centroid of the cell was outside the cutoff
   * oq mosaic run_site accepts several vs30 values, comma-separated
