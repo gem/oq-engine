@@ -4,6 +4,8 @@
   * oq mosaic run_site accepts several vs30 values, comma-separated
     (e.g. 260,365,530), and the --vs30 option overrides the vs30
     column of the csv file
+  * Fixed double counting of the investigation time when calibrating
+    ps_grid_spacing and pointsource_distance
   * Added the site ID to the ASCE 7 output: the ASCE 7 and the ASCE 41
     tables now both have the custom_site_id column, so they can be
     matched site by site
