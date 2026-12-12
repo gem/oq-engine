@@ -504,8 +504,9 @@ def download_png(request, calc_id, what):
         return HttpResponseNotFound()
     if not utils.user_has_permission(request, job.user_name, job.status):
         return HttpResponseForbidden()
+
+    from PIL import Image
     try:
-        from PIL import Image
         response = HttpResponse(content_type="image/png")
         with datastore.read(job.ds_calc_dir + '.hdf5') as ds:
             arr = ds['png/%s' % what][:]
