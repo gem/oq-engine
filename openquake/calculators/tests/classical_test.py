@@ -746,6 +746,14 @@ class ClassicalTestCase(CalculatorTestCase):
                                          dict(imt='PGA', stat='mean'))
         self.assertEqual(list(df.columns), ['stat', 'imt', 'poe', 'value'])
 
+    def test_calibration_investigation_time(self):
+        # get_rmap has already accumulated the rates over 50 years.
+        # At 0.2 g an annual rate of 0.01 gives a PoE of 1 - exp(-0.5).
+        oq = mock.Mock(investigation_time=50., poes=[1. - numpy.exp(-.5)])
+        imtls = general.DictArray({'PGA': [.1, .2, .4]})
+        rates = numpy.array([[.02, .01, .005]]) * oq.investigation_time
+        aac(autogrid.get_hmaps(rates, imtls, oq), [[[.2]]])
+
     # the stop after the calibration does not depend on the sampling
     @mock.patch('openquake.calculators.autogrid.random_filter',
                 new=lambda objs, _factor: objs)
@@ -756,9 +764,9 @@ class ClassicalTestCase(CalculatorTestCase):
                       calculation_mode='preclassical',
                       calibration_only='true', concurrent_tasks='4')
         oq = self.calc.datastore['oqparam']
-        self.assertEqual(oq.ps_grid_spacing, 45.)
+        self.assertEqual(oq.ps_grid_spacing, 30.)
         calib = self.calc.datastore.read_df('calibration')
-        self.assertEqual(len(calib), 4)
+        self.assertEqual(len(calib), 8)
         self.assertNotIn('source_info', self.calc.datastore)
 
     # 18 calibration batches of 15-101 sources; with MAX_PAIRS=1 there
@@ -774,11 +782,11 @@ class ClassicalTestCase(CalculatorTestCase):
         self.run_calc(case_43.__file__, 'job.ini',
                       calculation_mode='preclassical', concurrent_tasks='4')
         oq = self.calc.datastore['oqparam']
-        self.assertEqual(oq.ps_grid_spacing, 45.)
-        self.assertEqual(oq.pointsource_distance['default'], 50.)
-        # 45 km is within the tolerance, so only its 4 distances are tried
+        self.assertEqual(oq.ps_grid_spacing, 30.)
+        self.assertEqual(oq.pointsource_distance['default'], 25.)
+        # All four distances fail at 45 km, so the 30 km grid is tried.
         calib = self.calc.datastore.read_df('calibration')
-        self.assertEqual(len(calib), 4)
+        self.assertEqual(len(calib), 8)
         hc_id = str(self.calc.datastore.calc_id)
         self.run_calc(case_43.__file__, 'job.ini',
                       hazard_calculation_id=hc_id, concurrent_tasks='4')
