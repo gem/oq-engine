@@ -358,7 +358,7 @@ class PointSource(ParametricSeismicSource):
         """
         yield from self._gen_ruptures(iruptures=True)
 
-    def count_nphc(self):
+    def count_num_nphc(self):
         """
         :returns: the number of nodal planes times the number of hypocenters
         """
@@ -370,7 +370,7 @@ class PointSource(ParametricSeismicSource):
         See :meth:
         `openquake.hazardlib.source.base.BaseSeismicSource.count_ruptures`.
         """
-        return len(self.get_annual_occurrence_rates()) * self.count_nphc()
+        return len(self.get_annual_occurrence_rates()) * self.count_num_nphc()
 
     def modify_set_lower_seismogenic_depth(self, lsd):
         """
@@ -561,13 +561,11 @@ class CollapsedPointSource(PointSource):
             rates = self._rates = sorted(acc.items())
         return list(rates)
 
-    def count_nphc(self):
+    def count_num_nphc(self):
         """
         :returns: the total number of nodal planes and hypocenters
         """
-        if not hasattr(self, '_nphc'):  # older pickled sources
-            self._nphc = sum(src.count_nphc() for src in self.pointsources)
-        return self._nphc
+        return self._num_nphc
 
     def iter_ruptures(self, **kwargs):
         """
@@ -615,7 +613,7 @@ class CollapsedPointSource(PointSource):
 
     def _update_pointsources(self, pointsources):
         self.pdata = psources_to_pdata(pointsources, self.source_id)
-        self._nphc = sum(src.count_nphc() for src in pointsources)
+        self._num_nphc = sum(src.count_num_nphc() for src in pointsources)
         self.__dict__.pop('_rates', None)  # see get_annual_occurrence_rates
         vars(self).update(calc_average(pointsources))
         self.location = Point(self.lon, self.lat, self.dep)
