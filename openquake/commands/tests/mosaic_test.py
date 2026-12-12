@@ -170,7 +170,7 @@ def test_sample_rups_restores_the_environment(monkeypatch):
 
 def test_asce_fix_uses_the_custom_site_id():
     asce = json.dumps({'PGA': 0.5, 'custom_site_id': 'CCA1'}).encode()
-    assert asce_fix(asce, 'SITE0')['siteid'] == 'CCA1'
+    assert asce_fix(asce, 'SITE0')['custom_site_id'] == 'CCA1'
     # records without custom_site_id keep the name from the description
     asce = json.dumps({'PGA': 0.5}).encode()
-    assert asce_fix(asce, 'SITE0')['siteid'] == 'SITE0'
+    assert asce_fix(asce, 'SITE0')['custom_site_id'] == 'SITE0'
