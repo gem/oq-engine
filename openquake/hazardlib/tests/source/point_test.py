@@ -584,6 +584,22 @@ class CollapsedPointSourceTestCase(unittest.TestCase):
 
 class PointSourceDipFracsTestCase(unittest.TestCase):
 
+    def test_mean_planar(self):
+        hdd = PMF([(.25, 2.), (.75, 4.)])
+        hdd.hypo_dip_fracs = (.25, .75)
+        npd = PMF([(.5, NodalPlane(0, 40, 90)),
+                   (.5, NodalPlane(0, 80, 90))])
+        src = make_point_source(hypocenter_distribution=hdd,
+                                nodal_plane_distribution=npd)
+        expected = src.restrict(NodalPlane(0, 60, 90), 3.5, .625)
+        means = src.get_planar(iruptures=True)
+        for mag, [pla] in expected.get_planar().items():
+            [mean] = means[mag]
+            aac(mean.hypo, pla.hypo)
+            aac(mean.corners, pla.corners)
+            aac(mean.wlr, pla.wlr)
+        self.assertEqual(len(src.get_planar()[3.5][0]), 4)
+
     def test_stored(self):
         # hypo_dip_fracs tuple is stored as-is on the source
         hd = PMF([(0.25, 5), (0.5, 10), (0.25, 15)])

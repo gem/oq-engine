@@ -285,10 +285,11 @@ class PointSource(ParametricSeismicSource):
 
     def get_planar(self, shift_hypo=False, iruptures=False):
         """
+        :param iruptures: use the mean nodal plane and hypocenter per magnitude
         :returns: a dictionary mag -> list of arrays of shape (U, 3)
         """
-        magd = [(r, mag) for mag, r in self.get_annual_occurrence_rates()]
-        if isinstance(self, CollapsedPointSource) and not iruptures:
+        collapsed = isinstance(self, CollapsedPointSource)
+        if collapsed and not iruptures:
             out = AccumDict(accum=[])
             total_rates = dict(self.get_annual_occurrence_rates())
             for src in self.pointsources:
@@ -300,11 +301,22 @@ class PointSource(ParametricSeismicSource):
                     out += {mag: [pla]}
             return out
 
-        hdd = numpy.array(self.hypocenter_distribution.data)
+        magd = [(r, mag) for mag, r in self.get_annual_occurrence_rates()]
+        if iruptures and not collapsed:  # collapsed sources store the means
+            avg = calc_average([self])  # over nodal planes and hypocenters
+            np = NodalPlane(avg['strike'], avg['dip'], avg['rake'])
+            planin = self.get_planin(magd, [(1., np)])
+            hdd = numpy.array([(1., avg['dep'])])
+            dip_fracs = numpy.array([avg['hypo_dip_frac']])
+        else:
+            planin = self.get_planin(magd)
+            hdd = numpy.array(self.hypocenter_distribution.data)
+            dip_fracs = (None if self.hypo_dip_fracs is None else
+                         numpy.array([0.5 if f is None else f
+                                      for f in self.hypo_dip_fracs]))
         clon, clat = self.location.x, self.location.y
         usd = self.upper_seismogenic_depth
         lsd = self.lower_seismogenic_depth
-        planin = self.get_planin()
         if isinstance(self.rupture_aspect_ratio, MagDepAspectRatio):
             # Get the mag-dependent aratio for each rup
             rar = numpy.array([[self.get_aspect_ratio(planin.mag[m, n])
@@ -313,9 +325,6 @@ class PointSource(ParametricSeismicSource):
         else:
             # Regular aratio
             rar = self.rupture_aspect_ratio
-        dip_fracs = (None if self.hypo_dip_fracs is None else
-                     numpy.array([0.5 if f is None else f
-                                  for f in self.hypo_dip_fracs]))
         planar = build_planar(
             planin, hdd, clon, clat, usd, lsd, rar, shift_hypo, dip_fracs)
         dic = {mag: [pla.reshape(-1, 3)]   # MND3
@@ -347,13 +356,7 @@ class PointSource(ParametricSeismicSource):
         """
         Generate one rupture for each magnitude, called only if nphc > 1
         """
-        yield from self.mean_source()._gen_ruptures(iruptures=True)
-
-    def mean_source(self):
-        """Return the source with the mean nodal plane and hypocenter."""
-        avg = calc_average([self])  # over nodal planes and hypocenters
-        np = NodalPlane(avg['strike'], avg['dip'], avg['rake'])
-        return self.restrict(np, avg['dep'], avg['hypo_dip_frac'])
+        yield from self._gen_ruptures(iruptures=True)
 
     def count_nphc(self):
         """
@@ -572,10 +575,6 @@ class CollapsedPointSource(PointSource):
         """
         for src in self.pointsources:
             yield from src.iter_ruptures(**kwargs)
-
-    def mean_source(self):
-        """The collapsed source already has the mean geometry."""
-        return self
 
     def modify(self, modification, parameters):
         if modification == 'set_recurrow':

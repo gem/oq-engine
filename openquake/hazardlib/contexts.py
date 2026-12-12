@@ -383,7 +383,7 @@ def _sextets_multi(cmaker, src, magdist, ks, sites, cd, psdists, radii):
     # only if some site is within the pointsource distance (in alaska
     # building them upfront was taking 1/3 of the total runtime)
     planardict = None
-    means = src.mean_source().get_planar(iruptures=True)
+    means = src.get_planar(iruptures=True)
     for m, (mag, meanpla) in enumerate(means.items()):
         if mag > maxmag or mag < minmag:
             continue
