@@ -218,77 +218,81 @@ var CalculationTable = Backbone.View.extend({
                                     obj.logIsNew = false;
                                 },
                                 success: function (data, textStatus, jqXHR) {
-                                    var delay = 250;
-
                                     if (is_new) {
                                         obj.logLines = 0;
                                         obj.logLinesAll = 0;
                                     }
-                                    else {
-                                        // if data is empty check if job is still running
-                                        if (is_running) {
-                                            if (data.length == 0) {
-                                                var ajax, status;
-
-                                                delay = 1000;
-
-                                                ajax = $.ajax({url: gem_oq_server_url + "/v1/calc/" + calc_id + "/status",
-                                                                async: false}).done(function (data) { status = data.is_running; });
-                                                if (status !== true) {
-                                                    is_running = false;
+                                    else if (is_running && data.length == 0) {
+                                        // if data is empty check if job is still running;
+                                        // the request is asynchronous, not to freeze the
+                                        // page, and it is stored in logXhr, so that it is
+                                        // aborted if the log is closed in the meantime
+                                        obj.logXhr = $.ajax({url: gem_oq_server_url + "/v1/calc/" + calc_id + "/status"})
+                                            .done(function (status) {
+                                                obj._show_log_lines(calc_id, data, was_running,
+                                                                    status.is_running === true, 1000);
+                                            })
+                                            .fail(function (jqXHR, textStatus) {
+                                                if (textStatus !== 'abort') {
+                                                    obj._show_log_lines(calc_id, data, was_running, false, 1000);
                                                 }
-                                            }
-                                        }
+                                            });
+                                        return;
                                     }
-                                    var out = "";
-
-                                    for (s in data) {
-                                        if (data[s] == "") {
-                                            obj.logLinesAll++;
-                                            continue;
-                                        }
-                                        out += '<p ' + (obj.logLines % 2 == 1 ? 'style="background-color: #ffffff;"' : '') + '>' + htmlEscape(data[s]) + '</p>';
-                                        obj.logLines++;
-                                        obj.logLinesAll++;
-                                    }
-
-                                    var title;
-                                    if (is_running) {
-                                        var dt;
-                                        dt = new Date();
-                                        title = "Log of calculation " + calc_id + " - " + dt.toString();
-                                    }
-                                    else if (was_running != is_running) {
-                                        title = "Log of calculation " + calc_id + " - finished";
-                                    }
-                                    else {
-                                        title = "Log of calculation " + calc_id;
-                                    }
-
-                                    if (obj.logIsNew) {
-                                        diaerror.show(true, title, out);
-                                    }
-                                    else {
-                                        diaerror.append(title, out);
-                                    }
-                                    if ($("#diaerror_scroll_enabled").prop( "checked" ) || was_running == false) {
-                                        diaerror.scroll_to_bottom($('.modal-body', diaerror.getdiv()));
-                                    }
-
-                                    if (is_running) {
-                                        function log_update(obj)
-                                        {
-                                            obj._show_log_priv(false, obj.logId, true, obj.logLinesAll);
-                                        }
-
-                                        obj.logTimeout = window.setTimeout(log_update, delay, obj);
-                                    }
-                                    else {
-                                        $('#diaerror_scroll_enabled_box').hide();
-                                    }
-
-                                    obj.logIsNew = false;
+                                    obj._show_log_lines(calc_id, data, was_running, is_running, 250);
                                 }});
+    },
+
+    _show_log_lines: function (calc_id, data, was_running, is_running, delay) {
+        var obj = this;
+        var out = "";
+
+        for (var s in data) {
+            if (data[s] == "") {
+                obj.logLinesAll++;
+                continue;
+            }
+            out += '<p ' + (obj.logLines % 2 == 1 ? 'style="background-color: #ffffff;"' : '') + '>' + htmlEscape(data[s]) + '</p>';
+            obj.logLines++;
+            obj.logLinesAll++;
+        }
+
+        var title;
+        if (is_running) {
+            var dt;
+            dt = new Date();
+            title = "Log of calculation " + calc_id + " - " + dt.toString();
+        }
+        else if (was_running != is_running) {
+            title = "Log of calculation " + calc_id + " - finished";
+        }
+        else {
+            title = "Log of calculation " + calc_id;
+        }
+
+        if (obj.logIsNew) {
+            diaerror.show(true, title, out);
+        }
+        else {
+            diaerror.append(title, out);
+        }
+        if ($("#diaerror_scroll_enabled").prop( "checked" ) || was_running == false) {
+            diaerror.scroll_to_bottom($('.modal-body', diaerror.getdiv()));
+        }
+
+        if (is_running) {
+            function log_update(obj)
+            {
+                obj._show_log_priv(false, obj.logId, true, obj.logLinesAll);
+            }
+
+            obj.logTimeout = window.setTimeout(log_update, delay, obj);
+        }
+        else {
+            $('#diaerror_scroll_enabled_box').hide();
+        }
+
+        obj.logIsNew = false;
     },
 
     show_log: function (e) {
