@@ -383,26 +383,36 @@ def select_candidate(sgs, cmakers, sites, oq, spacings, distances, h5,
             refres = results.pop(REFERENCE)
             ref = get_hmaps(refres['rates'], imtls, oq)
             keep = _boundary_mask(refres, ref, imtls, oq)
-        rows.extend(_get_rows(results, ref, imtls, oq, keep))
-        if any(row.p99_norm <= 1. for row in rows):
+        strict, marginal = [], []
+        for row, near in _get_rows(results, ref, imtls, oq, keep,
+                                   site_fraction):
+            rows.append(row)
+            if row.p99_norm <= 1.:
+                strict.append(row)
+            elif near:
+                marginal.append(row)
+        if strict:
             break
     _log_rows(rows, len(sites))
     if h5:  # store the candidates, see `oq show calibration`
         h5.create_df('calibration', pandas.DataFrame(rows), nsites=len(sites))
-    good = [row for row in rows if row.p99_norm <= 1.]
-    if not good:  # the candidates close to the most precise one
-        minerr = min(row.p99_norm for row in rows)
-        good = [row for row in rows if row.p99_norm <= minerr * (1 + CLOSE)]
-    best = min(good, key=lambda row: row.weight)  # the cheapest
-    if best.p99_norm > 1.:
+    if strict:
+        # Prefer a strict candidate when weights are equal.
+        best = min(strict + marginal, key=lambda row: row.weight)
+        if best.p99_norm > 1.:
+            logging.info('Choosing pointsource_distance=%s '
+                         '(p99_norm=%.4f)', best.pointsource_distance,
+                         best.p99_norm)
+    else:
+        # No spacing passed. Compare all candidates close to the best.
+        limit = min(row.p99_norm for row in rows) * (1 + CLOSE)
+        best = min((row for row in rows if row.p99_norm <= limit),
+                   key=lambda row: row.weight)
         logging.warning(
             'ps_grid_spacing=%s, pointsource_distance=%s: p99_err = %.4f g '
             '> ATOL + RTOL * |reference| (p99_norm=%.2f)',
             best.ps_grid_spacing, best.pointsource_distance,
             best.p99_err, best.p99_norm)
-    elif site_fraction < 1.:
-        best = _pick_distance(best, rows, results, ref, imtls, oq, keep,
-                              site_fraction)
     return best.ps_grid_spacing, best.pointsource_distance
 
 
@@ -422,25 +432,6 @@ def _exceedance_stats(norm, site_fraction):
     variance = (1. - site_fraction) * n / (n - 1) * (residuals @ residuals)
     se = numpy.sqrt(variance) / sizes.sum()
     return frac, se
-
-
-# Only reconsider the distance at the first spacing that passed the
-# strict test. Its rates are still available from the last round.
-def _pick_distance(best, rows, results, ref, imtls, oq, keep, site_fraction):
-    for row in sorted(rows, key=lambda r: r.weight):
-        if (row.ps_grid_spacing != best.ps_grid_spacing or
-                row.weight >= best.weight or
-                not 1. < row.p99_norm <= 1. + CLOSE):
-            continue
-        key = row.ps_grid_spacing, row.pointsource_distance
-        hmaps = get_hmaps(results[key]['rates'], imtls, oq)
-        _, norm = _map_errors(hmaps, ref, list(imtls), keep)
-        frac, se = _exceedance_stats(norm, site_fraction)
-        if frac <= .01 + se:
-            logging.info('Choosing pointsource_distance=%s (p99_norm=%.4f)',
-                         row.pointsource_distance, row.p99_norm)
-            return row
-    return best
 
 
 # log the candidates, with the errors in g (the normalized p99 is the
@@ -508,21 +499,29 @@ def uhs_errors(hmaps, ref, imts, keep=None):
         ATOL + RTOL * |ref|, so that a value is close when it is <= 1
         (as in numpy.testing.assert_allclose)
     """
-    errs, norm = _map_errors(hmaps, ref, imts, keep)
+    return _error_stats(*_map_errors(hmaps, ref, imts, keep))
+
+
+# Summarize the absolute errors per PoE and the normalized errors overall.
+def _error_stats(errs, norm):
     return (numpy.nanmean(errs, axis=(0, 1)),
             numpy.nanpercentile(errs, 99, axis=(0, 1)),
             numpy.nanpercentile(norm, 99))
 
 
-# yield a Candidate with spacing, distance, weight, mean_err, p99_err and
-# p99_norm, see uhs_errors; mean_err and p99_err are the maxima over the
-# poes, only p99_norm is used to choose the candidate
-def _get_rows(results, ref, imtls, oq, keep=None):
+# Yield each candidate and whether sampling uncertainty allows a near miss.
+# The mean and p99 absolute errors are the maxima over the PoEs.
+def _get_rows(results, ref, imtls, oq, keep, site_fraction):
     imts = list(imtls)
     # sorted, so that the choice among equal weights does not depend on
     # the order in which the tasks finish
     for key, result in sorted(results.items()):
         hmaps = get_hmaps(result['rates'], imtls, oq)
-        mean_err, p99_err, p99_norm = uhs_errors(hmaps, ref, imts, keep)
+        errs, norm = _map_errors(hmaps, ref, imts, keep)
+        mean_err, p99_err, p99_norm = _error_stats(errs, norm)
+        near = False
+        if site_fraction < 1. and 1. < p99_norm <= 1. + CLOSE:
+            frac, se = _exceedance_stats(norm, site_fraction)
+            near = frac <= .01 + se
         yield Candidate(*key, result['weight'], mean_err.max(),
-                        p99_err.max(), p99_norm)
+                        p99_err.max(), p99_norm), near
