@@ -1,4 +1,5 @@
   [Michele Simionato]
+  * Use custom_site_id as the single site identifier in ASCE exports
   * oq mosaic run_site accepts several vs30 values, comma-separated
     (e.g. 260,365,530), and the --vs30 option overrides the vs30
     column of the csv file
