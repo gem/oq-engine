@@ -2851,9 +2851,9 @@ class OqParam(valid.ParamSet):
         if (self.aelo and self.inputs.get('site_model')
                 and not numpy.isnan(self.reference_vs30_value)):
             self.raise_invalid(
-                'In AELO mode, remove reference_vs30_value (and any other '
-                'reference_* entries) from the [site_params] section of '
-                'the job ini.')
+                'In AELO mode, remove reference_vs30_value (and any '
+                'other reference_* entries) from the [site_params] '
+                'section of the job ini.')
 
     def check_uniform_hazard_spectra(self):
         ok_imts = [imt for imt in self.imtls if imt == 'PGA' or
