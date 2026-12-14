@@ -137,8 +137,9 @@ class OqParamTestCase(unittest.TestCase):
                     reference_vs30_value='760', **common)
         self.assertEqual(
             str(ctx.exception),
-            'job.ini: In AELO mode, reference_vs30_value cannot be '
-            'combined with a site_model_file.')
+            'job.ini: In AELO mode, remove reference_vs30_value (and any '
+            'other reference_* entries) from the [site_params] section '
+            'of the job ini.')
         # AELO + site_model + no reference_vs30_value -> accept
         # NOTE: compute_rtgm.main is what sets AELO to True
         OqParam(inputs=inputs_with_sm,
