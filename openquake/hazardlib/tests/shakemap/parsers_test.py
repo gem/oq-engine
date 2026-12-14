@@ -32,7 +32,7 @@ from openquake.hazardlib.shakemap.parsers import (
     _download_url, get_array, get_rup_dic, User, utc_to_local_time,
     get_stations_from_usgs,
     get_shakemap_versions, get_nodal_planes_and_info,
-    get_nodal_planes_and_product)
+    get_nodal_planes_and_product, _title_with_mag)
 from openquake.hazardlib.shakemap.maps import filter_unused_imts
 from openquake.hazardlib.source.rupture import BaseRupture
 from openquake.hazardlib.geo.surface.complex_fault import ComplexFaultSurface
@@ -503,6 +503,17 @@ class ShakemapParsersTestCase(unittest.TestCase):
              'approach': 'use_finite_fault_model_from_usgs'},
             user=user, use_shakemap=True)
         self.assertIn('The finite-fault was not found', err['error_msg'])
+
+    def test_title_with_mag(self):
+        # us6000tkt2: the ShakeMap v5 has M 7.7, the current title M 7.8
+        title = 'M 7.8 - 66 km NNW of Ende, Indonesia'
+        self.assertEqual(_title_with_mag(title, 7.7),
+                         'M 7.7 - 66 km NNW of Ende, Indonesia')
+        self.assertEqual(_title_with_mag(title, 7.8), title)
+        self.assertEqual(_title_with_mag('M 7 - Somewhere', 6.95),
+                         'M 7.0 - Somewhere')
+        # a title without a leading magnitude is kept
+        self.assertEqual(_title_with_mag('Some event', 7.7), 'Some event')
 
     def test_17(self):
         rup, dic, _err = get_rup_dic(

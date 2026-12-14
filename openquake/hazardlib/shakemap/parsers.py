@@ -23,6 +23,7 @@ to numpy composite arrays.
 
 import io
 import os
+import re
 import sys
 import pathlib
 import logging
@@ -1498,6 +1499,19 @@ def _download_rup_data(usgs_id, approach, inputdic, contents, user, monitor):
     return rup, rupdic, rup_data, rupture_issue, err
 
 
+# Replace the magnitude in the USGS title of the event (i.e. "M 7.8 - 66 km
+# NNW of Ende, Indonesia"), which is the current preferred magnitude, with
+# the magnitude of the chosen ShakeMap version (i.e. 7.7 for us6000tkt2 v5),
+# used in the calculation and displayed in the notes of the impact reports
+def _title_with_mag(title, mag):
+    new = re.sub(r'^M \d+(\.\d+)?(?= )', f'M {float(mag):.1f}', title,
+                 count=1)
+    if new != title:
+        logging.info('Using the magnitude of the ShakeMap in the title: '
+                     '%s instead of %s', new, title)
+    return new
+
+
 def _finalize_rupdic(rupdic, rup_data, usgs_id, rupture_file, shakemap,
                      shakemap_desc, contents, inputdic, approach, properties,
                      user):
@@ -1528,7 +1542,12 @@ def _finalize_rupdic(rupdic, rup_data, usgs_id, rupture_file, shakemap,
         new_rupdic['mmi_file'] = download_mmi(usgs_id, contents, user)
     if approach == 'use_shakemap_from_usgs':
         new_rupdic['shakemap_array'] = shakemap
-    new_rupdic['title'] = properties['title']
+    title = properties['title']
+    if (approach in ('use_shakemap_from_usgs',
+                     'use_shakemap_fault_rup_from_usgs') and
+            new_rupdic.get('mag') is not None):
+        title = _title_with_mag(title, new_rupdic['mag'])
+    new_rupdic['title'] = title
     new_rupdic['shakemap_desc'] = shakemap_desc
 
     return new_rupdic
