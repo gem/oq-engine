@@ -285,6 +285,12 @@ def _get_stddevs(kind, C, ctx, additional_sigma=0.):
     """
     Return standard deviation as defined on page 29 in
     equation 8a,b,c and 9.
+
+    The ``additional_sigma`` term is the "additional epistemic uncertainty"
+    of McVerry et al. (2011) GNS Science Report 2011/45. It is added in
+    quadrature to the total sigma, with half the variance assigned to each
+    of tau and phi, following the combination rule used by the parallel
+    Bradley 2013 CSHM implementation in this engine.
     """
     mag = ctx.mag
     num_sites = ctx.sids.size
@@ -299,7 +305,10 @@ def _get_stddevs(kind, C, ctx, additional_sigma=0.):
     delta[mag >= 7.] = C['sigmaM6'] + C['sigSlope']
     sigma_intra += delta
 
-    return [np.sqrt(sigma_intra**2 + tau**2), tau, sigma_intra]
+    sig = np.sqrt(sigma_intra**2 + tau**2 + additional_sigma**2)
+    tau = np.sqrt(tau**2 + additional_sigma**2 / 2)
+    phi = np.sqrt(sigma_intra**2 + additional_sigma**2 / 2)
+    return [sig, tau, phi]
 
 
 class McVerry2006Asc(GMPE):
@@ -660,16 +669,16 @@ class McVerry2006Chch(McVerry2006AscSC):
             # Get delta_C and delta_D terms for site class
             delta_C, delta_D = _get_deltas(self.kind, ctx)
 
-            # Get Atkinson and Boore (2006) stress drop factors or additional
-            # standard deviation adjustment. Only apply these factors to
-            # sources located within the boundaries of the CSHM.
+            # Get Atkinson and Boore (2006) stress drop factors (only for the
+            # stress-drop subclass) and the "additional epistemic uncertainty"
+            # sigma term (only non-zero for the additional-sigma subclass).
+            # The two adjustments are independent.
             if self.kind == 'drop':
                 stress_drop_factor = _compute_stress_drop_adjustment(
                     ctx.in_cshm, SC, ctx.mag)
-                additional_sigma = self.additional_sigma
             else:
                 stress_drop_factor = 0
-                additional_sigma = 0
+            additional_sigma = self.additional_sigma
 
             # Compute lnPGA_ABCD primed
             lnPGAp_ABCD = _compute_mean(

@@ -19,11 +19,12 @@
 import os
 import numpy as np
 
-from openquake.hazardlib.tests.gsim.mgmpe.dummy import new_ctx
-from openquake.hazardlib.contexts import simple_cmaker
-from openquake.hazardlib.tests.gsim.utils import BaseGSIMTestCase
+from openquake.hazardlib.contexts import RuptureContext, simple_cmaker
 from openquake.hazardlib.gsim.hassani_atkinson_2018 import (
     HassaniAtkinson2018)
+from openquake.hazardlib.imt import SA
+from openquake.hazardlib.tests.gsim.mgmpe.dummy import new_ctx
+from openquake.hazardlib.tests.gsim.utils import BaseGSIMTestCase
 
 
 PATH_ADJ_FILE = os.path.join(os.path.dirname(__file__),'..', '..', 'gsim',
@@ -31,9 +32,9 @@ PATH_ADJ_FILE = os.path.join(os.path.dirname(__file__),'..', '..', 'gsim',
                              'hassani_atkinson_2018_gamma_cal.txt')
 
 # Ratio of gamma adjusted/non-adjusted
-EXP_RATIOS = np.array([[[0.60353158, 0.40182653, 0.41112883],
-                        [0.78351984, 0.65665098, 0.84048471],
-                        [0.84070221, 0.72329061, 0.6569959 ]]])
+EXP_RATIOS = np.array([[[0.60353158, 0.36510667, 0.22190987],
+                        [0.78351984, 0.61489249, 0.48504756],
+                        [0.84070221, 0.70717065, 0.59508755]]])
 
 
 class HassaniAtkinson2018Test(BaseGSIMTestCase):
@@ -44,6 +45,35 @@ class HassaniAtkinson2018Test(BaseGSIMTestCase):
         # electronic supplement to the BSSA paper
         self.check('HA18/HA18_MEAN_K_0pt03s_Ds_20bar.csv',
                    max_discrep_percentage=0.1, kappa0=0.03, d_sigma=20)
+
+    def test_site_term_vs30_dependence(self):
+        # The reference CSV only covers Vs30 = Vref = 760, where the
+        # Seyhan-Stewart site term is zero. Previously the rock term (log10
+        # cm/s^2) and the site term (ln) were added before a common x ln(10)
+        # conversion, so the site term was scaled by ln(10) and the site-term
+        # input pga_rock was taken as exp(log10 value). Check SA(1.0) at
+        # M7 / Rrup 10 / kappa0=0.03 / d_sigma=20: ln-mean at Vs30=200 should
+        # match the paper formula (rock + ln site term), and the ln-mean
+        # should be monotonically decreasing in Vs30.
+        gsim = HassaniAtkinson2018(d_sigma=20.0, kappa0=0.03)
+        ctx = RuptureContext()
+        ctx.mag = np.array([7.0])
+        ctx.rake = np.array([0.0])
+        ctx.rrup = np.array([10.0])
+        ctx.hypo_depth = np.array([10.0])
+        ctx.sids = np.array([0])
+
+        def ln_mean(vs30):
+            ctx.vs30 = np.array([float(vs30)])
+            mean = np.zeros((1, 1))
+            z = np.zeros_like(mean)
+            gsim.compute(ctx, [SA(1.0)], mean, z.copy(), z.copy(), z.copy())
+            return float(mean[0, 0])
+
+        self.assertAlmostEqual(ln_mean(200), -2.606, places=2)
+        values = [ln_mean(v) for v in (200, 400, 760, 1000, 1500)]
+        self.assertTrue(all(a > b for a, b in zip(values, values[1:])),
+                        f'SA(1.0) ln-mean not monotonic in Vs30: {values}')
         
 
 class HassaniAtkinson2018TestGammaAdjustment(BaseGSIMTestCase):

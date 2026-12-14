@@ -105,8 +105,11 @@ window.initAeloForm = function() {
     });
 
     $("#aelo_run_form").submit(function (event) {
+        $('.submit_aelo_calc_waiting').show();
         $('#submit_aelo_calc').prop('disabled', true);
-        $('.submit_aelo_calc_waiting').html('<img src="/static/img/spinner.gif" class="loading-spinner" /> Processing...');
+        $('.submit_aelo_calc_waiting').html(
+            '<img src="' + gem_static_url + 'img/spinner.gif" ' +
+            'class="loading-spinner" /> Processing...');
         const site_class = $('select#site_class').val();
         const asce_version = $("#asce_version").val();
         var vs30;
@@ -136,15 +139,22 @@ window.initAeloForm = function() {
             encode: true,
         }).done(function (data) {
             // console.log(data);
-        }).error(function (data) {
-            var resp = JSON.parse(data.responseText);
-            if ("invalid_inputs" in resp) {
+        }).fail(function (data) {
+            var resp = {};
+            try {
+                resp = JSON.parse(data.responseText) || {};
+            } catch (error) {
+                // A proxy may return HTML instead of API JSON.
+            }
+            if (Array.isArray(resp.invalid_inputs)) {
                 for (var i = 0; i < resp.invalid_inputs.length; i++) {
                     var input_id = resp.invalid_inputs[i];
-                    $("#aelo_run_form > input#" + input_id).css("background-color", "#F2DEDE");
+                    $("#aelo_run_form #" + input_id).css(
+                        "background-color", "#F2DEDE");
                 }
             }
-            var err_msg = resp.error_msg;
+            var err_msg = resp.error_msg ||
+                'AELO request failed (HTTP ' + data.status + ').';
             diaerror.show_text(false, "Error", err_msg);
         }).always(function () {
             $('#submit_aelo_calc').prop('disabled', false);
@@ -153,7 +163,7 @@ window.initAeloForm = function() {
         event.preventDefault();
     });
 
-    $("#aelo_run_form > input").click(function() {
+    $("#aelo_run_form input").click(function() {
         $(this).css("background-color", "white");
     });
 }

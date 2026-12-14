@@ -257,8 +257,8 @@ class CanadaSHM6_InSlab_AbrahamsonEtAl2015SSlab55(AbrahamsonEtAl2015SSlab):
             if imt == PGV():
                 PGVimt = True
                 imt = SA(0.5)
-            elif imt.period and (imt.period < self.MIN_SA or
-                                 imt.period > self.MAX_SA):
+            elif imt.name != 'PGA' and (imt.period < self.MIN_SA or
+                                        imt.period > self.MAX_SA):
                 raise ValueError(str(imt) + ' is not supported. SA must be in '
                                  + 'range of ' + str(self.MIN_SA) + 's and '
                                  + str(self.MAX_SA) + 's.')
@@ -513,9 +513,6 @@ class CanadaSHM6_InSlab_AtkinsonBoore2003SSlabCascadia55(
                 s_amp)
 
             mean[m] = mean[m] * LOG10 + np.log(0.01 / g)
-
-            if imt.period == 4.0:
-                mean[m] /= 0.550
 
             sig[m] = C['sigma'] * LOG10
             if 's2' in C.dtype.names:  # in the Gupta subclass

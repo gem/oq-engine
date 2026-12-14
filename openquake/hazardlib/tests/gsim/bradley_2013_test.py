@@ -16,7 +16,13 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with OpenQuake. If not, see <http://www.gnu.org/licenses/>.
 
-from openquake.hazardlib.gsim.bradley_2013 import Bradley2013, Bradley2013Volc
+import unittest
+
+import numpy as np
+
+from openquake.hazardlib.gsim.bradley_2013 import (
+    Bradley2013, Bradley2013Volc,
+    _adjust_mean_model, _get_dL2L, _get_dS2S)
 
 from openquake.hazardlib.tests.gsim.utils import BaseGSIMTestCase
 
@@ -69,3 +75,25 @@ class Bradley2013VolcTestCase(BaseGSIMTestCase):
                    'BRADLEY13/Bradley2013Volc_INTRA_EVENT_STDDEV.csv',
                    'BRADLEY13/Bradley2013Volc_INTER_EVENT_STDDEV.csv',
                    max_discrep_percentage=0.1)
+
+
+class Bradley2013AdjustMeanModelTestCase(unittest.TestCase):
+    # _adjust_mean_model (used by Bradley2013bChchMaps) must add dL2L and
+    # dS2S independently at CBD sites; previously they aliased to the same
+    # array, so dS2S overwrote dL2L and was then added twice.
+    def test_cbd_site_adds_both_terms(self):
+        for T in (1.0, 10.0):
+            dL2L = _get_dL2L(T)
+            dS2S = _get_dS2S('CBD', T)
+            in_cshm = np.array([True])
+            in_cbd = np.array([True])
+            out = _adjust_mean_model(
+                'CBD', in_cshm, in_cbd, T, np.zeros(1))
+            self.assertAlmostEqual(float(out[0]), dL2L + dS2S, places=10)
+
+    def test_non_cbd_site_is_untouched(self):
+        base = np.array([0.5, 0.5])
+        in_cshm = np.array([True, True])
+        in_cbd = np.array([False, False])
+        out = _adjust_mean_model('CBD', in_cshm, in_cbd, 1.0, base)
+        np.testing.assert_array_equal(out, base)

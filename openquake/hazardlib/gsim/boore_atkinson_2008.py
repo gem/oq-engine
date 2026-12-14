@@ -38,7 +38,7 @@ def hawaii_adjust(mean, ctx, imt):
     # Defining frequency
     if imt == PGV():
         freq = 2.0
-    elif imt.period == 0:
+    elif imt.name == 'PGA':
         freq = 50.0
     else:
         freq = 1. / imt.period

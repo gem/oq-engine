@@ -375,12 +375,12 @@ def _log_rows(rows, nsites):
 
 def get_hmaps(rates, imtls, oq):
     """
-    :param rates: an array of shape (N, L)
+    :param rates: rates accumulated over the investigation time by
+                  ContextMaker.get_rmap, of shape (N, L)
     :param imtls: a DictArray with M IMTs
     :returns: the hazard maps, an array of shape (N, M, P)
     """
-    curves = to_probs(rates, oq.investigation_time).reshape(
-        len(rates), len(imtls), -1)
+    curves = to_probs(rates).reshape(len(rates), len(imtls), -1)
     return compute_hmaps(curves, imtls, oq.poes or [.002105])
 
 

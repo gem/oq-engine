@@ -48,24 +48,22 @@ def _SDslab_term(ctx):
 
 
 def _SDCrust_term(ctx, rake, mag):
-     # Reverse faulting
-    if (rake >= 45.) & (rake <= 135.):
-        C1 = -1.92
-        C6 = 0.8285
-    else:
-        C1 = -2.17
-        C6 = 0.8494
+    # Reverse faulting (45 <= rake <= 135); branch chosen per site
+    reverse = (rake >= 45.) & (rake <= 135.)
+    C1 = np.where(reverse, -1.92, -2.17)
+    C6 = np.where(reverse, 0.8285, 0.8494)
 
+    # Distance saturation term switches at M = 6.5 (per site)
+    inner = np.where(mag >= 6.5,
+                     0.3825 * np.exp(0.5882 * ctx.mag),
+                     2.1863 * np.exp(0.32 * ctx.mag))
 
-    if mag >= 6.5:
-        SD = 0.06212 * np.exp(C1 + ctx.mag - (
-            1.7 * (np.log(ctx.rrup + (0.3825 * np.exp(0.5882 * ctx.mag))))
-        ) + C6 - (0.033 * (8.5 - ctx.mag) ** 2.5))
-    else:
-        SD = 0.06212 * np.exp(C1 + ctx.mag - (1.7 * (np.log(ctx.rrup + (
-            2.1863 * np.exp(0.32 * ctx.mag))))) + C6 - (
-                0.033 * (8.5 - ctx.mag) ** 2.5))
-    return (1.856 * np.log10(SD))
+    SD = 0.06212 * np.exp(
+        C1 + ctx.mag
+        - 1.7 * np.log(ctx.rrup + inner)
+        + C6
+        - 0.033 * (8.5 - ctx.mag) ** 2.5)
+    return 1.856 * np.log10(SD)
 
 
 def _compute_site_term(sites, c4, c5, c6, c7, c8):
@@ -201,7 +199,7 @@ class Zhang_Zhao2005Crust(Zhang_Zhao2005SInter):
                 c[i, ~zslope] = self.COEFFS_SLOPE[imt][f'c{i+4}']
 
             mean[m] = (
-                _SDCrust_term(ctx, ctx.rake[m], ctx.mag[m]) +
+                _SDCrust_term(ctx, ctx.rake, ctx.mag) +
                 _compute_site_term(ctx,  c[0], c[1], c[2], c[3], c[4]))
 
             mean[m] = mean[m] * LOG10

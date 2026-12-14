@@ -31,6 +31,7 @@ from openquake.hazardlib import (
 from openquake.hazardlib.source.rupture import get_ruptures_aw
 from openquake.hazardlib.source_group import read_src_group
 from openquake.hazardlib.sourcewriter import write_source_model
+from openquake.calculators import autogrid
 from openquake.calculators.classical import ClassicalCalculator
 from openquake.calculators.preclassical import CTX_EST
 from openquake.calculators.views import view, text_table
@@ -659,12 +660,15 @@ class ClassicalTestCase(CalculatorTestCase):
                                "hazard_uhs-mean.csv"],
                               case_38.__file__)
 
-        # check override_vs30
+        # check override_vs30: all the sites are multiplied
         sitecol = self.calc.datastore['sitecol']
-        ae(sitecol.custom_site_id, [b'1001', b'1002:C', b'1002:BC'])
-        aac(sitecol.vs30, [760, 500, 800])
-        aac(sitecol.z1pt0, [41.306642, 228.885095, 31.070149] , atol=1e-6)
-        aac(sitecol.z2pt5, [0.606824, 0.979697, 0.572241], atol=1e-6)
+        ae(sitecol.custom_site_id,
+           [b'1001:0', b'1001:1', b'1002:0', b'1002:1'])
+        aac(sitecol.vs30, [500, 800, 500, 800])
+        aac(sitecol.z1pt0, [228.885095, 31.070149, 228.885095, 31.070149],
+            atol=1e-6)
+        aac(sitecol.z2pt5, [0.979697, 0.572241, 0.979697, 0.572241],
+            atol=1e-6)
 
     def test_case_39(self):
         # Test that unsupported IMTs in an IMT-dependent weighting scheme
@@ -725,6 +729,14 @@ class ClassicalTestCase(CalculatorTestCase):
                                          dict(imt='PGA', stat='mean'))
         self.assertEqual(list(df.columns), ['stat', 'imt', 'poe', 'value'])
 
+    def test_calibration_investigation_time(self):
+        # get_rmap has already accumulated the rates over 50 years.
+        # At 0.2 g an annual rate of 0.01 gives a PoE of 1 - exp(-0.5).
+        oq = mock.Mock(investigation_time=50., poes=[1. - numpy.exp(-.5)])
+        imtls = general.DictArray({'PGA': [.1, .2, .4]})
+        rates = numpy.array([[.02, .01, .005]]) * oq.investigation_time
+        aac(autogrid.get_hmaps(rates, imtls, oq), [[[.2]]])
+
     # the stop after the calibration does not depend on the sampling
     @mock.patch('openquake.calculators.autogrid.random_filter',
                 new=lambda objs, _factor: objs)
@@ -754,7 +766,7 @@ class ClassicalTestCase(CalculatorTestCase):
                       calculation_mode='preclassical', concurrent_tasks='4')
         oq = self.calc.datastore['oqparam']
         self.assertEqual(oq.ps_grid_spacing, 50.)
-        self.assertEqual(oq.pointsource_distance['default'], 50.)
+        self.assertEqual(oq.pointsource_distance['default'], 75.)
         # 50 km is within the tolerance, so only its 4 distances are tried
         calib = self.calc.datastore.read_df('calibration')
         self.assertEqual(len(calib), 4)

@@ -86,44 +86,41 @@ def _get_site_class(vs30, mmi_mean):
     Class D - Deep or Soft Soil     vs30 >= 180 and vs30 <= 360
     Class C - Shallow Soil          vs30 > 360 and vs30 <= 760
     Class B - Rock                  vs30 > 760 and vs30 <= 1500
-    Class A - Strong Rock           vs30 >= 180 and vs30 <= 360
+    Class A - Strong Rock           vs30 > 1500
     The S site class is equal to
         S = c1 if MMI <= 7
         S = c1 - d *(MMI - 7.0) if 7<MMI<9.5
         S = c2 if MMI >= 9.5
     """
-    if vs30[0] < 180:
-        c1 = 1.0
-        c2 = -0.25
-        d = 0.5
-    elif vs30[0] >= 180 and vs30[0] <= 360:
-        c1 = 0.5
-        c2 = -0.125
-        d = 0.25
-    elif vs30[0] > 360 and vs30[0] <= 760:
-        c1 = 0.
-        c2 = 0.
-        d = 0.
-    elif vs30[0] > 760 and vs30[0] <= 1500:
-        c1 = -0.5
-        c2 = 0.125
-        d = -0.25
-    elif vs30[0] > 1500:
-        c1 = -1.0
-        c2 = 0.25
-        d = -0.5
+    c1 = np.zeros_like(vs30)
+    c2 = np.zeros_like(vs30)
+    d = np.zeros_like(vs30)
 
-    S = np.zeros_like(vs30)
+    very_soft = vs30 < 180
+    c1[very_soft] = 1.0
+    c2[very_soft] = -0.25
+    d[very_soft] = 0.5
 
-    for i in range(vs30.size):
-        if mmi_mean[i] <= 7.0:
-            S[i] += c1
-        elif mmi_mean[i] > 7 and mmi_mean[i] < 9.5:
-            S[i] += c1 - d * (mmi_mean[i] - 7.0)
-        else:
-            S[i] += c2
+    deep_soft = (vs30 >= 180) & (vs30 <= 360)
+    c1[deep_soft] = 0.5
+    c2[deep_soft] = -0.125
+    d[deep_soft] = 0.25
 
-    return S
+    # shallow soil (360 < vs30 <= 760) keeps c1 = c2 = d = 0
+
+    rock = (vs30 > 760) & (vs30 <= 1500)
+    c1[rock] = -0.5
+    c2[rock] = 0.125
+    d[rock] = -0.25
+
+    strong_rock = vs30 > 1500
+    c1[strong_rock] = -1.0
+    c2[strong_rock] = 0.25
+    d[strong_rock] = -0.5
+
+    return np.where(
+        mmi_mean <= 7.0, c1,
+        np.where(mmi_mean < 9.5, c1 - d * (mmi_mean - 7.0), c2))
 
 
 def _get_stddevs(C):

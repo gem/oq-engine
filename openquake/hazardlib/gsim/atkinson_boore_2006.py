@@ -262,8 +262,12 @@ def _get_mean(self, vs30, mag, rrup, imt, scale_fac):
     f1 = _compute_f1_factor(rrup)
     f2 = _compute_f2_factor(rrup)
 
+    # PGA on the NEHRP B/C boundary (Vs30 ~ 760 m/s) feeds the nonlinear
+    # site term and must use PGA's Table 7 stress-adjustment row, not the
+    # target IMT's
     pga_bc = _get_pga_bc(
-        self.COEFFS_BC[PGA()], f0, f1, f2, SC, mag, rrup, vs30, scale_fac)
+        self.COEFFS_BC[PGA()], f0, f1, f2, self.COEFFS_STRESS[PGA()],
+        mag, rrup, vs30, scale_fac)
 
     # compute mean values for hard-rock sites (vs30 >= 2000), and
     # non-hard-rock sites (vs30 < 2000) and add soil amplification term
@@ -286,7 +290,7 @@ def _get_mean(self, vs30, mag, rrup, imt, scale_fac):
 
 def _get_pga_bc(C_pga_bc, f0, f1, f2, SC, mag, rrup, vs30, scale_fac):
     """
-    Compute and return PGA on BC boundary
+    Compute and return PGA on the NEHRP B/C boundary (Vs30 ~ 760 m/s)
     """
     pga_bc = np.zeros_like(vs30)
     _compute_mean(C_pga_bc, f0, f1, f2, SC, mag,

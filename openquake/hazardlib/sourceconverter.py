@@ -452,6 +452,10 @@ class SourceConverter(RuptureConverter):
     """
     Convert sources from valid nodes into Hazardlib objects.
     """
+    # set by the displacement calculator, which floats the ruptures over
+    # the whole width of the simple faults
+    ignore_hypo_depths = False
+
     def __init__(self, investigation_time=50., rupture_mesh_spacing=5.,
                  complex_fault_mesh_spacing=None, width_of_mfd_bin=1.0,
                  area_source_discretization=None,
@@ -834,6 +838,15 @@ class SourceConverter(RuptureConverter):
                 fault_trace, ~geom.dip, ~node.rake,
                 source.HypoData(hypo_list, slip_list, hypo_depth_list))
             simple.dip_spacing = self.dip_spacing
+            if self.ignore_hypo_depths and simple.hypo_depth_list:
+                # removed before the source is sampled, split, compared
+                # with its copies or counted
+                logging.warning(
+                    'Source %s: hypoDepthDist is not used by the '
+                    'displacement calculator: the ruptures float over the '
+                    'whole width, and P(SR | m) gives the probability of '
+                    'surface rupture', simple.source_id)
+                simple.hypo_depth_list = ()
             rate_frac = node.attrib.get('rateFrac')
             if rate_frac is not None:
                 simple.rate_frac = float(rate_frac)

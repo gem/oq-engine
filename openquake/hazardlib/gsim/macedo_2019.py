@@ -131,7 +131,8 @@ def get_sig(
                                  rho_pga_sa1)
     
     # If provided by the conditioning ground motion, get the between-event standard deviation
-    if np.any(base_preds["PGA"]["tau"] >= 0.0) or np.any(base_preds["SA(1.0)"]["tau"] > 0.0):
+    stddevs = base_preds['base'].DEFINED_FOR_STANDARD_DEVIATION_TYPES
+    if const.StdDev.INTER_EVENT in stddevs:
         tau = get_stddev_component(
             C,
             np.sqrt(C["tau"]**2 + C["tau_region"]**2),
@@ -142,7 +143,7 @@ def get_sig(
         tau = 0.0
     
     # If provided by the conditioning ground motion, get the within-event standard deviation
-    if np.any(base_preds["PGA"]["phi"] >= 0.0) or np.any(base_preds["SA(1.0)"]["phi"] > 0.0):
+    if const.StdDev.INTRA_EVENT in stddevs:
         phi = get_stddev_component(
             C,
             C["phi"],

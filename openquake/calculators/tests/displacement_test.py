@@ -17,20 +17,31 @@
 # along with OpenQuake. If not, see <http://www.gnu.org/licenses/>.
 
 import os
+import shutil
+import tempfile
+from unittest import mock
 
 import numpy
 
+from openquake.baselib import hdf5
+from openquake.hazardlib import InvalidFile
+from openquake.commonlib import readinput
 from openquake.calculators.export import export
 from openquake.calculators.getters import MapGetter
 from openquake.calculators.tests import CalculatorTestCase
 from openquake.qa_tests_data.pfd import case_1, case_2, case_3, case_4
 from openquake.qa_tests_data.pfd import case_5, case_6, case_7, case_8
+from openquake.qa_tests_data.pfd import case_10
+
+# fault A of case_10 from 0 to 11 km, with all the hypocentres at 10.8 km
+LOWER = ('<lowerSeismoDepth>12.0', '<lowerSeismoDepth>11.0')
+DIST = ('<rake>-90.0</rake>', '<rake>-90.0</rake><hypoDepthDist>'
+        '<hypoDepth depth="10.8" probability="1.0"/></hypoDepthDist>')
 
 
 class DisplacementTestCase(CalculatorTestCase):
 
-    def test_case_1(self):
-        self.run_calc(case_1.__file__, 'job.ini')
+    def check_case_1(self):
         dstore = self.calc.datastore
         hcurves = dstore['hcurves-rlzs'][:]
         self.assertEqual(hcurves.shape, (1, 1, 1, 5))
@@ -41,9 +52,10 @@ class DisplacementTestCase(CalculatorTestCase):
         self.assertTrue((stats > 0).all())
         # per-source mean rates are stored, since disagg_by_src is required
         self.assertIn('mean_rates_by_src', dstore)
-        # only the surface-reaching ruptures are used: 10 of 15 (the engine
-        # source has 5 buried down-dip floats, dropped by the surface-rupture
-        # depth tolerance), matching oq-pfdha
+        # contexts are built for the float positions at the surface only:
+        # 10 of 15 (magnitudes 6.55 and 6.65 also float down dip, 4 + 1
+        # buried positions). The surface positions carry the whole rate
+        # of their magnitude
         self.assertEqual(int(dstore['source_info'][0]['num_ctxs']), 10)
         # simple faults keep the mesh top edge (no declared trace attached)
         [src] = list(self.calc.csm.src_groups[0])
@@ -64,6 +76,65 @@ class DisplacementTestCase(CalculatorTestCase):
         with open(fname2) as f:
             f.readline()  # metadata
             self.assertEqual(f.readline().split(',')[0], 'source_id')
+
+    def test_case_1(self):
+        # as in the classical calculator the curves are probabilities of
+        # exceedance in the investigation time and the maps refer to the
+        # poes in that time, while mean_rates_by_src stays annual: the
+        # 5000-year displacement is the same with 1 and 50 years. This
+        # first run (1 year) is also the one checked by check_case_1
+        self.run_calc(case_1.__file__, 'job.ini',
+                      poes=str(-numpy.expm1(-1 / 5000)))
+        self.check_case_1()
+        dstore = self.calc.datastore
+        curve1 = dstore['hcurves-stats'][0, 0, 0].astype(float)
+        hmap1 = dstore['hmaps-stats'][0, 0, 0]
+        bysrc1 = dstore['mean_rates_by_src'][:]
+        self.assertTrue(0.1 < hmap1[0] < 1.0)  # between two levels
+        annual = -numpy.log1p(-curve1)  # one source, one realization
+        numpy.testing.assert_allclose(bysrc1[0, 0, :, 0], annual, rtol=1e-5)
+        self.run_calc(case_1.__file__, 'job.ini', investigation_time='50',
+                      poes=str(-numpy.expm1(-50 / 5000)))
+        dstore = self.calc.datastore
+        # _rates holds the rates over the investigation time
+        numpy.testing.assert_allclose(
+            dstore['_rates/rate'][:], 50 * annual[dstore['_rates/lid'][:]],
+            rtol=1e-5)
+        numpy.testing.assert_allclose(
+            dstore['hcurves-stats'][0, 0, 0], -numpy.expm1(-50 * annual),
+            rtol=1e-5)
+        # the maps interpolate log(poe) between the levels and the poe in
+        # 50 years, 1 - exp(-50 rate), is not proportional to the rate:
+        # 0.2% here, as in the classical calculator (before, 0 m)
+        numpy.testing.assert_allclose(
+            dstore['hmaps-stats'][0, 0, 0], hmap1, rtol=5e-3)
+        numpy.testing.assert_allclose(
+            dstore['mean_rates_by_src'][:], bysrc1, rtol=1e-6)
+
+    def case_4_job(self):
+        # case_4 with the P0 of each rupture (its probability of no
+        # occurrence) raised to the power 50, as for 50 years
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        job = os.path.join(tmp, 'case_4')
+        shutil.copytree(os.path.dirname(case_4.__file__), job)
+        with hdf5.File(os.path.join(job, 'ssm.hdf5'), 'r+') as f:
+            p0 = f['1/probs_occur'][:, 0] ** 50
+            f['1/probs_occur'][:] = numpy.c_[p0, 1 - p0]
+        fname = os.path.join(job, 'ssm.xml')
+        with open(fname, encoding='utf-8') as f:
+            xml = f.read().replace('investigation_time="1.0"',
+                                   'investigation_time="50.0"')
+        with open(fname, 'w', encoding='utf-8') as f:
+            f.write(xml)
+        return job
+
+    def test_missing_investigation_time(self):
+        params = readinput.get_params(
+            os.path.join(os.path.dirname(case_1.__file__), 'job.ini'))
+        del params['investigation_time']
+        with self.assertRaisesRegex(InvalidFile, 'missing investigation_time'):
+            readinput.get_oqparam(params)
 
     def test_case_2(self):
         # map mode: a region grid with a return period
@@ -89,8 +160,10 @@ class DisplacementTestCase(CalculatorTestCase):
 
     def test_case_3(self):
         # two source-model realizations selecting different source models:
-        # R = 2 but each source group is active in a single realization
-        self.run_calc(case_3.__file__, 'job.ini')
+        # R = 2 but each source group is active in a single realization.
+        # The curves are for 50 years, checked against the annual rates at
+        # the end (mean_rates_by_src does not depend on investigation_time)
+        self.run_calc(case_3.__file__, 'job.ini', investigation_time='50')
         dstore = self.calc.datastore
         self.assertEqual(self.calc.full_lt.get_num_paths(), 2)
         cmakers = self.calc.csm.get_cmakers()
@@ -119,11 +192,18 @@ class DisplacementTestCase(CalculatorTestCase):
         self.assertEqual({r[0] for r in rows}, {'1', '2'})
         [fname2] = export(('hcurves/mean', 'csv'), dstore)
         self.assertTrue(os.path.exists(fname2))
+        annual = dstore['mean_rates_by_src'][:].sum(axis=-1, dtype=float)
+        numpy.testing.assert_allclose(
+            dstore['hcurves-stats'][:, 0], -numpy.expm1(-50 * annual),
+            rtol=1E-6)
 
     def test_case_4(self):
         # a multiFaultSource built from kite sections: the PFD distances
-        # come from the multi-surface 'segments' reference line
-        self.run_calc(case_4.__file__, 'job.ini')
+        # come from the multi-surface 'segments' reference line. The
+        # ruptures have infer_occur_rates = true over 50 years (case_4_job):
+        # their probabilities of no occurrence refer to that time, and the
+        # rates inferred from them are annual (#12260)
+        self.run_calc(self.case_4_job(), 'job.ini', investigation_time='50')
         dstore = self.calc.datastore
         hcurves = dstore['hcurves-rlzs'][:]
         self.assertEqual(hcurves.shape, (1, 1, 1, 5))
@@ -144,27 +224,39 @@ class DisplacementTestCase(CalculatorTestCase):
         # the 2-section rupture spans both kites (no gap bridging)
         self.assertAlmostEqual(float(multi.x_l[0]), 0.25425, places=4)
         self.assertAlmostEqual(float(multi.length[0]), 77.313, places=2)
+        # reference: the annual rates of the 2 ruptures within
+        # maximum_distance (the third reaches the surface too, but is 19.66
+        # km away), from the model equations integrated with mpmath
+        annual = numpy.array([0.182622518715, 0.182252871092,
+                              0.175129447371, 0.111614969651,
+                              0.0116108750233])
+        numpy.testing.assert_allclose(
+            dstore['mean_rates_by_src'][0, 0, :, 0], annual, rtol=1e-6)
+        # 0.440406 at 1 m (before #12260, 1.0)
+        numpy.testing.assert_allclose(
+            dstore['hcurves-rlzs'][0, 0, 0], -numpy.expm1(-50 * annual),
+            rtol=1e-6)
 
     def test_case_5(self):
         # a heavy CSV-backed model (Kuehn2024PrimaryFD, aggregate definition)
-        # in the logic tree; the reference is oq-pfdha's `job_kuehn2024`
-        # demo, regenerated with the current oq-pfdha (the checked-in
-        # out/aggregate_hazard.csv was stale). The mean epistemic reduction
-        # reproduces it to a few 1e-5 relative.
+        # in the logic tree, on a floating simple fault. The expected rates
+        # are the output of this job. They agree within 1e-7 with the sum
+        # of ten runs of the calculator before the down-dip collapse, one
+        # per magnitude bin, each multiplied by its number of positions
+        # down dip (10 for Mw 6.55, 5 for Mw 6.65, 1 above): those two
+        # magnitudes kept only 1/10 and 1/5 of their rate, on top of
+        # P(SR | m), so the rates are now 43% higher than the ones pinned
+        # here before at the lowest level, and 10% higher at the highest.
         self.run_calc(case_5.__file__, 'job.ini')
         dstore = self.calc.datastore
         hcurves = dstore['hcurves-rlzs'][0, 0, 0, :]
         self.assertEqual(hcurves.shape, (18,))
         expected = numpy.array([
-            0.011072213972454593, 0.011070271216337666,
-            0.01106091761479565, 0.011046256358457199,
-            0.01102900767605022, 0.010966027581042233,
-            0.010864239079824886, 0.010719145882599649,
-            0.010561764070417123, 0.010227437275303472,
-            0.009197341447809022, 0.007933601570482441,
-            0.0066067101704247125, 0.005533482411750099,
-            0.0016196042822896285, 0.0005844579327410797,
-            0.00019667554911984074, 7.728637804974222e-05])
+            1.58460233e-02, 1.58384051e-02, 1.58030409e-02, 1.57512520e-02,
+            1.56937167e-02, 1.55008147e-02, 1.52200768e-02, 1.48563674e-02,
+            1.44919800e-02, 1.37831867e-02, 1.18966578e-02, 9.89270490e-03,
+            7.98811670e-03, 6.54683355e-03, 1.79177476e-03, 6.37581921e-04,
+            2.14697502e-04, 8.51113073e-05])
         # hcurves store exceedance probabilities over investigation_time=1;
         # oq-pfdha's csv reports annual rates, so compare in rate space
         rates = -numpy.log1p(-hcurves)
@@ -221,3 +313,163 @@ class DisplacementTestCase(CalculatorTestCase):
             0.0, 0.0, 0.0, 0.0])
         numpy.testing.assert_allclose(
             rates, expected, rtol=1e-4, atol=1e-14)
+
+    def by_src(self):
+        # mean annual rates per source at its own on-trace site, (2, L1)
+        rates = self.calc.datastore['mean_rates_by_src'][:]  # N, M, L1, S
+        return numpy.array([rates[0, 0, :, 0], rates[1, 0, :, 1]])
+
+    def test_case_10(self):
+        # P(SR | m) is counted once. Two simple faults, 24 km long, with
+        # a single magnitude and ruptures as long as the fault, so that
+        # they float down dip only: all the positions share the same
+        # top edge, the trace. The hazard on the trace must then be the
+        # one of the characteristic twins (same geometry, same MFD),
+        # whatever the mesh; before, the engine kept the rate of the only
+        # position at the surface, i.e. the rate times 1 / n_down_dip
+        # (1/6 and 1/12 at 2 km, 1/10 and 1/24 at 1 km).
+        self.run_calc(case_10.__file__, 'job_char.ini')
+        char = self.by_src()
+        self.run_calc(case_10.__file__, 'job.ini')
+        float2 = self.by_src()
+        # one context per fault: the top position, with the whole rate
+        info = self.calc.datastore['source_info'][:]
+        self.assertEqual(list(info['num_ctxs']), [1, 1])
+        self.assertEqual(list(info['num_ruptures']), [6, 12])
+        self.run_calc(case_10.__file__, 'job.ini',
+                      rupture_mesh_spacing='1.0')
+        float1 = self.by_src()
+        info = self.calc.datastore['source_info'][:]
+        self.assertEqual(list(info['num_ruptures']), [10, 24])
+        numpy.testing.assert_allclose(float2, char, rtol=1e-4)
+        numpy.testing.assert_allclose(float1, float2, rtol=1e-6)
+        # anchor, computed outside the engine from the equations (mpmath),
+        # with P(SR) = 1: rate * P(D > d | M, x/L = 0.5), Youngs et al.
+        # (2003) AD with the Wells and Coppersmith (1994) normal-faulting
+        # AD, +-6 sigma
+        numpy.testing.assert_allclose(float2, [
+            [9.99892804888e-4, 9.93133196095e-4, 7.87105386696e-4,
+             2.58569899012e-4, 9.2369275508e-5],
+            [4.9998599346e-4, 4.99045302209e-4, 4.5772198666e-4,
+             2.55614660036e-4, 1.34308196522e-4]], rtol=2e-5)
+        # P(SR) is applied once: with 0.3 the annual rates are 0.3 times
+        pfd = 'pfd_logic_tree.xml'
+        job = self.case_10_copy(
+            {pfd: (pfd, [('value = 1.0', 'value = 0.3')])})
+        self.run_calc(job, 'job.ini')
+        numpy.testing.assert_allclose(self.by_src(), 0.3 * float2, rtol=1e-6)
+
+    def case_10_copy(self, edits, count=-1):
+        # a copy of case_10; edits maps the files to write to the file
+        # they are made from and the replacements of text, in order
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        job = os.path.join(tmp, 'case_10')
+        shutil.copytree(os.path.dirname(case_10.__file__), job)
+        for fname, (base, replacements) in edits.items():
+            with open(os.path.join(job, base), encoding='utf-8') as f:
+                text = f.read()
+            for old, new in replacements:
+                self.assertIn(old, text)
+                text = text.replace(old, new, count)
+            with open(os.path.join(job, fname), 'w', encoding='utf-8') as f:
+                f.write(text)
+        return job
+
+    def test_case_10_hypocentral_depths(self):
+        # fault A from 0 to 11 km with all the hypocentres at 10.8 km: no
+        # floating rupture has its hypocentre there, so counting its
+        # ruptures with the depths raises an error. The depths are removed
+        # when the XML is converted, so the results are the ones without
+        # them: in an independent and in a mutex group (whose numbers of
+        # ruptures are stored while the sources are read) and with source
+        # sampling (which splits the sources by magnitude)
+        sm = 'source_model.xml'
+        mutex = [('name="faults"', 'name="faults" src_interdep="mutex" '
+                  'srcs_weights="0.5 0.5"'),
+                 ('id="A"', 'id="F:01"'), ('id="B"', 'id="F:02"')]
+        mags = [('1.0E-3</occurRates>', '1.0E-3 5.0E-4</occurRates>')]
+        checks = {'plain': ([], None, 'A'), 'mutex': (mutex, None, 'F:01'),
+                  'sampled': (mags, {'OQ_SAMPLE_SOURCES': '0.5'}, 'A')}
+        refs = {name: self.check_depths(
+            {sm: (sm, edits + [LOWER])}, {sm: (sm, edits + [LOWER, DIST])},
+            env, src_id) for name, (edits, env, src_id) in checks.items()}
+        # mutex: A and B
+        self.assertEqual(list(refs['mutex'][2]), [5, 12])
+        # sampled: B dropped
+        self.assertEqual(list(refs['sampled'][0]), [b'A'])
+
+    def test_case_10_hypocentral_depths_branches(self):
+        # the depths only in the second of two source models: the two
+        # copies of A must have the same ID, to which the PFD model is
+        # assigned (otherwise they become A!b_sm and A!b2 and the hazard
+        # at the site of A is zero)
+        sm, smlt, pfd = ('source_model.xml', 'source_model_logic_tree.xml',
+                         'pfd_logic_tree.xml')
+        branch = ('<logicTreeBranch branchID="b2"><uncertaintyModel>b2.xml'
+                  '</uncertaintyModel><uncertaintyWeight>0.5'
+                  '</uncertaintyWeight></logicTreeBranch>')
+        weight = ('1.0</uncertaintyWeight>', '0.5</uncertaintyWeight>')
+        trees = {
+            smlt: (smlt, [weight, ('</logicTreeBranchSet>',
+                                   branch + '</logicTreeBranchSet>')]),
+            pfd: (pfd, [('uncertaintyType="fdhaPrimaryFDModel"',
+                         'uncertaintyType="fdhaPrimaryFDModel" '
+                         'applyToSources="A B"')])}
+        ref = self.check_depths(
+            {sm: (sm, [LOWER]), 'b2.xml': (sm, []), **trees},
+            {sm: (sm, [LOWER]), 'b2.xml': (sm, [DIST]), **trees})
+        self.assertEqual(list(ref[0]), [b'A', b'B'])
+        self.assertTrue((ref[4] > 0).all())  # mean curves at both sites
+
+    def check_depths(self, edits, depths, env=None, src_id=None):
+        # the run with the depths gives the results of the run without;
+        # with src_id, the source model is read by a single task, in this
+        # process, and the warning for that source is checked
+        ref = self.depth_outputs(self.case_10_copy(edits, count=1), env)
+        job = self.case_10_copy(depths, count=1)
+        if src_id:
+            with self.assertLogs(level='WARNING') as logs:
+                out = self.depth_outputs(job, env)
+            self.assertEqual(sum(
+                'Source %s: hypoDepthDist is not used' % src_id in msg
+                for msg in logs.output), 1)
+        else:
+            out = self.depth_outputs(job, env)
+        for got, exp in zip(out, ref):
+            numpy.testing.assert_array_equal(got, exp)
+        self.assertTrue((ref[3][0, 0, :, 0] > 0).all())  # A at its site
+        return ref
+
+    def depth_outputs(self, job, env):
+        # the source IDs and numbers of ruptures (also the ones stored for
+        # a mutex group), the rates by source and the mean hazard curves
+        with mock.patch.dict(os.environ, env or {}):
+            self.run_calc(job, 'job.ini')
+        dstore = self.calc.datastore
+        info = dstore['source_info'][:]
+        mutex = dstore['src_mutex']['num_ruptures'][:] if (
+            'src_mutex' in dstore) else []
+        return (info['source_id'], info['num_ruptures'], mutex,
+                dstore['mean_rates_by_src'][:], dstore['hcurves-stats'][:])
+
+    def test_case_10_kite(self):
+        # the same faults as kite sources (built from the simple fault
+        # geometry): at 1 km they have the same positions along strike as
+        # the simple faults, but more positions down dip (140 and 48
+        # ruptures instead of 80 and 24), so the rates are the same only
+        # if all the positions down dip are counted
+        sm = 'source_model.xml'
+        ratio = ('<ruptAspectRatio>10.0', '<ruptAspectRatio>2.0')
+        job = self.case_10_copy({sm: (sm, [ratio])})
+        self.run_calc(job, 'job.ini', rupture_mesh_spacing='1.0')
+        simple = self.by_src()
+        nrup = self.calc.datastore['source_info']['num_ruptures'][:]
+        job = self.case_10_copy(
+            {sm: (sm, [ratio, ('simpleFaultSource', 'kiteFaultSource')])})
+        self.run_calc(job, 'job.ini', rupture_mesh_spacing='1.0')
+        info = self.calc.datastore['source_info'][:]
+        self.assertEqual(list(nrup), [80, 24])
+        self.assertEqual(list(info['num_ruptures']), [140, 48])
+        numpy.testing.assert_allclose(self.by_src(), simple, rtol=1e-6)
+        self.assertTrue((simple > 0).all())

@@ -70,8 +70,12 @@ which means that not specifying them will raise an error when running
 a calculation for which they are required.
 
 override_vs30:
-  Optional Vs30 parameter to override the site model Vs30
-  Example: *override_vs30 = 800*
+  Optional Vs30 parameter to override the Vs30 of all the sites, also of the
+  sites with a Vs30 from the site model. With several values, each site is
+  copied once for each value, and its custom_site_id ends with the index of
+  the value (e.g. 1001:0, 1001:1). A single value does not change the
+  custom_site_id
+  Example: *override_vs30 = 500 800*
   Default: None
 
 aggregate_by:
@@ -873,9 +877,11 @@ near_far_threshold_km:
   Default: 0.2
 
 surface_rupture_depth_tolerance_km:
-  PFD only: a rupture contributes surface-displacement hazard only if
-  its top edge reaches within this depth (km); deeper (buried) ruptures
-  are skipped.
+  PFD only: a rupture is at the surface if its top edge reaches within
+  this depth (km). For the floating sources (simple, complex and kite
+  faults) the positions at the surface carry the rate of the positions
+  down dip with the same magnitude and position along strike; for the
+  other sources the deeper (buried) ruptures are skipped.
   Example: *surface_rupture_depth_tolerance_km = 0.01*.
   Default: 0.01
 
@@ -1625,6 +1631,9 @@ class OqParam(valid.ParamSet):
                 self.raise_invalid('Missing pfd_logic_tree_file')
             path = os.path.join(self.base_path, fname)
             PFDLogicTree(path)  # validate the logic tree
+            if not self.investigation_time:
+                # the curves are probabilities in the investigation time
+                self.raise_invalid('missing investigation_time')
             # the kernel works per source and yields annual rates
             if 'use_rates' in given and not self.use_rates:
                 logging.warning(

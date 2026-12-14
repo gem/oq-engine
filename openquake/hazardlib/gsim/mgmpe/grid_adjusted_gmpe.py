@@ -474,7 +474,8 @@ def grid_lookup(grids, lats, lons, h3_res):
     For each (lat, lon) pair resolve the h3 cell starting at the finest
     h3 resolution and falling back to coarser resolutions, returning the
     mean, SE and optional sigma adjustments for the given residual term.
-    Locations outside all grid cells receive a correction of zero.
+    Locations outside all grid cells receive a correction of zero and are
+    reported as not found in the ``_found`` key of the returned dict.
 
     :param grids:
         {key: {cell_id: value}} for one term/IMT, with a required "mean"
@@ -486,7 +487,9 @@ def grid_lookup(grids, lats, lons, h3_res):
     :param h3_res:
         Sorted list of h3 resolution levels (coarse to fine)
     :returns:
-        {key: adjustment_vals}, each array of shape (len(lats),)
+        {key: adjustment_vals}, each array of shape (len(lats),), plus a
+        boolean ``_found`` mask of the same shape marking sites that
+        matched at least one stored cell.
     """
     # Mean, SE and optional per-cell sigma share the same stored cell IDs.
     # Set arrays
@@ -509,26 +512,35 @@ def grid_lookup(grids, lats, lons, h3_res):
                     values[key][i] = grid[cell]
                 found[i] = True
 
+    values["_found"] = found
     return values
 
 
-def adjust_sigma(sig_vals, cfg, sig_action, sig, tau, phi):
+def adjust_sigma(sig_vals, cfg, sig_action, sig, tau, phi, found=None):
     """
     Apply the resolved per-cell or scalar sigma adjustment to its component.
 
     NOTE: Only one of grids[imt][term]["sig"]/sig_scalars can be populated
     per term/IMT - this is enforced when loading the grid cells.
+
+    ``found`` is a boolean mask (per site) marking sites that matched a
+    stored grid cell. It is used only for per-cell lookups; sites outside
+    the grid keep their original sigma rather than being overwritten with
+    the lookup zero. Scalar adjustments apply to every site.
     """
     # Get the component to modify: tau, phi or total sigma
     sig_comp = cfg["sig_comp_modified"]
     component = {"tau": tau, "phi": phi}.get(sig_comp, sig)
+    per_cell = isinstance(sig_vals, np.ndarray) and found is not None
+    mask = found if per_cell else slice(None)
+    vals = sig_vals[mask] if per_cell else sig_vals
 
     # Adjust the selected component with the required action
     if sig_action == "replace":
-        component[:] = sig_vals
+        component[mask] = vals
     else:
         sign = -1 if sig_action == "sub" else 1
-        component[:] = np.sqrt(component ** 2 + sign * sig_vals ** 2)
+        component[mask] = np.sqrt(component[mask] ** 2 + sign * vals ** 2)
 
     # Recompute total sigma after adjusting tau or phi
     if sig_comp in ("tau", "phi"):
@@ -627,8 +639,10 @@ def compute_central(gsim, ctx, imts, mean, sig, tau, phi,
                 # use the scalar
                 scalars = grid_data["sig_scalars"].get(str(imt), {})
                 sig_vals = adjs.get("sig", scalars.get(term))
+                # found is only present for per-cell sig lookups
                 adjust_sigma(sig_vals, cfg, sig_action,
-                             sig[m], tau[m], phi[m])
+                             sig[m], tau[m], phi[m],
+                             found=adjs.get("_found"))
     return resolved
 
 

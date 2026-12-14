@@ -37,7 +37,7 @@ def _get_azimuth_correction(coe, azimuth):
     """
     term1 = abs(np.cos(np.radians(2.*azimuth)))
     term2 = abs(np.sin(np.radians(2.*azimuth)))*coe['a5']
-    return np.log(np.max(np.hstack((term1, term2))))
+    return np.log(np.maximum(term1, term2))
 
 
 def _get_distance_scaling(coe, rhypo):

@@ -492,6 +492,7 @@ function set_calc_list_params() {
 }
 
 function refresh_tag_selector() {
+    if (!$('#tag_selector').length) return;
     $.getJSON(gem_oq_server_url + '/v1/calc/list_tags', function(resp) {
         any_tagged_job = resp.any_tagged_job;
         $("div#tag-filters").toggle(resp.tags.length > 0);

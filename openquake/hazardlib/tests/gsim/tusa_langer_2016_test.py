@@ -21,15 +21,23 @@ Implements the tests for the set of GMPE classes included within the GMPE
 of Tusa and Langer (2016). Test tables were created by an excel spreadsheet
 that calculates expected values provided by the original authors.
 """
+import numpy as np
+import pytest
 from openquake.hazardlib.gsim.tusa_langer_2016 import (
     TusaLanger2016RepiBA08SE, TusaLanger2016RepiBA08DE,
     TusaLanger2016RepiSP87SE, TusaLanger2016RepiSP87DE,
-    TusaLanger2016Rhypo)
+    TusaLanger2016Rhypo, _get_site_type_dummy_variables)
 from openquake.hazardlib.tests.gsim.utils import BaseGSIMTestCase
 
 # Discrepancy percentages to be applied to all tests
 MEAN_DISCREP = 0.1
 STDDEV_DISCREP = 0.1
+
+
+def test_unsupported_site_class_boundary():
+    ctx = np.rec.fromarrays([[180.]], names='vs30')
+    with pytest.raises(Exception, match='does not consider site class C'):
+        _get_site_type_dummy_variables(ctx)
 
 
 class TusaLanger2016RepiBA08SETestCase(BaseGSIMTestCase):

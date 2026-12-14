@@ -16,8 +16,13 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with OpenQuake. If not, see <http://www.gnu.org/licenses/>.
 
+import unittest
+import numpy as np
+
+from openquake.hazardlib.contexts import RuptureContext
 from openquake.hazardlib.gsim.abrahamson_silva_1997 import (AbrahamsonSilva1997,
                                                             AbrahamsonSilva1997Vertical)
+from openquake.hazardlib.imt import PGA, SA
 
 from openquake.hazardlib.tests.gsim.utils import BaseGSIMTestCase
 
@@ -55,3 +60,29 @@ class AbrahamsonSilva1997VerticalTestCase(BaseGSIMTestCase):
     def test_std_total(self):
         self.check('AS97/AS97_STD_TOTAL_V.csv',
                    max_discrep_percentage=0.1)
+
+
+class AbrahamsonSilva1997ImtOrderTestCase(unittest.TestCase):
+    # PGA median must be independent of the order of imts passed to compute,
+    # i.e. the PGA branch must use PGA coefficients for the f5 site term even
+    # when a longer-period SA precedes PGA in the imts list.
+    def test_pga_invariant_to_imt_order(self):
+        gsim = AbrahamsonSilva1997()
+        ctx = RuptureContext()
+        ctx.mag = np.array([6.5])
+        ctx.rake = np.array([0.0])
+        ctx.rrup = np.array([10.0])
+        ctx.vs30 = np.array([300.0])
+        ctx.sids = np.array([0])
+
+        def pga_median(imts):
+            mean = np.zeros((len(imts), 1))
+            z = np.zeros_like(mean)
+            gsim.compute(ctx, imts, mean, z.copy(), z.copy(), z.copy())
+            idx = [i for i, im in enumerate(imts) if im.string == 'PGA'][0]
+            return np.exp(mean[idx, 0])
+
+        m1 = pga_median([PGA(), SA(1.0)])
+        m2 = pga_median([SA(1.0), PGA()])
+        self.assertAlmostEqual(m1, m2, places=6)
+        self.assertAlmostEqual(m1, 0.2714, places=3)

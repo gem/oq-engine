@@ -956,17 +956,18 @@ def compute_asce07(dstore, mce_df, sitecol, custom_ids):
     # FIXME: in case of multiple sites on the same location
     # there will be duplications
     asce07 = {}
-    unique_custom_ids = define_unique_csi(custom_ids)
-    for s, custom_id in enumerate(unique_custom_ids):
-        csi = custom_id
+    # one result for each copy of the sites, i.e. for each vs30 value: the
+    # MCE is the governing one of the site, the vs30 is the one of the copy
+    for j, custom_id in enumerate(custom_ids):
+        csi = custom_id.split(':')[0]
         mce_site = mce_df[mce_df['custom_site_id'] == csi]
-        Vs30 = sitecol["vs30"][s]
+        Vs30 = sitecol["vs30"][j]
         if np.all(mce_site.SaM == 0) or mce_site['SaM'].isna().all():
             result = get_zero_hazard_asce07(dstore, Vs30)
         else:
             result = asce07_output_new(custom_id, Vs30, dstore, mce_site)
-        # result['custom_site_id'] = custom_id
-        asce07[s] = result
+        result['custom_site_id'] = custom_id
+        asce07[j] = result
     return asce07
 
 
@@ -1002,12 +1003,11 @@ def compute_asce41(dstore, mce_dfs, sitecol, facts, locs, custom_ids,
     #     'custom_site_id']
     dstore.create_df('asce41_sa_final', asce41_spectra)
 
-    # 3) compute asce41 parameters:
+    # 3) compute asce41 parameters, one for each copy of the sites:
     asce41 = {}
-    unique_custom_ids = define_unique_csi(custom_ids)
-    for s, custom_id in enumerate(unique_custom_ids):
-        csi = custom_id
-        Vs30 = sitecol["vs30"][s]
+    for j, custom_id in enumerate(custom_ids):
+        csi = custom_id.split(':')[0]
+        Vs30 = sitecol["vs30"][j]
         asce_sa = asce41_spectra[asce41_spectra['custom_site_id'] == csi]
         if asce_sa[keys_asce41].sum().any():
             result = get_params(ASCE_version, Vs30, asce_sa, ASCE_DECIMALS)
@@ -1015,7 +1015,7 @@ def compute_asce41(dstore, mce_dfs, sitecol, facts, locs, custom_ids,
             result = get_zero_hazard_asce41(ASCE_version)
         result['custom_site_id'] = custom_id
 
-        asce41[s] = result
+        asce41[j] = result
 
     return asce41
 

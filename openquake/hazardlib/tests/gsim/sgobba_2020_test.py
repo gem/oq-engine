@@ -22,7 +22,9 @@ import numpy as np
 import pandas as pd
 from openquake.hazardlib import contexts
 from openquake.hazardlib.tests.gsim.mgmpe.dummy import new_ctx
-from openquake.hazardlib.gsim.sgobba_2020 import SgobbaEtAl2020
+from openquake.hazardlib.gsim.sgobba_2020 import (
+    SgobbaEtAl2020, Data, _get_cluster_correction)
+from openquake.hazardlib.imt import PGA
 
 CDIR = os.path.dirname(__file__)
 # Verification Tables
@@ -31,6 +33,21 @@ DATA_FOLDER = os.path.join(CDIR, 'data', 'SEA20')
 DATA_FOLDER2 = os.path.join(CDIR, '..', '..', 'gsim', 'sgobba_2020')
 
 IMTS = ['PGA', 'SA(0.2)', 'SA(0.50251256281407)', 'SA(1.0)', 'SA(2.0']
+
+
+def test_cluster_selection_independent_of_batch():
+    model = SgobbaEtAl2020()
+    ctx = np.rec.fromarrays([[0, 1, 2], [13.4, 13.1, 14.0],
+                             [42.3, 43.0, 43.5]],
+                            names='sids,hypo_lon,hypo_lat')
+    coeffs = model.COEFFS[PGA()]
+    dat = Data(None, '', model.PERIODS, None, np.zeros(3, dtype=int))
+    combined = _get_cluster_correction(dat, coeffs, ctx, PGA())
+    for i in range(len(ctx)):
+        one = Data(None, '', model.PERIODS, None, np.zeros(1, dtype=int))
+        separate = _get_cluster_correction(one, coeffs, ctx[i:i+1], PGA())
+        for batch_values, single_values in zip(combined, separate):
+            np.testing.assert_allclose(batch_values[i], single_values[0])
 
 
 def get_epicenters(df):

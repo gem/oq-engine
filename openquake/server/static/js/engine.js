@@ -113,7 +113,6 @@ else if (window.application_mode === 'IMPACT') {
                         console.error("Error loading site classes:", error);
                     }
                 });
-                vs30_original_placeholder = $('input#vs30').attr('placeholder');
                 initAeloForm();
             } else if (window.application_mode === 'IMPACT') {
                 $.ajax({

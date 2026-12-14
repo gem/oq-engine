@@ -16,7 +16,8 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with OpenQuake. If not, see <http://www.gnu.org/licenses/>.
 
-from openquake.hazardlib.gsim.wong2022 import WongEtAl2022Shallow, WongEtAl2022Deep
+from openquake.hazardlib.gsim.wong2022 import (
+    WongEtAl2022Shallow, WongEtAl2022Deep)
 from openquake.hazardlib.tests.gsim.utils import BaseGSIMTestCase
 
 # Test data generated from digitalization of figures. Tolerance is therefore large, 10%.
@@ -56,5 +57,15 @@ class Wong2022DeepTestCaseSA1(BaseGSIMTestCase):
     def test_all(self):
         self.check('Wong2022/WONGDeep2022_MEAN_SA1.csv',
                    'Wong2022/WONGDeep2022_SIGMA_SA1.csv',
+                   max_discrep_percentage=10,
+                   std_discrep_percentage=1)
+
+
+class Wong2022DeepTestCasePGV(BaseGSIMTestCase):
+    GSIM_CLASS = WongEtAl2022Deep
+
+    def test_all(self):
+        self.check('Wong2022/WONGDeep2022_MEAN_PGV.csv',
+                   'Wong2022/WONGDeep2022_SIGMA_PGV.csv',
                    max_discrep_percentage=10,
                    std_discrep_percentage=1)

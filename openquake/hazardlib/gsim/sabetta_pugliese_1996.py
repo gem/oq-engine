@@ -17,7 +17,7 @@
 # along with OpenQuake. If not, see <http://www.gnu.org/licenses/>.
 
 """
-Module exports :class:`AmbraseysEtAl1996`.
+Module exports :class:`SabettaPugliese1996`.
 """
 import numpy as np
 from scipy.constants import g, pi
@@ -130,16 +130,13 @@ class SabettaPugliese1996(GMPE):
             _site_amplification(ctx, C) + \
             _get_mechanism(ctx, C)
 
-            # Convert units to g (only pga is already in g)
-            # Sa in PSV (cm/s)
-            if imt.string.startswith(('SA')):
+            # Convert units. PGA is tabulated in g; PGV is in cm/s; SA is
+            # tabulated as PSV in cm/s and must be converted to PSA in g.
+            if imt.string.startswith('SA'):
                 mean[m] = ((imean - 2.0) * LOG10 +
                            np.log(2 * pi / imt.period) - np.log(g))
-            elif imt == PGV():
-                #PGV - convert in g unit and from base 10 to base e
-                mean[m] = (imean - 2.0) * LOG10 - np.log(g)
             else:
-                # PGA - from base 10 to base e
+                # PGA (g) or PGV (cm/s) - just log10 -> ln
                 mean[m] = imean * LOG10
 
             # Return stddevs in terms of natural log scaling

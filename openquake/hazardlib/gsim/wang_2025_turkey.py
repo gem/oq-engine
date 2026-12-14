@@ -108,21 +108,23 @@ class WangEtAl2025(GMPE):
             # Final Mean Prediction, see equation (7)
             mean[m] = f_mag + f_dis + f_mech + f_depth + f_as + f_site + f_anelas
             
-            # Compute Standard Deviations
+            # Compute Standard Deviations: tau and phi vary linearly with
+            # magnitude between the tabulated hinges and are clipped to
+            # tau1/tau2 and phi1/phi2 outside, per Table 4 of the paper.
             M_tau1 = 6
             M_tau2 = 6.5
             M_phi1 = 5
             M_phi2 = 6.5
             # between-event
             temp_tau = C["tau1"] + (C["tau2"] - C["tau1"]) * (ctx.mag - M_tau1) / (M_tau2 - M_tau1)
-            temp_tau[ctx.mag <= M_tau1] = M_tau1
-            temp_tau[ctx.mag > M_tau2] = M_tau2
+            temp_tau[ctx.mag <= M_tau1] = C["tau1"]
+            temp_tau[ctx.mag > M_tau2] = C["tau2"]
             tau[m] = temp_tau
             # within-event
             temp_phi = C["phi1"] + (C["phi2"] - C["phi1"]) * (ctx.mag - M_phi1) / (M_phi2 - M_phi1)
-            temp_phi[ctx.mag <= M_phi1] = M_phi1
-            temp_phi[ctx.mag > M_phi2] = M_phi2
-            phi[m] = temp_phi       
+            temp_phi[ctx.mag <= M_phi1] = C["phi1"]
+            temp_phi[ctx.mag > M_phi2] = C["phi2"]
+            phi[m] = temp_phi
             # total
             sig[m] = np.sqrt(tau[m] ** 2 + phi[m] ** 2)
 

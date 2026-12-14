@@ -251,7 +251,10 @@ def _get_basin_term_factors(C, ctx, theta0, theta1, vmu, vsig, e1, e2, e3,
     vs30 = ctx.vs30[select]
     z2pt5 = z2[select]
 
-    z2pt5_pred = _get_z2pt5_ref(theta0, theta1, vs30, vmu, vsig)
+    # ctx.z2pt5 is in km; convert the reference from metres so both
+    # terms in the log difference (and the fallback values for
+    # unmeasured sites) are in the same unit
+    z2pt5_pred = _get_z2pt5_ref(theta0, theta1, vs30, vmu, vsig) / METRES_PER_KM
 
     # Use GMM's vs30 to z2pt5 to update none-measured values
     mask = z2pt5 == -999

@@ -287,6 +287,11 @@ class ComplexFaultSource(ParametricSeismicSource):
                         hypocenter, surface, occurrence_rate,
                         self.temporal_occurrence_model)
                     rup.mag_occ_rate = mag_occ_rate
+                    # the first column of the rupture in the fault mesh,
+                    # i.e. its position along strike
+                    rup.strike_column = (rupture_slice[1].start or 0
+                                         if isinstance(rupture_slice, tuple)
+                                         else 0)
                     yield rup
 
             if only_rates:

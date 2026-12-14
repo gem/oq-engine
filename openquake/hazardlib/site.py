@@ -352,6 +352,18 @@ def add(string, suffix, maxlen):
     return string + suffix[:maxlen-n]
 
 
+def _custom_site_id(csi, k, multi, maxlen=8):
+    # custom_site_id is a fixed-length field, so the index k of the vs30 is
+    # appended to the site ID, stripping characters from the end of the ID
+    # if needed to make it fit. With a single vs30 each site has a single
+    # copy, so its ID is kept as it is. The IDs may become duplicated after
+    # the stripping: check_custom_site_id catches it
+    if not multi:
+        return csi
+    suffix = b':%d' % k
+    return csi[:maxlen - len(suffix)] + suffix
+
+
 class SiteCollection(object):
     """\
     A collection of :class:`sites <Site>`.
@@ -552,16 +564,13 @@ class SiteCollection(object):
         return new
 
     # tested in classical/case_38
-    def multiply(self, vs30s,
-                 soil_classes=numpy.array(
-                     [b'E', b'DE', b'D', b'CD', b'C', b'BC', b'B', b'A']),
-                 soil_values=F64([152, 213, 305, 442, 640, 914, 1500])):
+    def multiply(self, vs30s):
         """
-        Multiply a site collection with the given vs30 values.
-        NB: if there are multiple values the sites with vs30 = -999. are
-        multiplied, otherwise the given value is applied to all sites.
+        Multiply a site collection with the given vs30 values: each site is
+        copied once for each value.
+        If there are several vs30 values, the custom_site_id of each copy
+        ends with the index of its vs30.
         """
-        classes = general.find_among(soil_classes, soil_values, vs30s)
         n = len(vs30s)
         N = len(self)
         dt = self.array.dtype
@@ -575,34 +584,21 @@ class SiteCollection(object):
             names.insert(0, 'custom_site_id')
         else:
             new_csi = False
-        ok = self['vs30'] == -999.
-        sites_to_multiply = ok.sum()
-        tot = sites_to_multiply * n + (N - sites_to_multiply)
-        array = numpy.empty(tot, dt)
+        array = numpy.empty(N * n, dt)
         j = 0
         multi_vs30 = len(vs30s) > 1
         for i, orig_rec in enumerate(self.array):
-            if multi_vs30 and not ok[i]:  # do not multiply
-                rec = array[j]
-                for name in names:
-                    if name == 'custom_site_id':
-                        rec[name] = (f'{j}'.encode('ascii') if new_csi
-                                     else orig_rec[name])
-                    else:
-                        rec[name] = orig_rec[name]
-                j += 1
-                continue
-            # else override the vs30
-            for cl, vs30 in zip(classes, vs30s):
+            for k, vs30 in enumerate(vs30s):
                 rec = array[j]
                 for name in names:
                     if name == 'custom_site_id' and new_csi:
                         # tested in classical/case_08
                         csi = f'{i}'.encode('ascii')
-                        rec[name] = add(csi[:5], b':' + cl, 8)
+                        rec[name] = _custom_site_id(csi, k, multi_vs30)
                     elif name == 'custom_site_id':
                         # tested in classical/case_38
-                        rec[name] = add(orig_rec[name][:5], b':' + cl, 8)
+                        rec[name] = _custom_site_id(orig_rec[name], k,
+                                                    multi_vs30)
                     elif name == 'vs30':
                         rec[name] = vs30
                     elif name == 'sids':
@@ -665,6 +661,19 @@ class SiteCollection(object):
             if len(numpy.unique(gh)) < len(gh):
                 logging.error('geohashes are not unique')
             self.add_col('custom_site_id', f'S{size}', gh)
+
+    def check_custom_site_id(self):
+        """
+        Raise a ValueError if the custom_site_id are not unique
+        """
+        if 'custom_site_id' not in self.array.dtype.names:
+            return
+        csi, counts = numpy.unique(self.array['custom_site_id'],
+                                   return_counts=True)
+        if (counts > 1).any():
+            dupl = [c.decode('ascii') for c in csi[counts > 1][:5]]
+            raise ValueError('The custom_site_id must be unique, but %s '
+                             'are duplicated' % ', '.join(dupl))
 
     def make_complete(self):
         """

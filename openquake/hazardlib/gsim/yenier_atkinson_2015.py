@@ -198,10 +198,12 @@ def _get_mean_on_rock(region, focal_depth, C2, C3, C4, ctx, imt):
     return mean
 
 
-def _get_mean_on_soil(adapted, region, focal_depth, gmm, C2, C3, C4, ctx, imt):
-    # Get PGA on rock
-    tmp = PGA()
-    pga_rock = _get_mean_on_rock(region, focal_depth, C2, C3, C4, ctx, tmp)
+def _get_mean_on_soil(adapted, region, focal_depth, gmm,
+                      C2, C3, C4, C2_PGA, C3_PGA, C4_PGA, ctx, imt):
+    # Get PGA on rock: this must use the PGA rows of the coefficient
+    # tables, not the current IMT's rows
+    pga_rock = _get_mean_on_rock(
+        region, focal_depth, C2_PGA, C3_PGA, C4_PGA, ctx, PGA())
     pga_rock = np.exp(pga_rock)
     if adapted:  # in YenierAtkinson2015ACME2019
         # Site-effect model: always evaluated for 760 (see HID 2.6.2)
@@ -316,6 +318,9 @@ class YenierAtkinson2015BSSA(GMPE):
         self.gmpe = BooreEtAl2014()
 
     def compute(self, ctx: np.recarray, imts, mean, sig, tau, phi):
+        C2_PGA = self.COEFFS_TAB2[PGA()]
+        C3_PGA = self.COEFFS_TAB3[PGA()]
+        C4_PGA = self.COEFFS_TAB4[PGA()]
         for m, imt in enumerate(imts):
             C2 = self.COEFFS_TAB2[imt]
             C3 = self.COEFFS_TAB3[imt]
@@ -330,7 +335,7 @@ class YenierAtkinson2015BSSA(GMPE):
             # Compute mean and std
             mean[m] = _get_mean_on_soil(
                 self.adapted, self.region, focal_depth, self.gmpe,
-                C2, C3, C4, ctx, imt)
+                C2, C3, C4, C2_PGA, C3_PGA, C4_PGA, ctx, imt)
 
     COEFFS_TAB2 = CoeffsTable(sa_damping=5, table="""\
    imt    Mh        e0      e1       e2      e3      b3        b4

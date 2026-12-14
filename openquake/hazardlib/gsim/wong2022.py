@@ -100,7 +100,10 @@ class WongEtAl2022Shallow(GMPE):
                     _compute_distance(ctx[mask], C)
                 )
                 if imt.string.startswith(('PGV')):
-                    sig[m, mask] = 0
+                    # Wong et al. (2022) Supplemental Tables publish a
+                    # single sigma column for PGV (transcribed here as
+                    # param_sigma); no separate model_sigma/SigmaTot
+                    sig[m, mask] = C['param_sigma']
                 else:
                     sig[m, mask] = C['SigmaTot']
 
@@ -706,7 +709,9 @@ class WongEtAl2015(GMPE):
                     _compute_distance(ctx, C))
 
             if imt.string.startswith(('PGV')):
-                sig[m]=0
+                # Wong et al. (2015/2022) publish a single sigma column
+                # for PGV (transcribed here as param_sigma)
+                sig[m] = C['param_sigma']
             else:
                 sig[m] = C['SigmaTot']
 

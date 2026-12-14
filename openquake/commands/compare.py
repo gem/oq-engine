@@ -591,6 +591,10 @@ def compare_asce(dir1: str, dir2: str, atol: float=1E-3, rtol: float=1E-3):
             df2 = read_org_df(fname2)
             equal = []
             for col in df1.columns:
+                if col not in df2:
+                    print(f'{fname}: column {col} is missing from expected')
+                    equal.append(False)
+                    continue
                 ok = compare_column_values(strip(df1[col].to_numpy()),
                                            strip(df2[col].to_numpy()),
                                            col, atol, rtol)

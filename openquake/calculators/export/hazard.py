@@ -885,7 +885,8 @@ def export_asce(ekey, dstore):
     # as 3 sites with equal coordinates and different site classes, and we
     # have only one asce07 table and one asce41 table
     for s, ((x, y), sites) in enumerate(sites_by_xy(sitecol).items()):
-        js = dstore[ekey[0]][s].decode('utf8')
+        # the row of the first copy of the site, one for each vs30 value
+        js = dstore[ekey[0]][sites[0].id].decode('utf8')
         dic = json.loads(js)
         writer = writers.CsvWriter(fmt='%.5f')
         fname = dstore.export_path(ekey[0] + '-' + str(s) + '.csv')

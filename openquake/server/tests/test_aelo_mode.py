@@ -27,12 +27,14 @@ import unittest
 import secrets
 import csv
 import logging
+import pytest
 
 import django
 from django.apps import apps
 from django.contrib.auth import get_user_model
 from django.conf import settings
 from django.test import RequestFactory, override_settings
+from django.urls import Resolver404, resolve
 from openquake.calculators.base import get_aelo_version
 from openquake.commonlib.oqvalidation import OqParam, ASCE_VERSIONS
 from openquake.commonlib.logs import dbcmd
@@ -48,6 +50,18 @@ try:
     User = get_user_model()
 except RuntimeError:
     raise unittest.SkipTest('Use pytest-django to run such tests') from None
+
+
+@pytest.mark.parametrize('path', [
+    '/v1/calc/list_tags', '/v1/calc/create_tag/test',
+    '/v1/calc/delete_tag/test', '/v1/calc/1/add_tag/test',
+    '/v1/calc/1/remove_tag/test',
+    '/v1/calc/1/set_preferred_job_for_tag/test',
+    '/v1/calc/unset_preferred_job_for_tag/test',
+    '/v1/calc/get_preferred_job_for_tag/test', '/tagadmin/'])
+def test_aelo_tag_routes_unavailable(path):
+    with pytest.raises(Resolver404):
+        resolve(path)
 
 
 class EngineServerAeloModeTestCase(EngineServerTestCase):

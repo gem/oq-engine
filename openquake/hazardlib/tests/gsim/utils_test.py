@@ -19,7 +19,7 @@ import numpy
 
 from openquake.hazardlib.gsim.utils import (
     mblg_to_mw_johnston_96, mblg_to_mw_atkinson_boore_87, clip_mean)
-from openquake.hazardlib.imt import PGA, SA
+from openquake.hazardlib.imt import PGA, PGV, SA
 from openquake.hazardlib import gsim, InvalidFile
 from openquake.pfd.registry import SLOTS, get_available
 
@@ -81,6 +81,13 @@ class ClipMeanTestCase(unittest.TestCase):
         numpy.testing.assert_allclose(
             [0.1, 0.2, 0.6, 1.2], clipped_mean
         )
+
+    def test_clip_mean_pgv_not_clipped(self):
+        # PGV shares period 0 with PGA; the PGA cap (0.405 in ln, i.e.
+        # 1.5 g) must not be applied to PGV means, which are in cm/s.
+        mean = numpy.array([0.1, 0.405, 1.0, 3.6])
+        clipped = clip_mean(PGV(), mean.copy())
+        numpy.testing.assert_allclose(clipped, mean)
 
 
 class DocumentationTestCase(unittest.TestCase):
