@@ -697,8 +697,9 @@ def import_all(module_or_package):
     [pkg_path] = mod_or_pkg.__path__
     n = len(pkg_path)
     for cwd, dirs, files in os.walk(pkg_path):
-        if all(os.path.basename(f) != '__init__.py' for f in files):
-            # the current working directory is not a subpackage
+        cwd_split = cwd.split('/')
+        if ('tests' in cwd_split or '__pycache__' in cwd_split
+            or '__init__.py' not in files):
             continue
         for f in files:
             if f.endswith('.py') and not f.startswith('__init__'):

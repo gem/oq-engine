@@ -53,7 +53,6 @@ dependencies = [
     "fiona~=1.10.1",
     "shapely~=2.2.0",
 
-    "pytest~=9.0.3",
 ]
 
 [project.optional-dependencies]
@@ -62,6 +61,7 @@ server = [
     "gunicorn~=26.2.0",
 ]
 test = [
+    "pytest~=9.0.3",
     "pytest_django~=4.9.0",
     "flake8~=6.1.0",
     "playwright~=1.57.0; sys_platform == 'linux'",
