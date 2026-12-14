@@ -1562,6 +1562,7 @@ class OqParam(valid.ParamSet):
                 f'pick one of {sorted(imc_conversion.TARGET_NAMES)}')
         self._set_truncation_levels(names_vals)
         self.check_siteid()
+        self.check_aelo_site_params()
         hc0 = ('hazard_calculation_id' in names_vals and
                names_vals['hazard_calculation_id'] == 0)
         if hc0:
@@ -2838,6 +2839,21 @@ class OqParam(valid.ParamSet):
         if N and N != len(self.sites):
             raise ValueError(f'There are {len(self.sites)} sites but '
                              f'{self.siteid=}')
+
+    def check_aelo_site_params(self):
+        """
+        In AELO mode site parameters must come from the site_model_file.
+        If reference_* values are also set, they silently win: every
+        site gets the same vs30 and the per-site values (including
+        model-specific columns like xvf or region) are discarded,
+        yielding plausible-looking but incorrect hazard.
+        """
+        if (self.aelo and self.inputs.get('site_model')
+                and not numpy.isnan(self.reference_vs30_value)):
+            self.raise_invalid(
+                'In AELO mode, remove reference_vs30_value (and any other '
+                'reference_* entries) from the [site_params] section of '
+                'the job ini.')
 
     def check_uniform_hazard_spectra(self):
         ok_imts = [imt for imt in self.imtls if imt == 'PGA' or

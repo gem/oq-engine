@@ -118,6 +118,31 @@ class OqParamTestCase(unittest.TestCase):
                 hazard_calculation_id=None, hazard_output_id=None,
                 reference_vs30_type=None).validate()
 
+    def test_aelo_reference_vs30_blocked(self):
+        # AELO mode with a site_model_file must not accept a global
+        # reference_vs30_value in the job ini.
+        inputs = dict(GST, site_model='fake_site_model.csv')
+        with self.assertRaises(InvalidFile) as ctx:
+            OqParam(
+                calculation_mode='classical', inputs=inputs,
+                hazard_calculation_id=None, hazard_output_id=None,
+                maximum_distance='200', sites='0.1 0.2',
+                truncation_level='3',
+                postproc_func='compute_rtgm.main',
+                reference_vs30_value='760')
+        self.assertEqual(
+            str(ctx.exception),
+            'job.ini: In AELO mode, remove reference_vs30_value (and any '
+            'other reference_* entries) from the [site_params] section '
+            'of the job ini.')
+        # same config without AELO mode should not trip the guard
+        OqParam(
+            calculation_mode='classical', inputs=inputs,
+            hazard_calculation_id=None, hazard_output_id=None,
+            maximum_distance='200', sites='0.1 0.2',
+            truncation_level='3',
+            reference_vs30_value='760')
+
     def test_missing_maximum_distance(self):
         with self.assertRaises(ValueError):
             OqParam(
