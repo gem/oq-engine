@@ -140,6 +140,7 @@ class OqParamTestCase(unittest.TestCase):
             'job.ini: In AELO mode, reference_vs30_value cannot be '
             'combined with a site_model_file.')
         # AELO + site_model + no reference_vs30_value -> accept
+        # NOTE: compute_rtgm.main is what sets AELO to True
         OqParam(inputs=inputs_with_sm,
                 postproc_func='compute_rtgm.main', **common)
         # AELO + no site_model + reference_vs30_value -> accept
