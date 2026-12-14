@@ -2848,10 +2848,9 @@ class OqParam(valid.ParamSet):
     def check_aelo_site_params(self):
         """
         In AELO mode site parameters must come from the site_model_file.
-        If reference_* values are also set, they silently win: every
-        site gets the same vs30 and the per-site values (including
-        model-specific columns like xvf or region) are discarded,
-        yielding plausible-looking but incorrect hazard.
+        If reference_* values are also set (i.e., present in the job file),
+        every site incorrectly gets the same vs30 and the per-site values
+        (including model-specific parameters like xvf or region).
         """
         if (self.aelo and self.inputs.get('site_model')
                 and not numpy.isnan(self.reference_vs30_value)):
