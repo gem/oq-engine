@@ -118,6 +118,39 @@ class OqParamTestCase(unittest.TestCase):
                 hazard_calculation_id=None, hazard_output_id=None,
                 reference_vs30_type=None).validate()
 
+    def test_aelo_reference_vs30_blocked(self):
+        # Only reject when all three are present: AELO mode, a
+        # site_model_file, and a reference_vs30_value. Any other
+        # combination must still construct.
+        inputs_with_sm = dict(GST, site_model='fake_site_model.csv')
+        imtls = ("{'PGA': [0.1, 0.2], 'SA(0.2)': [0.1, 0.2], "
+                 "'SA(1.0)': [0.1, 0.2]}")
+        common = dict(
+            calculation_mode='classical',
+            hazard_calculation_id=None, hazard_output_id=None,
+            maximum_distance='200', sites='0.1 0.2', truncation_level='3',
+            intensity_measure_types_and_levels=imtls)
+        # AELO + site_model + reference_vs30_value -> reject
+        with self.assertRaises(InvalidFile) as ctx:
+            OqParam(inputs=inputs_with_sm,
+                    postproc_func='compute_rtgm.main',
+                    reference_vs30_value='760', **common)
+        self.assertEqual(
+            str(ctx.exception),
+            'job.ini: In AELO mode, remove reference_vs30_value (and any '
+            'other reference_* entries) from the [site_params] section '
+            'of the job ini.')
+        # AELO + site_model + no reference_vs30_value -> accept
+        # NOTE: compute_rtgm.main is what sets AELO to True
+        OqParam(inputs=inputs_with_sm,
+                postproc_func='compute_rtgm.main', **common)
+        # AELO + no site_model + reference_vs30_value -> accept
+        OqParam(inputs=GST, postproc_func='compute_rtgm.main',
+                reference_vs30_value='760', **common)
+        # non-AELO + site_model + reference_vs30_value -> accept
+        OqParam(inputs=inputs_with_sm,
+                reference_vs30_value='760', **common)
+
     def test_missing_maximum_distance(self):
         with self.assertRaises(ValueError):
             OqParam(
