@@ -22,9 +22,10 @@ import functools
 import sys
 from io import BytesIO
 from pathlib import Path
+from xml.sax.saxutils import escape
 from PIL import Image as PILImage
 from openquake import baselib
-from openquake.baselib.general import humanize_number
+from openquake.baselib.general import humanize_number, decode
 from openquake.calculators.country_impact_report_utils import (
     EventContext, ReportOptions, LOSS_METADATA, _read_countries_info,
     _read_world_cities, build_classifiers, load_admin_boundaries,
@@ -407,13 +408,14 @@ class CountryImpactReportBuilder:
             country_points, admin_boundaries, tags_agg_losses)
         aggloss_df = aggloss_df.rename(columns={k: v["label"]
                                        for k, v in LOSS_METADATA.items()})
-        save_most_affected_regions(aggloss_df, self.dstore, self.iso3)
+        # UserDefined adds a final bin if values exceed the last bound.
+        classifiers = build_classifiers(aggloss_df, breaks=[1, 10, 100, 1000])
+        save_most_affected_regions(
+            aggloss_df, self.dstore, self.iso3,
+            classifiers[LOSS_METADATA["occupants"]["label"]])
         self.x_limits, self.y_limits = self._compute_viewport_from_boundaries(
             aggloss_df)
         self.cities = self._get_cities_in_viewport()
-
-        # UserDefined adds a final bin if values exceed the last bound.
-        classifiers = build_classifiers(aggloss_df, breaks=[1, 10, 100, 1000])
         images = {}
         for meta in LOSS_METADATA.values():
             label = meta["label"]
@@ -644,9 +646,10 @@ class CountryImpactReportBuilder:
         return summary_table
 
     def _build_left_bundle(self, summary_table, body_left_style, title_style):
-        most_affected = self.dstore[
-            f"impact/{self.iso3}/most_affected_regions"
-        ]
+        most_affected = decode(self.dstore[
+            f"impact/{self.iso3}/most_affected_regions"][()])
+        intervals = decode(self.dstore[
+            f"impact/{self.iso3}/most_affected_intervals"][()])
         left_bundle = [
             self.Paragraph(
                 f"Summary of impact for {self.country_name}:",
@@ -673,11 +676,17 @@ class CountryImpactReportBuilder:
             self.Paragraph("Regions with highest number of fatalities:",
                            title_style),
             self.ListFlowable(
-                [self.ListItem(self.Paragraph(region_name, self.ParagraphStyle(
-                    "region",
-                    parent=body_left_style,
-                    fontName=self._select_font(region_name),
-                ))) for region_name in most_affected],
+                # the interval is written with NotoSans, since the font
+                # selected for the region name may lack symbols like "≤"
+                [self.ListItem(self.Paragraph(
+                    f'{escape(region_name)} '
+                    f'<font name="NotoSans">({interval})</font>',
+                    self.ParagraphStyle(
+                        "region",
+                        parent=body_left_style,
+                        fontName=self._select_font(region_name),
+                    )))
+                 for region_name, interval in zip(most_affected, intervals)],
                 bulletType="bullet",
                 leftIndent=15,
             ),
