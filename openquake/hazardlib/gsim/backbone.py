@@ -40,6 +40,21 @@ import numpy
 import toml
 
 
+def group_gsims(gsims):
+    """Split indexed GSIMs into singles and shared computation groups."""
+    singles, groups = [], {}
+    for g, gsim in enumerate(gsims):
+        compute_adj = type(gsim).compute_adj
+        apply_adj = type(gsim).apply_adj
+        key = getattr(gsim, 'central_key', None)
+        if key is None or compute_adj is None or apply_adj is None:
+            singles.append((g, gsim))
+        else:
+            group_key = (compute_adj, apply_adj, key)
+            groups.setdefault(group_key, []).append((g, gsim))
+    return singles, groups
+
+
 def run_adjustment(gsim, ctx, imts, mean_stds, adj, apply_adj, names):
     """
     Applies apply_adj, passing the values of the constructor options named

@@ -34,22 +34,12 @@ from openquake.hazardlib.stats import ndtr
 from openquake.hazardlib.site import SiteCollection, site_param_dt
 from openquake.hazardlib.calc.filters import (
     SourceFilter, IntegrationDistance, magdepdist,
-    get_dparam as get_dparam, get_distances as get_distances,
     getdefault, MINMAG, MAXMAG)
-from openquake.hazardlib.collapse import collapse_ctx as collapse_ctx
+from openquake.hazardlib import collapse
 from openquake.hazardlib.source import rupture
 from openquake.hazardlib import source_weight
-from openquake.hazardlib.source_weight import EPS as EPS, PAIR_COST as PAIR_COST
-from openquake.hazardlib.point_contexts import (
-    CLOSEST_KEYS, estimate_nctxs as estimate_nctxs, genctxs_Pp as genctxs_Pp)
+from openquake.hazardlib import point_contexts
 from openquake.hazardlib import gsim_computer, map_array, rupture_contexts
-from openquake.hazardlib.rupture_contexts import (
-    SectionCache as SectionCache, cshm_polygon as cshm_polygon,
-    set_distances as set_distances)
-from openquake.hazardlib.map_array import size as size
-from openquake.hazardlib.gsim_computer import (
-    num_eff_gsims as num_eff_gsims, set_poes as set_poes,
-    zero_weight as zero_weight)
 
 U8 = numpy.uint8
 I32 = numpy.int32
@@ -627,8 +617,8 @@ class ContextMaker(object):
             elif getattr(src, 'location', None):  # point source
                 # the contexts are shared between the distances
                 self._init_sites(sites)
-                for ks, ctx in genctxs_Pp(src, sites, self,
-                                          self.collapse_precision, psdists):
+                for ks, ctx in point_contexts.genctxs_Pp(
+                        src, sites, self, self.collapse_precision, psdists):
                     for k in ks:
                         bypsd[k].append(ctx)
             else:  # the pointsource distance is irrelevant
@@ -690,7 +680,7 @@ class ContextMaker(object):
                 ctxs = list(self.genctxs(rups, tile, src_id))
                 if ctxs:  # otherwise no rupture is close to the sites
                     ctx = self.recarray(ctxs)
-                    out = collapse_ctx(
+                    out = collapse.collapse_ctx(
                         ctx, self.REQUIRES_RUPTURE_PARAMETERS,
                         self.REQUIRES_DISTANCES, prec)
                     self.cfactor[1] += len(ctx) - len(out)  # removed
@@ -699,7 +689,8 @@ class ContextMaker(object):
     # called before building the contexts for the given sites
     def _init_sites(self, sitecol):
         self.fewsites = len(sitecol.complete) <= self.max_sites_disagg
-        if self.fewsites or self.REQUIRES_DISTANCES & CLOSEST_KEYS:
+        if (self.fewsites or
+                self.REQUIRES_DISTANCES & point_contexts.CLOSEST_KEYS):
             self.defaultdict['clon'] = F64(0.)
             self.defaultdict['clat'] = F64(0.)
 
@@ -723,7 +714,8 @@ class ContextMaker(object):
                 if cache is None or not cache.matches(
                         src, sitecol, self.fewsites):
                     # A shallow copy may still use the previous grid.
-                    cache = SectionCache(src, sitecol, self.fewsites)
+                    cache = rupture_contexts.SectionCache(
+                        src, sitecol, self.fewsites)
                 cache.build(src, sitecol)
                 self.dparam = cache
                 self.source_mb += getsizeof(src) / TWO20
@@ -734,7 +726,8 @@ class ContextMaker(object):
             prec = 0
             if step == 1 and src_id != -1:
                 prec = self.collapse_precision
-            return (ctx for _ks, ctx in genctxs_Pp(src, sitecol, self, prec))
+            return (ctx for _ks, ctx in point_contexts.genctxs_Pp(
+                src, sitecol, self, prec))
         elif hasattr(src, 'source_id'):  # other source
             minmag = self.maximum_distance.x[0]
             maxmag = self.maximum_distance.x[-1]

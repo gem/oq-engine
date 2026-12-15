@@ -21,7 +21,7 @@
 import time
 import numpy
 
-from openquake.hazardlib.gsim_computer import num_eff_gsims
+from openquake.hazardlib.gsim.backbone import group_gsims
 from openquake.hazardlib.source.simple_fault import mesh_factor
 
 EPS = 1E-3
@@ -31,6 +31,38 @@ EPS = 1E-3
 #: on which the GSIMs are actually evaluated. Determined heuristically
 #: from the @slowtask in oq-risk-tests
 PAIR_COST = 20.
+
+
+#: Cost of each additional GSIM of a group sharing a central computation,
+#: relative to an ordinary GSIM: the central computation is done once per
+#: group (see GsimComputer.get_mean_stds), while each GSIM still applies
+#: its adjustments and computes its PoEs. Determined from the times of the
+#: source groups in the mosaic models: with .25 the weights of the groups
+#: become nearly proportional to their times in USA (the CEUS model has 62
+#: GSIMs and 2 central computations) and much more proportional in ALS
+SHARED_COST = .25
+
+
+def num_eff_gsims(gsims):
+    """
+    :param gsims: a list of GSIMs
+    :returns: the effective number of GSIMs, used in the source weights
+
+    The GSIMs of a group sharing a central computation count as one GSIM,
+    plus SHARED_COST for each other GSIM in the group. For instance two
+    branches of KothaEtAl2020ESHM20 differing only by sigma_mu_epsilon
+    count as 1.25, while a GSIM alone in its group counts as 1:
+
+    >>> from openquake.hazardlib.gsim.kotha_2020 import KothaEtAl2020ESHM20
+    >>> from openquake.hazardlib.gsim.boore_2014 import BooreEtAl2014
+    >>> num_eff_gsims([KothaEtAl2020ESHM20(sigma_mu_epsilon=-1.35563),
+    ...                KothaEtAl2020ESHM20(sigma_mu_epsilon=1.35563),
+    ...                BooreEtAl2014()])
+    2.25
+    """
+    singles, groups = group_gsims(gsims)
+    ncentral = len(singles) + len(groups)  # computations done in full
+    return ncentral + SHARED_COST * (len(gsims) - ncentral)
 
 
 def estimate_weight(cmaker, src, srcfilter):

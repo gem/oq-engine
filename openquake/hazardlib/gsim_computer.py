@@ -27,21 +27,13 @@ from openquake.baselib.performance import Monitor
 from openquake.hazardlib import imc_conversion, truncnorm
 from openquake.hazardlib.gsim.nshmp_2014 import nga_west2_epistemic_adjustment
 from openquake.hazardlib.gsim.backbone import (
-    adjustment_options, run_adjustment)
+    adjustment_options, group_gsims, run_adjustment)
 from openquake.hazardlib.site_amplification import get_poes_site
 
 F32 = numpy.float32
 F64 = numpy.float64
 TWO20 = 2 ** 20
 
-#: Cost of each additional GSIM of a group sharing a central computation,
-#: relative to an ordinary GSIM: the central computation is done once per
-#: group (see ContextMaker.get_mean_stds), while each GSIM still applies
-#: its adjustments and computes its PoEs. Determined from the times of the
-#: source groups in the mosaic models: with .25 the weights of the groups
-#: become nearly proportional to their times in USA (the CEUS model has 62
-#: GSIMs and 2 central computations) and much more proportional in ALS
-SHARED_COST = .25
 MAX_CTX = 10_000  # max number of rows passed to the GMPEs, see gen_poes
 # max bytes of the mean_stds of a chunk of contexts (32 bytes per row, GSIM
 # and IMT), which bounds the memory with large logic trees
@@ -70,47 +62,6 @@ def zero_weight(gsim, imts, L1, out):
                 out[:, m * L1:(m + 1) * L1] = 0
 
 
-# group the GSIMs sharing a central computation (see backbone.py) by
-# (compute_adj, apply_adj, central_key); returns the pairs (g, gsim) of
-# the other GSIMs and a dictionary group key -> pairs (g, gsim); it is
-# used both in get_mean_stds and in num_eff_gsims, so that the weights
-# of the sources follow the actual computation
-def _group_gsims(gsims):
-    singles, groups = [], {}
-    for g, gsim in enumerate(gsims):
-        compute_adj = type(gsim).compute_adj
-        apply_adj = type(gsim).apply_adj
-        key = getattr(gsim, 'central_key', None)
-        if key is None or compute_adj is None or apply_adj is None:
-            singles.append((g, gsim))
-        else:
-            group_key = (compute_adj, apply_adj, key)
-            groups.setdefault(group_key, []).append((g, gsim))
-    return singles, groups
-
-
-def num_eff_gsims(gsims):
-    """
-    :param gsims: a list of GSIMs
-    :returns: the effective number of GSIMs, used in the source weights
-
-    The GSIMs of a group sharing a central computation count as one GSIM,
-    plus SHARED_COST for each other GSIM in the group. For instance two
-    branches of KothaEtAl2020ESHM20 differing only by sigma_mu_epsilon
-    count as 1.25, while a GSIM alone in its group counts as 1:
-
-    >>> from openquake.hazardlib.gsim.kotha_2020 import KothaEtAl2020ESHM20
-    >>> from openquake.hazardlib.gsim.boore_2014 import BooreEtAl2014
-    >>> num_eff_gsims([KothaEtAl2020ESHM20(sigma_mu_epsilon=-1.35563),
-    ...                KothaEtAl2020ESHM20(sigma_mu_epsilon=1.35563),
-    ...                BooreEtAl2014()])
-    2.25
-    """
-    singles, groups = _group_gsims(gsims)
-    ncentral = len(singles) + len(groups)  # computations done in full
-    return ncentral + SHARED_COST * (len(gsims) - ncentral)
-
-
 class GsimComputer:
     """Evaluate prepared context arrays for a given set of IMTs."""
 
@@ -134,7 +85,7 @@ class GsimComputer:
                     f'ModifiableGMPE, please read {url}')
         # the GSIMs sharing a central computation are computed together
         # (see _compute_group), the other GSIMs one at the time
-        singles, groups = _group_gsims(gsims)
+        singles, groups = group_gsims(gsims)
         for g, gsim in singles:
             out[:, g] = self.get_4MN(recarrays, gsim)
         for (compute_adj, apply_adj, _), pairs in groups.items():

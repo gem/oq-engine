@@ -47,7 +47,7 @@ when a zero intensity level becomes ``-inf`` in log units.
 can vectorize the loop over levels.
 
 GSIMs with NSHMP2014 mean adjustments, sigma mixtures or weighted PoE
-mixtures require additional processing in ``contexts.set_poes``. Site
+mixtures require additional processing in ``gsim_computer.set_poes``. Site
 amplification also uses a separate path. These GSIMs are excluded from
 the batch processed by ``compute_poes``.
 """
@@ -395,7 +395,7 @@ def build_tabs(mean_stds, loglevels, phi_b, regular=None):
 _SINGLE_GSIM_MASK = numpy.array([True])
 
 
-# The only production caller is contexts.set_poes, for NSHMP2014 mean
+# The only production caller is gsim_computer.set_poes, for NSHMP2014 mean
 # adjustments, sigma mixtures and its regular-GSIM fallback. Regular GSIMs
 # normally use compute_poes directly in batches.
 def get_poes(mean_std, loglevels, phi_b, out=None, tabs=None):
