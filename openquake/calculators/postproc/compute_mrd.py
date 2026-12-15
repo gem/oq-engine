@@ -20,7 +20,8 @@ import logging
 import numpy
 from openquake.baselib import parallel
 from openquake.hazardlib.calc.mrd import calc_mean_rate_dist
-from openquake.hazardlib import rmap_maker
+from openquake.hazardlib.cmakers import read_cmakers
+from openquake.hazardlib.rmap_maker import read_ctx_by_grp
 from openquake.hazardlib.correlation_models.registry import get_model
 
 
@@ -96,8 +97,8 @@ def main(dstore, imt1, imt2, cross_correlation, seed, meabins, sigbins,
         logging.warning('There are many intensity levels (%d), the '
                         'calculation can be pretty slow', L1 + 1)
     assert N <= oq.max_sites_disagg, 'Too many sites: %d' % N
-    cmakers = rmap_maker.read_cmakers(dstore).to_array()
-    ctx_by_grp = rmap_maker.read_ctx_by_grp(dstore)
+    cmakers = read_cmakers(dstore).to_array()
+    ctx_by_grp = read_ctx_by_grp(dstore)
     n = sum(len(ctx) for ctx in ctx_by_grp.values())
     logging.info('Read {:_d} contexts'.format(n))
     with dstore.reopen('r'):  # read-only during the parallel phase

@@ -318,22 +318,23 @@ Since in this example there is a single gsim and a single IMT you will get::
 	>>> sig.shape
 	(1, 1, 705)
 
-The shape of the arrays in general is (G, M, N) where G is the number of GSIMs, M the number of intensity measure types
-and N the total size of the contexts. Since this is an example with a single site, each context has size 1, therefore
-N = 705 * 1 = 705. In general if there are multiple sites a context M is the total number of affected sites. For instance
-if there are two contexts and the first affect 1 sites and the second 2 sites then N would be 1 + 2 = 3. This example
-correspond to 1 + 1 + … + 1 = 705.
+Each array has shape ``(G, M, N)``, where ``G`` is the number of GSIMs,
+``M`` is the number of intensity measure types and ``N`` is the number of
+rupture–site pairs. In this example, 705 ruptures affect a single site.
 
-From the mean and standard deviation is possible to compute the
-probabilities of exceedence. The ``ContextMaker`` provides a method to
-compute directly the rates (annual frequencies), from which the hazard
-curves can be extracted::
+``cmaker.get_pmap(ctx)`` returns the probability of exceeding each intensity
+level during the investigation time. The array axes correspond to sites,
+intensity levels and GSIMs, in that order. Here the probability of exceeding
+0.1 g PGA in 50 years is about 0.51%::
 
-	>>> cmaker.get_pmap(ctx).array  # shape (N, L, G)
+	>>> cmaker.get_pmap(ctx).array  # shape (sites, levels, GSIMs)
 	array([[[0.00507998]]], dtype=float32)
 
-If you want to know exactly how ``get_pmap`` works you are invited to
-look at the source code in ``openquake.hazardlib.contexts``.
+For the Poisson model in this example, ``cmaker.get_rmap(ctx).array``
+gives the expected number of exceedances over the same 50 years. Divide
+by ``oq.investigation_time`` to obtain the annual exceedance rate.
+
+Both methods delegate map accumulation to ``openquake.hazardlib.map_array``.
 
 Reading the hazard sources programmatically
 ----------------------------------------------

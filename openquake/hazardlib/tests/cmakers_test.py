@@ -19,7 +19,7 @@ import tempfile
 import unittest
 import numpy
 from openquake.commonlib.datastore import DataStore
-from openquake.hazardlib.rmap_maker import read_unc_ts_sets
+from openquake.hazardlib.cmakers import read_unc_ts_sets
 
 
 class ReadUncTsSetsTestCase(unittest.TestCase):

@@ -24,7 +24,7 @@ import numpy
 from openquake.baselib import general, config
 from openquake.baselib.general import decode
 from openquake.hazardlib import (
-    source_group, source_reader, InvalidFile, rmap_maker)
+    source_group, source_reader, InvalidFile)
 from openquake.hazardlib.calc.mean_rates import (
     to_rates, to_probs)
 from openquake.commonlib import readinput
@@ -32,7 +32,7 @@ from openquake.calculators.views import view, text_table
 from openquake.calculators.export import export
 from openquake.calculators.extract import extract
 from openquake.calculators.classical import bysrc_results
-from openquake.hazardlib.rmap_maker import read_unc_ts_sets
+from openquake.hazardlib.cmakers import read_cmakers, read_unc_ts_sets
 from openquake.calculators.tests import CalculatorTestCase, strip_calc_id
 from openquake.qa_tests_data.logictree import (
     case_01, case_02, case_03, case_04, case_05, case_06, case_07, case_08,
@@ -938,7 +938,7 @@ hazard_uhs-std.csv
         [fname] = export(('hcurves/mean', 'csv'), self.calc.datastore)
         self.assertEqualFiles('expected/hcurves.csv', fname)
 
-        cmakers = rmap_maker.read_cmakers(self.calc.datastore)
+        cmakers = read_cmakers(self.calc.datastore)
         ae(list(cmakers[0].gsims.values()), [[1, 2, 3, 4], [0, 5], []])
         ae(list(cmakers[1].gsims.values()), [[6], [9], [7, 8]])
 

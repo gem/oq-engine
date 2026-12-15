@@ -25,7 +25,9 @@ import pandas
 from openquake.baselib import performance, parallel, hdf5, general, config
 from openquake.baselib.writers import text_table
 from openquake.hazardlib.source import rupture
-from openquake.hazardlib import map_array, nrml
+from openquake.hazardlib import nrml
+from openquake.hazardlib.hazard_maps import make_uhs as make_uhs
+from openquake.hazardlib.map_array import make_hmaps as make_hmaps
 from openquake.hazardlib.source.rupture import get_events
 from openquake.commonlib import util, datastore
 
@@ -151,49 +153,6 @@ def get_model_lts(h5):
             flt = h5[f'full_lt/{model}']
             out.append((model, flt))
     return out
-
-
-# TODO: see if it can be simplified
-def make_hmaps(pmaps, imtls, poes):
-    """
-    Compute the hazard maps associated to the passed probability maps.
-
-    :param pmaps: a list of Pmaps of shape (N, M, L1)
-    :param imtls: DictArray with M intensity measure types
-    :param poes: P PoEs where to compute the maps
-    :returns: a list of Pmaps with size (N, M, P)
-    """
-    M, P = len(imtls), len(poes)
-    hmaps = []
-    for pmap in pmaps:
-        hmap = map_array.MapArray(pmaps[0].sids, M, P).fill(0)
-        for m, imt in enumerate(imtls):
-            data = map_array.compute_hazard_maps(
-                pmap.array[:, m], imtls[imt], poes)  # (N, P)
-            for idx, imls in enumerate(data):
-                for p, iml in enumerate(imls):
-                    hmap.array[idx, m, p] = iml
-        hmaps.append(hmap)
-    return hmaps
-
-
-def make_uhs(hmap, info):
-    """
-    Make Uniform Hazard Spectra curves for each location.
-
-    :param hmap:
-        array of shape (N, M, P)
-    :param info:
-        a dictionary with keys poes, imtls, uhs_dt
-    :returns:
-        a composite array containing uniform hazard spectra
-    """
-    uhs = numpy.zeros(len(hmap), info['uhs_dt'])
-    for p, poe in enumerate(info['poes']):
-        for m, imt in enumerate(info['imtls']):
-            if imt.startswith(('PGA', 'SA')):
-                uhs['%.6f' % poe][imt] = hmap[:, m, p]
-    return uhs
 
 
 def get_proxies(filename, rup_array=slice(None), min_mag=0):

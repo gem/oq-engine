@@ -43,11 +43,11 @@ import pandas
 from openquake.baselib import parallel
 from openquake.baselib.general import (
     AccumDict, WeightedSequence, block_splitter, random_filter)
-from openquake.hazardlib.map_array import compute_hmaps
+from openquake.hazardlib.hazard_maps import compute_hmaps
 from openquake.hazardlib.calc.mean_rates import to_probs
 from openquake.hazardlib.source.point import grid_point_sources
 from openquake.hazardlib.calc.filters import split_source
-from openquake.hazardlib.contexts import PAIR_COST
+from openquake.hazardlib.source_weight import PAIR_COST
 from openquake.hazardlib.geo.mesh import Mesh
 from openquake.hazardlib.site import SiteCollection
 

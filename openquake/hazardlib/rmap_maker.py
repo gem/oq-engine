@@ -16,24 +16,20 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with OpenQuake.  If not, see <http://www.gnu.org/licenses/>.
 
-import copy
 import time
-import collections
 import numpy
 
-from openquake.baselib.general import (
-    AccumDict, getsizeof)
-from openquake.baselib.general import decode
+from openquake.baselib.general import AccumDict
 from openquake.baselib.hdf5 import vfloat32
-from openquake.hazardlib import valid, InvalidFile
+from openquake.hazardlib import valid
 from openquake.hazardlib.tom import PoissonTOM
 from openquake.hazardlib.calc.filters import (
     SourceFilter, FilteredAway)
-from openquake.hazardlib.map_array import MapArray
-from openquake.hazardlib.site_amplification import (
-    AmplificationFunction)
+from openquake.hazardlib.gsim_computer import gen_poes_by_mag
+from openquake.hazardlib.map_array import (
+    MapArray, get_pmap as get_pmap, get_rmap as get_rmap)
 from openquake.hazardlib.contexts import (
-    ContextMaker, concat, F32, F64, U32, TWO20, TWO24)
+    concat, F32, F64, U32, TWO20)
 
 # the MFD variants of a block of contexts stored once by store_ctxs: the
 # rows start:stop of the rup datasets belong to the base variant (the
@@ -51,12 +47,16 @@ VARIANT_DT = numpy.dtype([('gid', U32), ('start', numpy.int64),
 MAX_BATCH_BYTES = 16 * TWO20
 
 
+def update(cmaker, pmap, ctx, rup_mutex=None):
+    """Update a map through the original module-level entry point."""
+    return pmap.update(cmaker, ctx, rup_mutex)
+
+
 class RmapMaker(object):
     """
     A class to compute the PoEs from a given source
     """
     def __init__(self, cmaker, sitecol, group):
-        vars(self).update(vars(cmaker))
         self.cmaker = cmaker
         if hasattr(sitecol, 'sitecol'):
             self.srcfilter = sitecol
@@ -147,13 +147,13 @@ class RmapMaker(object):
                 allctxs.append(ctx)
                 if nbytes > MAX_BATCH_BYTES:
                     ctxt = concat(allctxs)  # at most a few dozens of MB
-                    cm.update(pnemap, ctxt)
+                    pnemap.update(cm, ctxt)
                     allctxs.clear()
                     nbytes = 0
             source_nctxs.append(nctxs)
         if allctxs:
             # all sources have the same tom by construction
-            cm.update(pnemap, concat(allctxs))
+            pnemap.update(cm, concat(allctxs))
             allctxs.clear()
 
         dt = (time.time() - t0) / len(self.sources)
@@ -177,7 +177,7 @@ class RmapMaker(object):
             if n == 0:
                 continue
             for ctx in ctxs:
-                cm.update(pm, ctx, self.rup_mutex)
+                pm.update(cm, ctx, self.rup_mutex)
             if self.rup_mutex:
                 # in classical/case_80
                 pmap.array += (1.- pmap.array) * pm.array
@@ -199,12 +199,13 @@ class RmapMaker(object):
         self.source_data['taskno'].append(task_no)
 
     def make(self):
+        cm = self.cmaker
         dic = {}
         self.rupdata = []
         # NB: the cfactor of the cmaker is shared by the results of the
         # task and accumulated in the master, so
         # only the increment of this result must be returned
-        cfactor0 = self.cmaker.cfactor.copy()
+        cfactor0 = cm.cfactor.copy()
         self.source_data = AccumDict(accum=[])
         if not self.src_mutex and not self.rup_mutex:
             pnemap = self._make_src_indep()
@@ -225,16 +226,16 @@ class RmapMaker(object):
             pnemap.array = array
 
         dic['rmap'] = pnemap.to_rates()
-        dic['cfactor'] = self.cmaker.cfactor - cfactor0
-        if self.oq.keep_rupdata:
+        dic['cfactor'] = cm.cfactor - cfactor0
+        if cm.oq.keep_rupdata:
             dic['rup_data'] = concat(self.rupdata)
         else:
             dic['rup_data'] = ()
         dic['source_data'] = self.source_data
-        dic['task_no'] = self.task_no
-        dic['dparam_mb'] = getsizeof(self.cmaker.dparam) / TWO20
-        dic['source_mb'] = self.cmaker.source_mb
-        if self.disagg_by_src:
+        dic['task_no'] = cm.task_no
+        dic['dparam_mb'] = cm.dparam.size_mb if cm.dparam else 0.
+        dic['source_mb'] = cm.source_mb
+        if cm.disagg_by_src:
             # all the sources in the group must have the same source_id because
             # of the groupby(group, corename) in classical.py
             coreids = set(map(valid.corename, self.sources))
@@ -379,7 +380,7 @@ def make_results(groups, cmakers, sites):
     # the source data are recorded only for the first variant, the
     # others get zeros, otherwise the statistics would be repeated
     for s, src in enumerate(sources):
-        rmaker.update_source_data(src, rmaker.task_no, dt, nctxs[s])
+        rmaker.update_source_data(src, cm.task_no, dt, nctxs[s])
     out = []
     for v, pnemap in enumerate(pnemaps):
         sdata = rmaker.source_data if v == 0 else _zero_source_data(
@@ -388,7 +389,7 @@ def make_results(groups, cmakers, sites):
         dic = dict(rmap=pnemap.to_rates(),
                    cfactor=cfactor if v == 0 else numpy.zeros_like(cfactor),
                    rup_data=(), source_data=sdata,
-                   task_no=rmaker.task_no, dparam_mb=0.,
+                   task_no=cm.task_no, dparam_mb=0.,
                    source_mb=cm.source_mb)
         if v == b and rups:
             # the base carries the contexts and, for each other variant
@@ -397,7 +398,7 @@ def make_results(groups, cmakers, sites):
             dic['rup_data'] = concat(rups)
             dic['rup_ratios'] = [(w, numpy.concatenate(ratios[w]))
                                  for w in range(len(groups)) if w != b]
-        if rmaker.disagg_by_src:  # see RmapMaker.make
+        if cm.disagg_by_src:  # see RmapMaker.make
             dic['basename'] = valid.basename(sources[0])
         out.append(dic)
     return out
@@ -456,10 +457,10 @@ def _update_poisson(cm, pnemaps, mag_factors, ctxt, si, itime):
     N, L, G = pmap.array.shape
     with cm.upd_mon:
         contribs = numpy.zeros((N, L, len(mag_factors[0]), G))  # N, L, S, G
-    # NB: the monitor is not entered while cm._gen_poes computes the PoEs,
+    # NB: the monitor is not entered while gen_poes_by_mag computes the PoEs,
     # since it has its own monitors, otherwise their time would be counted
     # twice; see update_variants
-    for poes, _, _, _, slc in cm._gen_poes(ctxt):
+    for poes, _, _, _, slc in gen_poes_by_mag(cm, ctxt):
         with cm.upd_mon:
             c = ctxt[slc]
             sidxs = pmap.sidx[c.sids]
@@ -503,7 +504,7 @@ def update_variants(cm, pnemaps, mag_ratios, tspan, ctxs, sidxs):
             len(probs) for probs in ctx.probs_occur)
         S = len(mag_ratios[0])
     # NB: the monitor is entered only around the updates, not around the
-    # loops over cm._gen_poes, since the PoEs are computed there with their
+    # loops over gen_poes_by_mag, since the PoEs are computed there with their
     # own monitors (gmf_mon, poe_mon) and the time would be counted twice
     for mag, start, count in zip(umags, starts, counts):
         ctxt = ctx[start:start+count]
@@ -525,7 +526,7 @@ def update_variants(cm, pnemaps, mag_ratios, tspan, ctxs, sidxs):
         if linear and S * pnemaps[0].array.size <= MAX_LINEAR:
             _update_poisson(cm, pnemaps, mag_factors, ctxt, si, itime)
             continue
-        for poes, _, _, _, slc in cm._gen_poes(ctxt):
+        for poes, _, _, _, slc in gen_poes_by_mag(cm, ctxt):
             with cm.upd_mon:
                 c = ctxt[slc]
                 # read the record fields once for all the variants
@@ -588,243 +589,6 @@ def _zero_source_data(sdata):
         out[key] = [0 * v if key in ('nctxs', 'nrupts', 'weight',
                                      'ctimes') else v for v in vals]
     return out
-
-
-class ContextMakerSequence(collections.abc.Sequence):
-    """
-    Wrapper over a sequence of ContextMakers
-    """
-    def __init__(self, cmakers, inverse, trt_smrs):
-        self.cmakers = cmakers
-        self.inverse = inverse
-        self.trt_smrs = trt_smrs
-
-    @property
-    def Gt(self):
-        """
-        The total number of gsims in the underlying context makers
-        """
-        return sum(len(cm.gsims) for cm in self.cmakers)
-
-    def __getitem__(self, idx):
-        return self.cmakers[idx]
-
-    def __len__(self):
-        return len(self.cmakers)
-
-    def enumerate(self):
-        for grp_id, inv in enumerate(self.inverse):
-            yield grp_id, self[inv]
-
-    def to_array(self, grp_ids=slice(None)):
-        return numpy.array([self[inv] for inv in self.inverse[grp_ids]])
-
-    def get_rmap(self, src_groups, sitecol):
-        """
-        :returns: a RateMap of shape (N, L, Gt)
-        """
-        cmakers = self.to_array()
-        assert cmakers[0].oq.use_rates
-        assert len(src_groups) == len(cmakers)
-        L = cmakers[0].imtls.size
-        rmap = MapArray(sitecol.sids, L, self.Gt).fill(0)
-        for group, cmaker in zip(src_groups, cmakers):
-            local = RmapMaker(cmaker, sitecol, group).make()['rmap']
-            local.gid = cmaker.gsim_idx
-            rmap += local
-        return rmap
-
-    def get_rmaps(self, sources, sitecol):
-        """
-        :param sources: a list of R variations of the same source
-        :param sitecol: a SiteCollection instance
-        :returns: a list of RateMaps of shape (N, L, G), one per smr
-        """
-        # FIXME: works only for logic trees not changing the geometries
-        # and only for pointlike sources
-        R = len(sources)
-        cmaker = self.cmakers[0]
-        assert cmaker.oq.use_rates
-        assert len(self) == R, (len(self), R)
-        L = cmaker.imtls.size
-        G = len(cmaker.gsims)
-        tom = PoissonTOM(cmaker.oq.investigation_time)
-        pmaps = [MapArray(sitecol.sids, L, G, True).fill(0) for rlz in range(R)]
-        ctx = cmaker.from_srcs([sources[0]], sitecol)
-        magrates = [{numpy.round(mag, 3): rate
-                     for mag, rate in src.get_annual_occurrence_rates()}
-                     for src in sources]
-        for poes, mea, sig, tau, ctxt in cmaker.gen_poes(ctx):
-            mag = ctxt.mag[0]  # ctxt contains a single magnitude
-            for smr, magrate in enumerate(magrates):
-                orate = ctxt.occurrence_rate / magrates[0][mag] * magrate[mag]
-                with cmaker.upd_mon:
-                    pmaps[smr].update_indep(poes, ctxt, tom.time_span, orate)
-        return [pmap.to_rates() for pmap in pmaps]
-
-    def combine_rates(self, rmap):
-        """
-        :returns: an array of shape (N, L, R) for the given site ID
-        """
-        N, L, G = rmap.array.shape
-        assert self.Gt == G, (self.Gt, G)
-        maxr = 0
-        for cm in self.cmakers:
-            for rlzs in cm.gsims.values():
-                maxr = max(maxr, rlzs[-1])
-        r0 = numpy.zeros((N, L, maxr + 1))
-        g = 0
-        for cm in self.cmakers:
-            for i, rlzs in enumerate(cm.gsims.values()):
-                rates = rmap.array[:, :, g]
-                for rlz in rlzs:
-                    r0[:, :, rlz] += rates
-                g += 1
-        return r0
-
-    def __repr__(self):
-        name = self.__class__.__name__
-        return f'<{name} Gt={self.Gt}, groups={len(self.inverse)}>'
-
-
-def get_unique_inverse(all_trt_smrs):
-    """
-    :returns: unique tuples trt_smrs and an array of indices
-    """
-    strings = [','.join(map(str, ts)) for ts in all_trt_smrs]
-    unique, inverse = numpy.unique(strings, return_inverse=True)
-    return [tuple(map(int, u.split(','))) for u in unique], inverse
-
-
-def build_cmakers(all_trt_smrs, full_lt, oq):
-    """
-    :params all_trt_smrs: a list of arrays, one per source group
-    :param full_lt: a FullLogicTree instance
-    :param oq: object containing the calculation parameters
-    :returns: computation-only ContextMakers with local GSIM columns
-    """
-    if not hasattr(full_lt, 'weights'):
-        full_lt.init()
-    unique_trt_smrs, inverse = get_unique_inverse(all_trt_smrs)
-    if 'amplification' in oq.inputs and oq.amplification_method == 'kernel':
-        df = AmplificationFunction.read_df(oq.inputs['amplification'])
-        oq.af = AmplificationFunction.from_dframe(df)
-    else:
-        oq.af = None
-    trts = list(full_lt.gsim_lt.values)
-    cmakers, memberships = [], []
-    for trt_smrs in unique_trt_smrs:
-        rlzs_by_gsim = full_lt.get_rlzs_by_gsim(trt_smrs)
-        if not rlzs_by_gsim:  # happens for gsim_lt.reduce() on empty TRTs
-            continue
-        trti = trt_smrs[0] // TWO24
-        cm = ContextMaker(trts[trti], list(rlzs_by_gsim), oq)
-        cm.trti = trti
-        cmakers.append(cm)
-        memberships.append(trt_smrs)
-    return ContextMakerSequence(cmakers, inverse, memberships)
-
-
-def get_cmakers(all_trt_smrs, full_lt, oq):
-    """Bind group realizations and weights for GMFs and postprocessors."""
-    cmakers = build_cmakers(all_trt_smrs, full_lt, oq)
-    numbering = cmakers.trt_smrs
-    gweights = full_lt.g_weights(numbering)[:, -1]
-    for cm, ts, gids in zip(cmakers, numbering, full_lt.get_gids(numbering)):
-        # Computation uses local GSIM columns. These consumers also need
-        # the realization membership and weights of the complete group.
-        rlzs = full_lt.get_rlzs_by_gsim(ts).values()
-        cm.gsims = dict(zip(cm.gsims, rlzs))
-        cm.gsim_idx = gids
-        cm.wei = gweights[gids]
-    return cmakers
-
-
-def read_unc_ts_sets(dstore):
-    """
-    :param dstore: an open DataStore-like object
-    :returns: the ordered list of unique trt_smrs tuples, one per
-        realization set, or None if unc_ts_sets is not stored
-
-    The stored row order determines the gid numbering.
-    """
-    # Preserve the stored order, which determines gid numbering.
-    if 'unc_ts_sets' in dstore:
-        return [tuple(t) for t in dstore['unc_ts_sets'][:]]
-
-
-def read_cmakers(dstore, full_lt=None):
-    """
-    :param dstore: a DataStore-like object
-    :param all_trt_smrs: a list of arrays
-    :returns: an array of ContextMaker instances, one per source group
-    """
-    oq = dstore['oqparam']
-    oq.mags_by_trt = {
-        k: decode(v[:]) for k, v in dstore['source_mags'].items()}
-    all_trt_smrs = dstore['trt_smrs'][:]
-    if not full_lt:
-        full_lt = dstore['full_lt'].init()
-    cmakers = get_cmakers(all_trt_smrs, full_lt, oq)
-    return cmakers
-
-
-def read_full_lt_by_label(dstore, full_lt=None):
-    """
-    :param dstore: a DataStore-like object
-    :param full_lt: FullLogicTree instance; if None, it is read from the dstore
-    :returns: a dictionary label -> full_lt
-    """
-    oq = dstore['oqparam']
-    full_lt = full_lt or dstore['full_lt'].init()
-    glt = full_lt.gsim_lt
-    attrs = vars(full_lt)
-    dic = {'Default': full_lt}
-    for label in oq.site_labels:
-        dic[label] = flt = copy.copy(full_lt)
-        dic[label].__dict__.update(attrs)
-        dic[label]._rlzs_by = {}  # reset cache, tested in logictree/case_06
-        flt.label = label
-        dic[label].gsim_lt = dstore['gsim_lt' + label]
-        flt.weights = numpy.array(
-            [rlz.weight for rlz in flt.get_realizations()])
-
-        # all gsim logic trees in the dictionary must have the same
-        # trts and the same number of gsims per trt
-        exp = list(glt.values)
-        got = list(flt.gsim_lt.values)
-        if exp != got:
-            raise InvalidFile(
-                f'{oq.inputs["gsim_logic_tree"]}: expected {exp} got {got}')
-        for trt, gsims in full_lt.gsim_lt.values.items():
-            got = len(gsims)
-            exp = len(glt.values[trt])
-            if exp != got:
-                raise InvalidFile(
-                    f'{oq.inputs["gsim_logic_tree"]}: expected {exp} gsims '
-                    f'got {got} for {trt=}')
-
-    # sanity check: the gids must be consistent
-    unique_trt_smrs, _ = get_unique_inverse(dstore['trt_smrs'][:])
-    default_gids = dic['Default'].get_gids(unique_trt_smrs)
-    for label in list(dic)[1:]:
-        gids = dic[label].get_gids(unique_trt_smrs)
-        numpy.testing.assert_equal(gids, default_gids)
-    return dic
-
-
-# used in event_based
-def read_cmaker(dstore, trt_smr):
-    """
-    :param dstore: a DataStore-like object
-    :returns: a ContextMaker instance
-    """
-    oq = dstore['oqparam']
-    full_lt = dstore['full_lt']
-    trts = list(full_lt.gsim_lt.values)
-    trt = trts[trt_smr // len(full_lt.sm_rlzs)]
-    rlzs_by_gsim = full_lt._rlzs_by_gsim(trt_smr)
-    return ContextMaker(trt, rlzs_by_gsim, oq)
 
 
 def get_src_mutex(srcs):

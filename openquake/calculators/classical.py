@@ -35,19 +35,19 @@ from openquake.hazardlib.source_group import (
     read_csm, read_src_group, get_allargs)
 from openquake.hazardlib.source_reader import (
     prepare_bset_values, modified_groups)
-from openquake.hazardlib.rmap_maker import read_unc_ts_sets
+from openquake.hazardlib.cmakers import (
+    build_cmakers, read_full_lt_by_label, read_unc_ts_sets)
 from openquake.hazardlib.lt import (
     get_bset_value, GEOMETRY_PRESERVING)
 from openquake.hazardlib.rmap_maker import (
-    build_cmakers, read_full_lt_by_label, make_results, mag_support,
-    VARIANT_DT)
+    make_results, mag_support, VARIANT_DT)
 from openquake.hazardlib.calc.filters import FilteredAway
 from openquake.hazardlib.calc import hazard_curve
 from openquake.hazardlib.calc import disagg
 from openquake.hazardlib.calc.mean_rates import to_probs
+from openquake.hazardlib.hazard_maps import check_hmaps
 from openquake.hazardlib.map_array import (
-    RateMap, MapArray, rates_dt, check_hmaps, to_rates)
-from openquake.commonlib import calc
+    RateMap, MapArray, rates_dt, to_rates, make_hmaps)
 from openquake.calculators import base, getters, preclassical, views
 
 get_weight = operator.attrgetter('weight')
@@ -676,7 +676,7 @@ def fast_mean(pgetter, monitor=parallel.Monitor()):
     pmap_by_kind = {'hcurves-stats': [hcurves]}
     if pgetter.poes:
         # computing the hmaps is very fast too
-        pmap_by_kind['hmaps-stats'] = calc.make_hmaps(
+        pmap_by_kind['hmaps-stats'] = make_hmaps(
             pmap_by_kind['hcurves-stats'], pgetter.imtls, pgetter.poes)
     if pgetter.R == 1:
         # Individual outputs are always created for a single realization,
@@ -759,10 +759,10 @@ def postclassical(pgetter, hstats, individual_rlzs, amplifier, monitor):
                     pmap_by_kind['hcurves-stats'][s].array[idx] = arr
 
     if poes and (R == 1 or individual_rlzs):
-        pmap_by_kind['hmaps-rlzs'] = calc.make_hmaps(
+        pmap_by_kind['hmaps-rlzs'] = make_hmaps(
             pmap_by_kind['hcurves-rlzs'], imtls, poes)
     if poes and hstats:
-        pmap_by_kind['hmaps-stats'] = calc.make_hmaps(
+        pmap_by_kind['hmaps-stats'] = make_hmaps(
             pmap_by_kind['hcurves-stats'], imtls, poes)
     return pmap_by_kind
 
@@ -1059,7 +1059,7 @@ class ClassicalCalculator(base.HazardCalculator):
         without the variant sources optimization in the 'separate' field,
         see contexts.py. The 'exact' field is set to the estimated contexts
         of the gridded point sources without gridding, if any (see
-        contexts._count_nogrid); otherwise, if collapse_precision or
+        point_contexts._count_nogrid); otherwise, if collapse_precision or
         ps_grid_spacing is set and there is no estimate in the 'exact'
         field, it is set to the contexts before collapse_precision,
         counted for all source types.

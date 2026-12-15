@@ -27,7 +27,7 @@ import numpy
 from openquake.baselib import hdf5, general, InvalidFile
 from openquake.hazardlib import (
     geo, site, nrml, sourceconverter, gsim_lt, logictree, contexts, valid,
-    rmap_maker)
+    cmakers)
 from openquake.hazardlib.source.rupture import (
     EBRupture, get_ruptures_aw, get_ebr)
 from openquake.hazardlib.calc.filters import IntegrationDistance
@@ -324,7 +324,7 @@ class Input(object):
                     ebr.n_occ = ngmfs * num_rlzs
                     ebr.trt_smrs = (ebr.trt_smr,)
         trt_smrs = [group[0].trt_smrs for group in groups]
-        return groups, rmap_maker.get_cmakers(trt_smrs, self.full_lt, self.oq)
+        return groups, cmakers.get_cmakers(trt_smrs, self.full_lt, self.oq)
 
     @property
     def cmaker(self):

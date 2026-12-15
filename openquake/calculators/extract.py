@@ -36,12 +36,14 @@ from openquake.baselib.hdf5 import ArrayWrapper
 from openquake.baselib.general import encode, decode
 from openquake.hazardlib import logictree, site, InvalidFile
 from openquake.hazardlib.contexts import ContextMaker
-from openquake.hazardlib.rmap_maker import read_cmakers, read_ctx_by_grp
+from openquake.hazardlib.cmakers import read_cmakers
+from openquake.hazardlib.rmap_maker import read_ctx_by_grp
 from openquake.hazardlib.calc import disagg, stochastic, filters
 from openquake.hazardlib.stats import calc_stats, compute_stats2
 from openquake.hazardlib.source import rupture
 from openquake.risklib.scientific import LOSSTYPE, LOSSID
 from openquake.risklib.asset import tagset
+from openquake.hazardlib.hazard_maps import make_uhs
 from openquake.commonlib import calc, util, oqvalidation, datastore
 from openquake.calculators import base, getters
 
@@ -509,13 +511,13 @@ def extract_uhs(dstore, what):
         dic = {}
         for stat, s in info['stats'].items():
             hmap = dstore['hmaps-stats'][:, s]  # shape (N, M, P)
-            dic[stat] = calc.make_uhs(hmap, info)
+            dic[stat] = make_uhs(hmap, info)
         yield from hazard_items(
             dic, sites, investigation_time=info['investigation_time'])
         return
     for k, v in _items(dstore, 'hmaps', what, info):  # shape (N, M, P)
         if hasattr(v, 'shape') and len(v.shape) == 3:
-            yield k, calc.make_uhs(v, info)
+            yield k, make_uhs(v, info)
         else:
             yield k, v
 
