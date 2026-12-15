@@ -25,11 +25,13 @@ import logging
 import traceback
 import numpy
 import pandas as pd
-from openquake.baselib import config, hdf5, sap
+from openquake.baselib import config, sap
 from openquake.baselib.general import gettemp
 from openquake.calculators.country_impact_report_builder import (
     CountryImpactReportBuilder)
 from openquake.calculators.extract import extract, _get_data
+from openquake.calculators.postrisk.impact_report_status import (
+    GENERATED, SKIPPED, FAILED, SEE_LOG, save_report_status)
 from openquake.calculators.country_impact_report_utils import (
     EventContext, ReportOptions, LOSS_METADATA, get_configured_path,
     get_fatalities_loss_type, points_to_gdf)
@@ -48,11 +50,17 @@ DISCLAIMER_TXT = '''
     ground shaking information from ShakeMap only. Impact assessments are
     subject to changes as more information becomes available.'''
 
+class NoCountryError(RuntimeError):
+    """
+    Raised when no country is close enough to the epicenter
+    """
+
 
 def _get_impact_summary_data(aggrisk_tags, iso3, no_uncertainty, occ_lt):
     # aggrisk_tags is extract(dstore, 'aggrisk_tags'), the same for all the
     # countries; occ_lt is the loss type of the fatalities for the selected
-    # time event
+    # time event. Return the pair (summary_data, reason), where
+    # summary_data is None and reason says why if the report is skipped
     mapping = {
         meta["label"]: occ_lt if loss_type == 'occupants' else loss_type
         for loss_type, meta in LOSS_METADATA.items()
@@ -64,7 +72,7 @@ def _get_impact_summary_data(aggrisk_tags, iso3, no_uncertainty, occ_lt):
     if rows.empty:
         logging.info(
             f"No losses estimated for country {iso3}. Skipping report")
-        return None
+        return None, 'No losses estimated'
     loss_threshold = 1
     has_fatality = rows.loc[
         rows['loss_type'] == mapping['Fatalities'], 'lossmea'
@@ -73,7 +81,9 @@ def _get_impact_summary_data(aggrisk_tags, iso3, no_uncertainty, occ_lt):
             and not has_fatality):
         logging.info(f"Estimated losses for country {iso3} are negligible"
                      f" (all lossmea < {loss_threshold}). Skipping report.")
-        return None
+        return None, (
+            'Estimated fatalities, homeless and destroyed buildings'
+            f' all below {loss_threshold}')
     summary_data = {}
     for label, lt in mapping.items():
         matching_rows = rows.loc[rows['loss_type'] == lt]
@@ -92,7 +102,7 @@ def _get_impact_summary_data(aggrisk_tags, iso3, no_uncertainty, occ_lt):
             # Display the range
             summary_data[label] = f"{q05} - {q95}"
         summary_data[f"{label}_exposed"] = str(exposed_val)
-    return summary_data
+    return summary_data, None
 
 
 def make_report_for_country(
@@ -255,11 +265,16 @@ def _build_report_contexts(dstore, oqparam, calc_id, threshold_deg):
     time_of_calc = job.start_time.strftime('%Y-%m-%d %H:%M:%S') + ' UTC'
 
     threshold_deg = _get_threshold_deg(threshold_deg, mag)
-    # close countries are ordered by ascending distance
-    iso3_codes = get_close_countries(lon, lat, buffer_radius=threshold_deg)
+    # close countries are ordered by ascending distance; the disputed
+    # areas of the boundaries file have numeric codes and are discarded
+    iso3_codes = [
+        code for code in get_close_countries(
+            lon, lat, buffer_radius=threshold_deg)
+        if len(code) == 3 and code.isalpha()]
     if not iso3_codes:
-        raise RuntimeError(
-            "No country within {threshold_deg} from the hypocenter")
+        raise NoCountryError(
+            f"no country is within {threshold_deg} degrees"
+            " from the epicenter")
 
     event_ctx = EventContext(
         name=event_name, date=event_date, hypocenter=(lon, lat),
@@ -278,21 +293,36 @@ def _log_report_error(message):
     logging.error("%s\n%s", message, traceback.format_exc())
 
 
-def _add_report_warning(dstore, message):
-    # Add a report warning to the datastore
+def _save_report_status(dstore, statuses):
+    # Save the outcome of the report generation in the datastore, so that
+    # the WebUI, the API and the notification email can show it
     try:
-        warnings = []
-        if 'warnings' in dstore:
-            warnings = [
-                item.decode('utf8') if isinstance(item, bytes) else str(item)
-                for item in dstore['warnings'][:]
-            ]
-        dstore['warnings'] = hdf5.array_of_vstr(warnings + [message])
+        save_report_status(dstore, statuses)
     except Exception:
         logging.error(
-            "Could not save the report warning in the datastore",
+            "Could not save the report status in the datastore",
             exc_info=True,
         )
+
+
+def _make_country_report(iso3, dstore, oqparam, adm_level, ctx, cache):
+    # Make the report for a single country and return the pair
+    # (status, reason); ctx is the tuple returned by _build_report_contexts
+    # and cache holds the inputs shared by all the countries
+    event_ctx, report_opts, losses_df, _iso3_codes, time_of_calc = ctx
+    if 'aggrisk_tags' not in cache:
+        cache['aggrisk_tags'] = extract(dstore, 'aggrisk_tags')
+    summary_data, reason = _get_impact_summary_data(
+        cache['aggrisk_tags'], iso3, report_opts.no_uncertainty,
+        get_fatalities_loss_type(oqparam))
+    if summary_data is None:
+        return SKIPPED, reason
+    if 'points_gdf' not in cache:
+        cache['points_gdf'] = points_to_gdf(losses_df, crs='EPSG:4326')
+    make_report_for_country(
+        iso3, adm_level, event_ctx, report_opts, losses_df, summary_data,
+        dstore, time_of_calc, oqparam, cache['points_gdf'])
+    return GENERATED, ''
 
 
 def _generate_reports(dstore, adm_level, threshold_deg, calc_id):
@@ -305,45 +335,34 @@ def _generate_reports(dstore, adm_level, threshold_deg, calc_id):
         dstore.export_dir = (
             config.directory.custom_tmp or tempfile.gettempdir())
         oqparam = dstore['oqparam']
-        event_ctx, report_opts, losses_df, iso3_codes, time_of_calc = (
-            _build_report_contexts(
-                dstore, oqparam, calc_id, threshold_deg))
+        ctx = _build_report_contexts(dstore, oqparam, calc_id, threshold_deg)
+    except NoCountryError as exc:
+        logging.info(f"No country impact report generated: {exc}")
+        _save_report_status(dstore, [(
+            '', SKIPPED,
+            f"No country impact report was generated, because {exc}")])
+        return
     except Exception:
         _log_report_error("Error while preparing country impact reports")
-        _add_report_warning(
-            dstore,
-            "Country impact report generation failed during preparation. "
-            "See the job log for details.")
+        _save_report_status(dstore, [(
+            '', FAILED,
+            "Country impact report generation failed during preparation"
+            f" ({SEE_LOG})")])
         return
 
-    points_gdf = aggrisk_tags = None
-    failed_countries = []
-    occ_lt = get_fatalities_loss_type(oqparam)
+    statuses = []  # triples (iso3, status, reason)
+    cache = {}  # inputs shared by all the countries
+    iso3_codes = ctx[3]  # ordered by ascending distance
     for iso3 in iso3_codes:
         try:
-            if aggrisk_tags is None:  # the same for all the countries
-                aggrisk_tags = extract(dstore, 'aggrisk_tags')
-            summary_data = _get_impact_summary_data(
-                aggrisk_tags, iso3, report_opts.no_uncertainty, occ_lt)
-            if summary_data is not None:
-                if points_gdf is None:
-                    points_gdf = points_to_gdf(
-                        losses_df, crs='EPSG:4326')
-                make_report_for_country(
-                    iso3, adm_level, event_ctx, report_opts,
-                    losses_df, summary_data, dstore, time_of_calc, oqparam,
-                    points_gdf)
+            status, reason = _make_country_report(
+                iso3, dstore, oqparam, adm_level, ctx, cache)
         except Exception:
             _log_report_error(
                 f"Error while generating impact report for {iso3}")
-            failed_countries.append(iso3)
-
-    if failed_countries:
-        countries = ', '.join(failed_countries)
-        _add_report_warning(
-            dstore,
-            "Country impact report generation failed for: "
-            f"{countries}. See the job log for details.")
+            status, reason = FAILED, ''
+        statuses.append((iso3, status, reason))
+    _save_report_status(dstore, statuses)
 
 
 def main(dstore, adm_level=1, threshold_deg=None):

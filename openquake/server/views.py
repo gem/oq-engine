@@ -67,6 +67,9 @@ from openquake.calculators.extract import extract as _extract
 from openquake.risklib.scientific import TIME_EVENTS, TIME_LOSSES
 from openquake.calculators.postproc.compute_rtgm import notification_dtype
 from openquake.calculators.postproc.plots import plot_shakemap, plot_rupture
+from openquake.calculators.postrisk.impact_report_status import (
+    SKIPPED, FAILED, read_report_status, relevant_report_status,
+    format_report_status)
 from openquake.engine import __version__ as oqversion
 from openquake.engine import engine
 from openquake.engine.aelo import (
@@ -1224,6 +1227,10 @@ def build_impact_resources(request, calc_id, dstore):
         'exposure_by_mmi': None,
         'exposure_by_lse': {},
         'country_reports': {},
+        # outcome of the report generation for each country, explaining
+        # why a report is missing; None if the reports were not requested
+        # or were made by an older engine
+        'country_report_status': available['country_report_status'],
     }
     if available['assets']:
         outputs['assets'] = dict(png=_impact_output_url(
@@ -2059,10 +2066,22 @@ def determine_precision(weights):
 
 
 def get_impact_warnings(ds):
-    warnings = None
-    if 'warnings' in ds:
-        warnings = '\n'.join(s.decode('utf8') for s in ds['warnings'])
-    return warnings
+    warnings = []
+    if 'warnings' in ds:  # report failures stored by older engines
+        warnings.extend(s.decode('utf8') for s in ds['warnings'])
+    warnings.extend(format_report_status(read_report_status(ds), FAILED))
+    return '\n'.join(warnings) or None
+
+
+def get_impact_report_notes(ds):
+    """
+    :returns: the lines explaining why no country impact report was
+        generated, apart from the failures (which are warnings)
+    """
+    if not ds['oqparam'].make_impact_reports:
+        return ['Country impact reports were not requested']
+    statuses = relevant_report_status(read_report_status(ds))
+    return format_report_status(statuses, SKIPPED)
 
 
 def format_oqparam(oqparam, model_used=None):
@@ -2187,6 +2206,7 @@ def web_engine_get_outputs_impact(request, calc_id):
                 else None)
         impact_resources = build_impact_resources(request, calc_id, ds)
         warnings = get_impact_warnings(ds)
+        report_notes = get_impact_report_notes(ds)
     size_mb = '?' if job.size_mb is None else '%.2f' % job.size_mb
     if local_timestamp_str is not None:
         local_timestamp = datetime.strptime(
@@ -2203,7 +2223,8 @@ def web_engine_get_outputs_impact(request, calc_id):
                        size_mb=size_mb, losses=losses,
                        losses_header=losses_header,
                        weights_precision=weights_precision,
-                       warnings=warnings, impact_resources=impact_resources,
+                       warnings=warnings, report_notes=report_notes,
+                       impact_resources=impact_resources,
                        usgs_id=usgs_id, input_params=input_params)
                   )
 

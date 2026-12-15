@@ -46,6 +46,8 @@ from openquake.hazardlib import valid
 from openquake.hazardlib.shakemap.validate import (
     IMPACT_APPROACHES, IMPACT_IMTS, impact_validate)
 from openquake.calculators.postproc.plots import plot_shakemap, plot_rupture
+from openquake.calculators.postrisk.impact_report_status import (
+    read_report_status)
 from openquake.server.internal_api import (
     ApiError, _pairs, _split, _uri_builder, json_response)
 from openquake.server.papers import base as papers
@@ -421,6 +423,7 @@ def get_impact_resource_data(dstore):
             for peril in ('liquefaction', 'landslide')},
         'country_reports': (list(dstore['impact'])
                             if 'impact' in dstore else []),
+        'country_report_status': read_report_status(dstore),
     }
 
 

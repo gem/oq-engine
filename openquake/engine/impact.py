@@ -23,6 +23,9 @@ import os
 import getpass
 import logging
 from openquake.baselib import sap, config, performance
+from openquake.commonlib import datastore
+from openquake.calculators.postrisk.impact_report_status import (
+    read_report_status, relevant_report_status, format_report_status)
 from openquake.hazardlib.shakemap.parsers import User
 from openquake.hazardlib.shakemap.validate import (
     ImpactParam, IMPACT_FORM_DEFAULTS, IMPACT_IMTS, impact_validate)
@@ -33,11 +36,29 @@ CDIR = os.path.dirname(__file__)  # openquake/engine
 
 def trivial_callback(
         job_id, params, job_owner_email=None, outputs_uri=None, exc=None,
-        email_file_path=None):
+        warnings=None, email_file_path=None):
     if exc:
         logging.error('', exc_info=True)
         sys.exit('There was an error: %s' % exc)
     print('Finished job(s) %d correctly. Params: %s' % (job_id, params))
+    for warning in warnings or []:
+        print(warning)
+
+
+def _get_report_lines(calc_id):
+    # Return the lines describing the outcome of the country impact reports,
+    # to be added to the notification email, or None if there are none
+    try:
+        with datastore.read(calc_id) as ds:
+            lines = format_report_status(
+                relevant_report_status(read_report_status(ds)))
+    except Exception:
+        logging.error('Could not read the status of the impact reports',
+                      exc_info=True)
+        return None
+    if not lines:
+        return None
+    return [*lines, '']
 
 
 def main_web(allparams, jobctxs,
@@ -54,6 +75,7 @@ def main_web(allparams, jobctxs,
                      outputs_uri, exc=exc, email_file_path=email_file_path)
         else:  # success
             callback(job.calc_id, params, job_owner_email, outputs_uri,
+                     warnings=_get_report_lines(job.calc_id),
                      email_file_path=email_file_path)
 
 
