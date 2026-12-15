@@ -1,3 +1,9 @@
+  [Christopher Brooks]
+  * In AELO mode raise a hard error if specifying reference site
+    conditions in addition to `site_model_file` given it contains
+    per-site parameters that must be used for specified AELO site
+    using a nearest neighbour approach.
+
   [Michele Simionato]
   * Account for sampling uncertainty when choosing pointsource_distance
     in the calibration of gridded point sources
