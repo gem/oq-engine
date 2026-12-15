@@ -18,14 +18,18 @@
 
 import copy
 import math
-import logging
-import warnings
 import numpy
 import pandas
 import numba
 from openquake.baselib.general import cached_property, humansize
 from openquake.baselib.performance import compile
-from openquake.hazardlib.tom import get_pnes
+from openquake.hazardlib.tom import get_pnes, PoissonTOM
+from openquake.hazardlib.collapse import collapse_ctx
+from openquake.hazardlib.gsim_computer import gen_poes
+from openquake.hazardlib.hazard_maps import (
+    EPSILON as EPSILON, compute_hazard_maps, compute_hmaps as compute_hmaps,
+    get_mean_curve as get_mean_curve, check_hmaps as check_hmaps,
+    get_lvl as get_lvl, get_poe_from_mean_curve as get_poe_from_mean_curve)
 
 U16 = numpy.uint16
 U32 = numpy.uint32
@@ -65,157 +69,99 @@ def gen_chunks(sids, num_chunks):
                     yield i, ok
 
 
-def get_mean_curve(dstore, imt, site_id=0):
+def size(imtls):
     """
-    Extract the mean hazard curve from the datastore for the first site.
+    :returns: size of the dictionary of arrays imtls
     """
-    if 'hcurves-stats' in dstore:  # shape (N, S, M, L1)
-        arr = dstore.sel('hcurves-stats', stat='mean', imt=imt)
-    else:  # there is only 1 realization
-        arr = dstore.sel('hcurves-rlzs', rlz_id=0, imt=imt)
-    return arr[site_id, 0, 0]
+    imls = imtls[next(iter(imtls))]
+    return len(imls) * len(imtls)
 
 
-def get_poe_from_mean_curve(dstore, imt, iml, site_id=0):
+def make_hmaps(pmaps, imtls, poes):
     """
-    Extract the poe corresponding to the given iml by looking at the mean
-    curve for the given imt. `iml` can also be an array.
+    Compute the hazard maps associated to the passed probability maps.
+
+    :param pmaps: a list of Pmaps of shape (N, M, L1)
+    :param imtls: DictArray with M intensity measure types
+    :param poes: P PoEs where to compute the maps
+    :returns: a list of Pmaps with size (N, M, P)
     """
-    imls = dstore['oqparam'].imtls[imt]
-    mean_curve = get_mean_curve(dstore, imt, site_id)
-    return numpy.interp(imls, mean_curve)[iml]
+    M, P = len(imtls), len(poes)
+    hmaps = []
+    for pmap in pmaps:
+        hmap = MapArray(pmaps[0].sids, M, P).fill(0)
+        compute_hmaps(pmap.array, imtls, poes, out=hmap.array)
+        hmaps.append(hmap)
+    return hmaps
 
 
-# ######################### hazard maps ################################### #
-
-# cutoff value for the poe
-EPSILON = 1E-30
-
-
-def compute_hazard_maps(curves, imls, poes):
+def get_pmap(cmaker, ctx, tom=None, rup_mutex={}):
     """
-    Given a set of hazard curve poes, interpolate hazard maps at the specified
-    ``poes``.
-
-    :param curves:
-        Array of floats of shape N x L. Each row represents a curve, where the
-        values in the row are the PoEs (Probabilities of Exceedance)
-        corresponding to the ``imls``.
-        Each curve corresponds to a geographical location.
-    :param imls:
-        Intensity Measure Levels associated with these hazard ``curves``. Type
-        should be an array-like of floats.
-    :param poes:
-        Value(s) on which to interpolate a hazard map from the input
-        ``curves``.
-    :returns:
-        An array of shape N x P, where N is the number of curves and P the
-        number of poes.
+    :param ctx: a context array
+    :param tom: temporal occurrence model (default PoissonTom)
+    :param rup_mutex: dictionary of weights (default empty)
+    :returns: a MapArray
     """
-    P = len(poes)
-    N, L = curves.shape  # number of levels
-    if L != len(imls):
-        raise ValueError('The curves have %d levels, %d were passed' %
-                         (L, len(imls)))
-
-    log_poes = numpy.log(poes)
-    hmap = numpy.zeros((N, P))
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        # avoid RuntimeWarning: divide by zero for zero levels
-        imls = numpy.log(numpy.array(imls[::-1]))
-    for n, curve in enumerate(curves):
-        # the hazard curve, having replaced the too small poes with EPSILON
-        log_curve = numpy.log([max(poe, EPSILON) for poe in curve[::-1]])
-        for p, log_poe in enumerate(log_poes):
-            if log_poe > log_curve[-1]:
-                # special case when the interpolation poe is bigger than the
-                # maximum, i.e the iml must be smaller than the minimum;
-                # extrapolate the iml to zero as per
-                # https://bugs.launchpad.net/oq-engine/+bug/1292093;
-                # then the hmap goes automatically to zero
-                pass
-            else:
-                # exp-log interpolation, to reduce numerical errors
-                # see https://bugs.launchpad.net/oq-engine/+bug/1252770
-                hmap[n, p] = numpy.exp(numpy.interp(log_poe, log_curve, imls))
-    return hmap
+    rup_indep = not rup_mutex
+    sids = numpy.unique(ctx.sids)
+    pmap = MapArray(
+        sids, size(cmaker.imtls), len(cmaker.gsims)).fill(rup_indep)
+    cmaker.tom = tom or PoissonTOM(cmaker.investigation_time)
+    pmap.update(cmaker, ctx, rup_mutex)
+    return ~pmap if rup_indep else pmap
 
 
-def compute_hmaps(curvesNML, imtls, poes):
+def get_rmap(cmaker, ctx, tom=None):
     """
-    :param curvesNML: an array of shape (N, M, L1)
-    :param imlts: a DictArray with M keys
-    :param poes: a sequence of P poes
-    :returns: array of shape (N, M, P) with the hazard maps
+    :param ctx: a context array
+    :param tom: temporal occurrence model (default PoissonTom)
+    :returns: a MapArray of rates of shape (N, L, G)
+
+    NB: the rates are accumulated directly, without converting
+    probabilities into rates
     """
-    N = len(curvesNML)
-    M = len(imtls)
-    P = len(poes)
-    assert M == len(imtls)
-    iml3 = numpy.zeros((N, M, P))
-    for m, imls in enumerate(imtls.values()):
-        curves = curvesNML[:, m]
-        iml3[:, m] = compute_hazard_maps(curves, imls, poes)
-    return iml3
+    sids = numpy.unique(ctx.sids)
+    rmap = MapArray(sids, size(cmaker.imtls), len(cmaker.gsims),
+                    rates=True)
+    rmap.fill(0)
+    cmaker.tom = tom or PoissonTOM(cmaker.investigation_time)
+    rmap.update(cmaker, ctx)
+    return rmap
 
 
-def check_hmaps(hcurves, imtls, poes):
-    """
-    :param hcurves: hazard curves of shape (N, M, L1)
-    :param imtls: a dictionary imt -> imls
-    :param poes: a list of poes
-    :param poes: P poes
-    """
-    N, M, _L1 = hcurves.shape
-    assert M == len(imtls), (M, len(imtls))
-    all_poes = []
-    for poe in poes:
-        all_poes.extend([poe, poe * .99])
-    for m, (imt, imls) in enumerate(imtls.items()):
-        hmaps = compute_hazard_maps(hcurves[:, m], imls, all_poes)  # (N, 2*P)
-        for p, poe in enumerate(poes):
-            zeros = []
-            lows = []
-            for sid in range(N):
-                iml = hmaps[sid, p*2]
-                iml99 = hmaps[sid, p*2+1]
-                if iml + iml99 == 0:  # zero curve
-                    zeros.append(sid)
-                    continue
-                rel_err = abs(iml - iml99) / abs(iml + iml99)
-                if  rel_err > .05:
-                    lows.append(sid)
-            if zeros:
-                logging.warning(
-                    f'There are {imt} zero-curves for sids=%s, {poe=}', zeros)
-            elif lows:
-                logging.warning(
-                    f'The {imt} hazard curve for sids=%s cannot '
-                    f'be inverted reliably around {poe=}', lows)
+def _gsim_groups(cmaker):
+    # group the gsims requiring the same rupture parameters and
+    # distances; returns a list of triples (gidxs, rparams, dparams)
+    groups = {}
+    for g, gsim in enumerate(cmaker.gsims):
+        key = (frozenset(gsim.REQUIRES_RUPTURE_PARAMETERS),
+               frozenset(gsim.REQUIRES_DISTANCES))
+        groups.setdefault(key, []).append(g)
+    return [(gidxs, key[0], key[1]) for key, gidxs in groups.items()]
 
 
-# not used right now
-def get_lvl(hcurve, imls, poe):
-    """
-    :param hcurve: a hazard curve, i.e. array of L1 PoEs
-    :param imls: L1 intensity measure levels
-    :returns: index of the intensity measure level associated to the poe
+def _update_by_group(pmap, cmaker, ctx, groups):
+    # collapse the contexts once per group of gsims, using only the
+    # parameters required by the group, so that the groups requiring
+    # fewer parameters collapse more; then the poes of each group are
+    # computed in a vectorized way and update the columns of the group
+    G = len(cmaker.gsims)
+    after0 = cmaker.cfactor[0]  # incremented by gen_poes for each group
+    after = 0.  # average number of contexts per gsim after collapsing
+    for gidxs, rparams, dparams in groups:
+        cctx = collapse_ctx(ctx, rparams, dparams, cmaker.collapse_precision)
+        after += len(cctx) * len(gidxs) / G
+        cm = copy.copy(cmaker)
+        cm.gsims = [cmaker.gsims[g] for g in gidxs]
+        for poes, _mea, _sig, _tau, ctxt in gen_poes(cm, cctx, F32):
+            with cmaker.upd_mon:
+                for k, g in enumerate(gidxs):
+                    pmap.update_indep(poes[:, :, k:k+1], ctxt,
+                                      cmaker.tom.time_span,
+                                      gslc=slice(g, g+1))
+    cmaker.cfactor[0] = after0 + after
+    cmaker.cfactor[1] += len(ctx) - after  # removed by collapsing
 
-    >>> imls = numpy.array([.1, .2, .3, .4])
-    >>> hcurve = numpy.array([1., .99, .90, .8])
-    >>> int(get_lvl(hcurve, imls, 1))
-    0
-    >>> int(get_lvl(hcurve, imls, .99))
-    1
-    >>> int(get_lvl(hcurve, imls, .91))
-    2
-    >>> int(get_lvl(hcurve, imls, .8))
-    3
-    """
-    [[iml]] = compute_hazard_maps(hcurve.reshape(1, -1), imls, [poe])
-    iml -= 1E-10  # small buffer
-    return numpy.searchsorted(imls, iml)
 
 # ############################# probability maps ##############################
 
@@ -451,6 +397,32 @@ class MapArray(object):
         G = self.array.shape[2]
         arr = self.to_rates().to_array(numpy.arange(G))
         return pandas.DataFrame({name: arr[name] for name in arr.dtype.names})
+
+    def update(self, cmaker, ctx, rup_mutex=None):
+        """
+        :param cmaker: context maker supplying GSIMs and occurrence model
+        :param ctx: a context array
+        :param rup_mutex: dictionary (src_id, rup_id) -> weight
+        """
+        if cmaker.collapse_precision and not rup_mutex and not cmaker.cluster:
+            groups = _gsim_groups(cmaker)
+            if len(groups) > 1:
+                _update_by_group(self, cmaker, ctx, groups)
+                return
+        # Independent ruptures accept float32 PoEs: parametric arithmetic uses
+        # float64 rates, and nonparametric PoEs are converted before get_pnes.
+        dtype = F64 if rup_mutex or cmaker.cluster else F32
+        for poes, _mea, _sig, _tau, ctxt in gen_poes(cmaker, ctx, dtype):
+            # ctxt contains an unique magnitude
+            if rup_mutex:
+                self.update_mutex(poes, ctxt, cmaker.tom.time_span, rup_mutex)
+            elif cmaker.cluster:
+                # in classical/case_35
+                for poe, sidx in zip(poes, self.sidx[ctxt.sids]):
+                    self.array[sidx] *= 1. - poe
+            else:
+                with cmaker.upd_mon:
+                    self.update_indep(poes, ctxt, cmaker.tom.time_span)
 
     def update_indep(self, poes, ctxt, itime, rates=None, gslc=slice(None)):
         """

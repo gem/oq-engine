@@ -17,39 +17,39 @@
 # along with OpenQuake.  If not, see <http://www.gnu.org/licenses/>.
 
 import copy
-import time
 import warnings
 import operator
 import numpy
-import shapely
 from scipy.interpolate import interp1d
 
 from openquake.baselib import config
 from openquake.baselib.general import (
-    DictArray, RecordBuilder, gen_slices, block_splitter,
+    DictArray, RecordBuilder, block_splitter,
     getsizeof)
 from openquake.baselib.performance import Monitor, split_array
 from openquake.hazardlib import valid, imt as imt_module
 from openquake.hazardlib.const import IMC, StdDev, KNOWN_DISTANCES
 from openquake.hazardlib import imc_conversion
-from openquake.hazardlib.tom import NegativeBinomialTOM, PoissonTOM
 from openquake.hazardlib.stats import ndtr
-from openquake.hazardlib import truncnorm
 from openquake.hazardlib.site import SiteCollection, site_param_dt
 from openquake.hazardlib.calc.filters import (
     SourceFilter, IntegrationDistance, magdepdist,
-    get_dparam, get_distances, getdefault, MINMAG, MAXMAG)
-from openquake.hazardlib.map_array import MapArray
+    get_dparam as get_dparam, get_distances as get_distances,
+    getdefault, MINMAG, MAXMAG)
+from openquake.hazardlib.collapse import collapse_ctx as collapse_ctx
 from openquake.hazardlib.source import rupture
-from openquake.hazardlib.source.simple_fault import mesh_factor
-from openquake.hazardlib.geo import multiline
-from openquake.hazardlib.geo.mesh import Mesh
-from openquake.hazardlib.geo.surface.planar import (
-    project, project_back, get_distances_planar)
-from openquake.hazardlib.gsim.nshmp_2014 import nga_west2_epistemic_adjustment
-from openquake.hazardlib.gsim.backbone import (
-    adjustment_options, run_adjustment)
-from openquake.hazardlib.site_amplification import get_poes_site
+from openquake.hazardlib import source_weight
+from openquake.hazardlib.source_weight import EPS as EPS, PAIR_COST as PAIR_COST
+from openquake.hazardlib.point_contexts import (
+    CLOSEST_KEYS, estimate_nctxs as estimate_nctxs, genctxs_Pp as genctxs_Pp)
+from openquake.hazardlib import gsim_computer, map_array, rupture_contexts
+from openquake.hazardlib.rupture_contexts import (
+    SectionCache as SectionCache, cshm_polygon as cshm_polygon,
+    set_distances as set_distances)
+from openquake.hazardlib.map_array import size as size
+from openquake.hazardlib.gsim_computer import (
+    num_eff_gsims as num_eff_gsims, set_poes as set_poes,
+    zero_weight as zero_weight)
 
 U8 = numpy.uint8
 I32 = numpy.int32
@@ -64,114 +64,12 @@ TWO32 = 2**32
 STD_TYPES = (StdDev.TOTAL, StdDev.INTER_EVENT, StdDev.INTRA_EVENT)
 MEA = 0
 STD = 1
-EPS = 1E-3
 
-#: How many (rupture, site) pairs are as expensive as a single surviving
-#: context, i.e. how much a discarded pair costs with respect to a context
-#: on which the GSIMs are actually evaluated. Determined heuristically
-#: from the @slowtask in oq-risk-tests
-PAIR_COST = 20.
-#: Cost of each additional GSIM of a group sharing a central computation,
-#: relative to an ordinary GSIM: the central computation is done once per
-#: group (see ContextMaker.get_mean_stds), while each GSIM still applies
-#: its adjustments and computes its PoEs. Determined from the times of the
-#: source groups in the mosaic models: with .25 the weights of the groups
-#: become nearly proportional to their times in USA (the CEUS model has 62
-#: GSIMs and 2 central computations) and much more proportional in ALS
-SHARED_COST = .25
-MAX_CTX = 10_000  # max number of rows passed to the GMPEs, see _gen_poes
-# max bytes of the mean_stds of a chunk of contexts (32 bytes per row, GSIM
-# and IMT), which bounds the memory with large logic trees
-MAX_MS_BYTES = 64 * TWO20
-# rows per slice in _gen_chunk_poes: the PoEs of a slice stay in the CPU
-# cache, while the overhead per slice is small (128 or 256 are optimal)
-SLICE_ROWS = 128
 # max number of (expected) contexts held in memory at the same time when
 # collapsing, see _collapse_by_mag; 5 millions gave workers of over 11 GB
 # in the CHN model
 COLLAPSE_PAIRS = 2_000_000
-# REQUIRES_DISTANCES names that mean "give me closest-point coordinates";
-# all three populate both ctx.clon and ctx.clat
-CLOSEST_KEYS = frozenset({'clon', 'clat', 'clon_clat'})
 bymag = operator.attrgetter('mag')
-
-# These coordinates were provided by M Gerstenberger (personal
-# communication, 10 August 2018)
-cshm_polygon = shapely.geometry.Polygon([(171.6, -43.3), (173.2, -43.3),
-                                         (173.2, -43.9), (171.6, -43.9)])
-
-
-def _get(surfaces, param, dparam, mask=slice(None)):
-    arr = numpy.array([dparam[sec.idx, param][mask] for sec in surfaces])
-    return arr  # shape (S, N, ...)
-
-
-def _get_tu(rup, dparam, mask):
-    tor = rup.surface.tor
-    arr = _get(rup.surface.surfaces, 'tuw', dparam, mask)
-    S, N = arr.shape[:2]
-    # keep the flipped values and then reorder the surface indices
-    # arr has shape (S, N, 2, 3) where 2 refer to the flipping
-    tuw = numpy.zeros((S, N, 3), F32)
-    for s in range(S):
-        idx = tor.soidx[s]
-        flip = int(tor.flipped[idx])
-        tuw[s] = arr[idx, :, flip, :]  # shape (N, 3)
-    return multiline.get_tu(tor.shift, tuw)
-
-
-def set_distances(ctx, rup, r_sites, param, dparam, mask, tu):
-    """
-    Set the distance attributes on the context; also manages paired
-    attributes like clon_lat and rx_ry0.
-    """
-    if not dparam:
-        # no multifault
-        dists = get_distances(rup, r_sites, param)
-        if param in ('clon_clat', 'rx_ry0'):
-            p0, p1 = param.split('_')  # paired attributes
-            setattr(ctx, p0, dists[:, 0])
-            setattr(ctx, p1, dists[:, 1])
-        else:
-            setattr(ctx, param, dists)
-    else:
-        # use the MultiLine object
-        u_max = rup.surface.msparam['u_max']
-        if param in ('rx', 'ry0'):
-            tut, uut = tu
-            '''
-            # sanity check with the right parameters t, u
-            t, u = rup.surface.tor.get_tu(r_sites)
-            numpy.testing.assert_allclose(tut, t)
-            numpy.testing.assert_allclose(uut, u)
-            '''
-            if param == 'rx':
-                ctx.rx = tut
-            elif param == 'ry0':
-                neg = uut < 0
-                ctx.ry0[neg] = numpy.abs(uut[neg])
-                big = uut > u_max
-                ctx.ry0[big] = uut[big] - u_max
-        elif param == 'rjb':
-            rjbs = _get(rup.surface.surfaces, 'rjb', dparam, mask)
-            ctx['rjb'] = numpy.min(rjbs, axis=0)
-            '''
-            # sanity check with the right rjb
-            rjb = rup.surface.get_joyner_boore_distance(r_sites)
-            numpy.testing.assert_allclose(ctx.rjb, rjb)
-            '''
-        elif param == 'clon_clat':
-            coos = _get(rup.surface.surfaces, 'clon_clat', dparam, mask)
-            # shape (numsections, numsites, 3)
-            m = Mesh(coos[:, :, 0], coos[:, :, 1]).get_closest_points(r_sites)
-            # shape (numsites, 3)
-            ctx['clon'] = m.lons
-            ctx['clat'] = m.lats
-        elif param in ('rtor', 'x_l'):
-            # PFD metrics are not in msparam: use the surface methods, which
-            # for a MultiSurface implement the 'segments' semantics
-            setattr(ctx, param, get_distances(rup, r_sites, param))
-
 
 def concat(ctxs):
     """
@@ -189,14 +87,6 @@ def concat(ctxs):
     else:
         out = numpy.concatenate(ctxs).view(numpy.recarray)
     return out
-
-
-def size(imtls):
-    """
-    :returns: size of the dictionary of arrays imtls
-    """
-    imls = imtls[next(iter(imtls))]
-    return len(imls) * len(imtls)
 
 
 def trivial(ctx, name):
@@ -289,473 +179,6 @@ def simple_cmaker(gsims, imts, **params):
     return ContextMaker('*', gsims, dic)
 
 
-# estimate of the contexts that the point sources underlying a gridded
-# source would generate without gridding and without the pointsource
-# distance approximation: for each magnitude, nphc contexts for each site
-# within the magnitude distance, being nphc the number of nodal planes
-# times the number of hypocenters; the distances are approximated with the
-# distances `cdist` from the location of the gridded source
-def _count_nogrid(src, cdist, magdist):
-    cdist = numpy.sort(cdist)
-    nctxs = 0
-    for psrc in getattr(src, 'pointsources', [src]):
-        mdists = [magdist[mag] for mag, _rate in
-                  psrc.get_annual_occurrence_rates() if mag in magdist]
-        nctxs += psrc.count_num_nphc() * numpy.searchsorted(
-            cdist, mdists, 'right').sum()
-    return nctxs
-
-
-# generator of tuples (ks, rup_index, mag, magdist, planars, sites), being
-# ks the indices of the pointsource distances (sorted) for which the
-# planars must be used; called first in preclassical with a reduced sitecol
-# and then in classical with a single distance; in the calibration of the
-# pointsource_distance (see autogrid) the contexts for several distances
-# are built at once, sharing the planars and the contexts
-def _sextets(cmaker, src, sitecol, psdists):
-    magdist = {mag: cmaker.maximum_distance(mag)
-               for mag, _rate in src.get_annual_occurrence_rates()}
-    # cmaker.maximum_distance(mag) can be 0 if outside the mag range, and
-    # it is 0 for all the magnitudes if the source has no magnitude inside
-    # the range, which can happen since for the sources modified by the
-    # uncertainties the magnitude filtering is performed in the classical
-    # workers and not in the preclassical (see filter_mag)
-    valid = {mag: dist for mag, dist in magdist.items() if dist > 0}
-    if not valid:  # the source is irrelevant, no site is in range
-        return
-    maxmag = max(valid)
-    maxdist = valid[maxmag]
-    cdist = sitecol.get_cdist(src.location)
-    # Reuse the rupture radii while handling this source; get_psdist is
-    # called once per rupture and recomputing the whole vector is expensive.
-    radii = src._get_rupture_projection_radii()
-    mask = cdist <= maxdist + src.max_radius(maxdist, radii)
-    sites = sitecol.filter(mask)
-    if sites is None:
-        return
-    if getattr(src, 'count_nogrid', False):  # see classical.store_grid
-        cmaker.cfactor[4] += _count_nogrid(src, cdist[mask], valid)
-
-    ks = tuple(range(len(psdists)))
-    # splitting by magnitude
-    if src.count_num_nphc() == 1:
-        yield from _sextets_single(cmaker, src, magdist, ks, sites)
-    else:
-        yield from _sextets_multi(cmaker, src, magdist, ks, sites,
-                                  cdist[mask], psdists, radii)
-
-
-# sextets for the sources with one rupture per magnitude, i.e. a single
-# nodal plane and hypocenter, the same for all the distances; if
-# batch_point_sources is set, all the magnitudes are yielded at once
-def _sextets_single(cmaker, src, magdist, ks, sites):
-    minmag = cmaker.maximum_distance.x[0]
-    maxmag = cmaker.maximum_distance.x[-1]
-    with cmaker.ir_mon:
-        # building planar geometries
-        planardict = src.get_planar(cmaker.shift_hypo)
-    if (getattr(cmaker, 'batch_point_sources', False) and
-            not cmaker.fewsites):
-        items = [(mag, pla[0]) for mag, pla in planardict.items()
-                 if minmag <= mag <= maxmag]
-        if items:
-            mags = numpy.array([mag for mag, _pla in items])
-            mdists = numpy.array([magdist[mag] for mag in mags])
-            planars = numpy.concatenate(
-                [pla for _mag, pla in items]).view(numpy.recarray)
-            yield ks, 0, mags, mdists, [planars], sites
-        return
-    for m, (mag, pla) in enumerate(planardict.items()):
-        if minmag <= mag <= maxmag:
-            yield ks, m, mag, magdist[mag], pla, sites
-
-
-# sextets for the sources with several nodal planes/hypocenters (including
-# the collapsed point sources): for each magnitude the sites far from the
-# source use the mean rupture, while the close sites use all the ruptures;
-# cd are the distances of the sites from the location of the source
-def _sextets_multi(cmaker, src, magdist, ks, sites, cd, psdists, radii):
-    minmag = cmaker.maximum_distance.x[0]
-    maxmag = cmaker.maximum_distance.x[-1]
-    # NB: the planar geometries are built only for the sources with close
-    # sites; for the collapsed point sources they are built for all the
-    # underlying point sources, so they are expensive and they are needed
-    # only if some site is within the pointsource distance (in alaska
-    # building them upfront was taking 1/3 of the total runtime)
-    planardict = None
-    means = src.get_planar(iruptures=True)
-    for m, (mag, meanpla) in enumerate(means.items()):
-        if mag > maxmag or mag < minmag:
-            continue
-        mdist = magdist[mag]
-        # far sites use the mean rupture,
-        # close sites use all the nodal planes/hypocenters
-        # NB: having a good psdist is essential for performance!
-        psdist = numpy.array([src.get_psdist(m, mag, psd, magdist, radii)
-                              for psd in psdists])
-        # a site of band i, i.e. psdist[i-1] < cd <= psdist[i], is far
-        # for the distances before i and close for the others
-        bands = numpy.searchsorted(psdist, cd)
-        if (bands < len(ks)).any():  # some site is close
-            if planardict is None:
-                with cmaker.ir_mon:
-                    # building planar geometries
-                    planardict = src.get_planar(cmaker.shift_hypo)
-            allpla = planardict[mag]
-        if cmaker.fewsites:
-            # all the sites are far for the distances without close sites
-            nfar = bands.min()
-            if nfar:  # common for small mag
-                yield ks[:nfar], m, mag, mdist, meanpla, sites
-            if nfar < len(ks):  # something is close
-                yield ks[nfar:], m, mag, mdist, allpla, sites
-            continue
-        for i in range(1, len(ks) + 1):
-            far = sites.filter(bands == i)
-            if far is not None:
-                yield ks[:i], m, mag, mdist, meanpla, far
-        for i in range(len(ks)):
-            close = sites.filter(bands == i)
-            if close is not None:
-                yield ks[i:], m, mag, mdist, allpla, close
-
-
-def collapse_ctx(ctx, rparams, dparams, prec):
-    """
-    Merge rows for the same site with matching rupture parameters and
-    binned distances. Round dip, strike, rake and width to one decimal
-    place for matching; compare other rupture parameters exactly,
-    considering NaN equal to NaN. Sum occurrence rates and average
-    distances with those rates as weights. Nonpoissonian contexts are
-    unchanged.
-
-    :param ctx: context recarray with sids and occurrence_rate fields
-    :param rparams: rupture parameter names; dip, strike, rake and width
-                   are rounded, other parameters are kept exact
-    :param dparams: distance parameter names; rrup is always included
-    :param prec: positive bin width on sign(d) * log(1 + abs(d))
-    :returns: collapsed recarray, or ctx if no rows are merged
-
-    Parameter names absent from ctx are ignored. Distances are grouped
-    by rounding their transformed values divided by prec.
-
-    The first two rows below share a site, magnitude and distance bin.
-    Their rates sum to 0.04 and their weighted distance is 106.15 km.
-    The third row stays separate because it belongs to another site.
-
-    >>> ctx = numpy.rec.fromarrays(
-    ...     [[0, 0, 1], [6.5] * 3, [106., 106.2, 106.], [.01, .03, .02]],
-    ...     names='sids,mag,rrup,occurrence_rate')
-    >>> out = collapse_ctx(ctx, {'mag'}, {'rrup'}, prec=.01)
-    >>> out.sids.tolist()
-    [0, 1]
-    >>> out.occurrence_rate.round(2).tolist()
-    [0.04, 0.02]
-    >>> out.rrup.round(2).tolist()
-    [106.15, 106.0]
-    """
-    if len(ctx) < 2 or not numpy.isfinite(ctx.occurrence_rate).all():
-        return ctx  # nothing to collapse or nonpoissonian ruptures
-    names = set(ctx.dtype.names)
-    dparams = sorted((set(dparams) | {'rrup'}) & names)
-    cols = _rup_key_cols(ctx, rparams)  # sids and rounded rupture params
-    for par in dparams:
-        d = ctx[par]
-        logd = numpy.sign(d) * numpy.log1p(numpy.abs(d))
-        cols.append(numpy.round(logd / prec).astype(numpy.int64))
-    # For the doctest, column_stack(cols) is [[0., 6.5, 467.],
-    #                                       [0., 6.5, 467.],
-    #                                       [1., 6.5, 467.]]:
-    # Fields: sids, mag (unchanged), rrup (distance bin).
-    # Equal rows are merged.
-    idx, inv = _groups(cols)
-    if len(idx) == len(ctx):
-        return ctx
-    rates = ctx.occurrence_rate
-    tot = numpy.bincount(inv, rates)
-    out = ctx[idx]  # a copy
-    for par in dparams:
-        out[par] = numpy.bincount(inv, rates * ctx[par]) / tot
-    out.occurrence_rate = tot
-    return out
-
-
-def _key_col(values, par):
-    # values of a rupture parameter used as grouping key in collapse_ctx: the
-    # angles are rounded to 0.1 degrees and the width to 0.1 km, since the
-    # widths of the ruptures of a fault differ by mesh noise (5.987 vs 6 km)
-    # and would block the merges; NaN compares unequal to itself, so the
-    # parameters which are not defined (all NaN, e.g. crjb) become a sentinel
-    if par in {'dip', 'strike', 'rake', 'width'}:
-        values = numpy.round(values, 1)
-    if values.dtype.kind == 'f' and numpy.isnan(values).any():
-        values = numpy.where(numpy.isnan(values), -999., values)
-    return values
-
-
-def _rup_key_cols(ctx, rparams):
-    # grouping key of collapse_ctx without the distances: the site IDs and
-    # the rupture parameters, rounded as in _key_col
-    names = set(ctx.dtype.names)
-    return [ctx['sids'].astype(numpy.int64)] + [
-        _key_col(ctx[par], par) for par in sorted(set(rparams) & names)]
-
-
-def _groups(cols):
-    # group the equal rows of the key columns, as numpy.unique(column_stack(
-    # cols), axis=0, return_index=True, return_inverse=True) does, but about
-    # twice as fast: a stable lexsort and a diff; returns the index of the
-    # first row of each group and the group of each row
-    order = numpy.lexsort(cols[::-1])
-    new = numpy.zeros(len(order), bool)
-    new[:1] = True
-    for col in cols:
-        c = col[order]
-        new[1:] |= c[1:] != c[:-1]
-    inv = numpy.empty(len(order), numpy.int64)
-    inv[order] = numpy.cumsum(new) - 1
-    return order[new], inv
-
-
-# helper used to populate contexts for planar ruptures
-def _get_ctx_planar(cmaker, builder, mag, mrate, magi, planar, sites,
-                    src_id, src_offset, tom):
-    zeroctx = builder.zeros((len(planar), len(sites)))  # shape (N, U)
-    if cmaker.fewsites:
-        offset = src_offset + magi * len(planar)
-        rup_ids = zeroctx['rup_id'].T  # numpy trick, shape (U, N)
-        rup_ids[:] = numpy.arange(offset, offset+len(planar))
-
-    # computing distances
-    rrup, xx, yy = project(planar, sites.xyz)  # (3, U, N)
-    # get the closest points on the surface
-    closest_keys = cmaker.REQUIRES_DISTANCES & CLOSEST_KEYS
-    if cmaker.fewsites or closest_keys:
-        closest = project_back(planar, xx, yy)  # (3, U, N)
-    # set distances
-    zeroctx['rrup'] = rrup
-    for par in cmaker.REQUIRES_DISTANCES - {'rrup'} - closest_keys:
-        zeroctx[par] = get_distances_planar(planar, sites, par)
-    for par in cmaker.REQUIRES_DISTANCES - closest_keys:
-        dst = zeroctx[par]
-        if cmaker.minimum_distance:
-            dst[dst < cmaker.minimum_distance] = cmaker.minimum_distance
-
-    # ctx has shape (U, N), ctxt (N, U)
-    ctxt = zeroctx.T  # smart trick taking advantage of numpy magic
-    ctxt['src_id'] = src_id
-
-    # setting rupture parameters
-    for par in cmaker.ruptparams:
-        if par == 'mag':
-            ctxt[par] = mag
-        elif par == 'occurrence_rate':
-            ctxt[par] = mrate * planar.wlr[:, 2]  # shape U-> (N, U)
-        elif par == 'width':
-            ctxt[par] = planar.wlr[:, 0]
-        elif par == 'strike':
-            ctxt[par] = planar.sdr[:, 0]
-        elif par == 'dip':
-            ctxt[par] = planar.sdr[:, 1]
-        elif par == 'rake':
-            ctxt[par] = planar.sdr[:, 2]
-        elif par == 'ztor':  # top edge depth
-            ctxt[par] = planar.corners[:, 2, 0]
-        elif par == 'zbot':  # bottom edge depth
-            ctxt[par] = planar.corners[:, 2, 3]
-        elif par == 'hypo_lon':
-            ctxt[par] = planar.hypo[:, 0]
-        elif par == 'hypo_lat':
-            ctxt[par] = planar.hypo[:, 1]
-        elif par == 'hypo_depth':
-            ctxt[par] = planar.hypo[:, 2]
-
-    if cmaker.fewsites or closest_keys:
-        zeroctx['clon'] = closest[0]
-        zeroctx['clat'] = closest[1]
-
-    # setting site parameters
-    for par in cmaker.siteparams:
-        zeroctx[par] = sites.array[par]  # shape N-> (U, N)
-    if hasattr(tom, 'get_pmf'):  # NegativeBinomialTOM
-        # read Probability Mass Function from model and reshape it
-        # into predetermined shape of probs_occur
-        # NB: in case_79 zeroctx['probs_occur'] has shape (2, 1, 10)
-        # where (2, 1) = (len(planar), len(sites))
-        pmf = tom.get_pmf(planar.wlr[:, 2] * mrate)
-        zeroctx['probs_occur'] = pmf[:, numpy.newaxis, :]
-
-    return zeroctx.flatten()  # shape N*U
-
-
-def genctxs_Pp(src, sitecol, cmaker, prec=0, psdists=()):
-    """
-    Context generator for point sources and collapsed point sources;
-    the contexts are collapsed with precision `prec` if it is nonzero.
-    Yields pairs (ks, ctx), being ks the indices of the pointsource
-    distances `psdists` (sorted, by default the one of the cmaker)
-    for which the context array is valid
-    """
-    psdists = psdists or [cmaker.pointsource_distance]
-    dd = cmaker.defaultdict.copy()
-    tom = getattr(src, 'temporal_occurrence_model', None)
-
-    if tom and isinstance(tom, NegativeBinomialTOM):
-        dd['probs_occur'] = numpy.zeros_like(NegativeBinomialTOM.x)
-    else:
-        dd['probs_occur'] = numpy.zeros(0)
-
-    builder = RecordBuilder(**dd)
-    cmaker.siteparams = [par for par in sitecol.array.dtype.names
-                         if par in dd]
-    cmaker.ruptparams = cmaker.REQUIRES_RUPTURE_PARAMETERS | {'occurrence_rate'}
-
-    mrate = dict(src.get_annual_occurrence_rates())
-    for ks, magi, mag, magdist, planars, sites in _sextets(
-            cmaker, src, sitecol, psdists):
-        if not planars:
-            continue
-        elif len(planars) > 1:  # when using ps_grid_spacing, case_43
-            # CollapsedPointSource.get_planar() has already normalized each
-            # source block by its own magnitude rate.
-            pla = numpy.concatenate(planars).view(numpy.recarray)
-        else:
-            pla = planars[0]
-        batched = isinstance(mag, numpy.ndarray)
-        rate = numpy.array([mrate[m] for m in mag]) if batched else mrate[mag]
-        # building contexts
-        with cmaker.ctx_mon:
-            ctx = _get_ctx_planar(cmaker, builder, mag, rate, magi,
-                                  pla, sites, src.id, src.offset, tom)
-        if batched:
-            magdist = numpy.repeat(magdist, len(sites))
-            cmaker.ctx_mon.counts += len(mag) - 1
-        ctxt = ctx[ctx.rrup < magdist]
-        if getattr(src, 'count_nogrid', False):
-            cmaker.cfactor[2] += len(ctxt)
-        # summing the rates is exact only for Poissonian occurrences
-        poissonian = not isinstance(tom, NegativeBinomialTOM)
-        if prec and poissonian and len(ctxt):
-            nctxt = len(ctxt)
-            ctxt = collapse_ctx(ctxt, cmaker.REQUIRES_RUPTURE_PARAMETERS,
-                                 cmaker.REQUIRES_DISTANCES, prec)
-            cmaker.cfactor[1] += nctxt - len(ctxt)  # removed by collapsing
-        if len(ctxt):
-            yield ks, ctxt
-
-
-def estimate_nctxs(cmaker, srcs, sitecol):
-    """
-    Fast estimate of the number of contexts generated by point sources
-    (see genctxs_Pp). For each magnitude a source generates a context for
-    each site within the magnitude distance, plus nphc - 1 contexts for
-    each site within the pointsource distance, being nphc the number of
-    nodal planes times the number of hypocenters. The rupture distances
-    are approximated with the distances from the source location, so that
-    the number of pairs (source, site) within a distance is computed with
-    SiteCollection.count_close for each group of sources with the same
-    magnitudes and rupture radii, reusing the site collection's KDTree.
-
-    :returns: the estimated number of contexts, an integer
-    """
-    groups = {}
-    for src in srcs:
-        mags = tuple(mag for mag, _rate in src.get_annual_occurrence_rates())
-        nphc = src.count_num_nphc()
-        # With one rupture per magnitude, close and far sites use it alike.
-        radii = (() if nphc == 1 else
-                 tuple(src._get_rupture_projection_radii()))
-        key = (nphc, mags, radii)
-        groups.setdefault(key, []).append(src)
-    fewsites = len(sitecol.complete) <= cmaker.max_sites_disagg
-    nctxs = 0
-    for (nphc, mags, radii), group in groups.items():
-        mesh = Mesh.from_points_list([src.location for src in group])
-        magdist = {mag: cmaker.maximum_distance(mag) for mag in mags}
-        previous_mdist = None
-        for m, mag in enumerate(mags):
-            mdist = magdist[mag]
-            if mdist <= 0:  # also excludes magnitudes outside the range
-                continue
-            # Constant integration distances are common across magnitudes.
-            if mdist != previous_mdist:
-                mcnt = sitecol.count_close(mesh, mdist)
-                previous_mdist = mdist
-            if nphc == 1:
-                nctxs += mcnt.sum()
-                continue
-            psdist = group[0].get_psdist(
-                m, mag, cmaker.pointsource_distance, magdist, radii)
-            # Count pairs within the magnitude and pointsource distances.
-            pcnt = (mcnt if psdist >= mdist else
-                    sitecol.count_close(mesh, psdist))
-            if fewsites:  # the close and far sites are not separated
-                nctxs += (mcnt * numpy.where(pcnt > 0, nphc, 1)).sum()
-            else:
-                nctxs += mcnt.sum() + (nphc - 1) * pcnt.sum()
-    return int(nctxs)
-
-
-def _is_regular(gsim):
-    # True for the gsims computed by truncnorm.compute_poes in
-    # _gen_chunk_poes, False for the ones requiring the special cases
-    # in set_poes
-    return not (hasattr(gsim, 'weights_signs') or
-                hasattr(gsim, 'mixture_model') or hasattr(gsim, 'weights'))
-
-
-def zero_weight(gsim, imts, L1, out):
-    # set to zero the PoEs of the IMTs with weight 0, set by the engine
-    # when parsing the gsim logictree, see _build_branches; out has
-    # shape (N, L)
-    imtweight = getattr(gsim, 'weight', None)  # ImtWeight or None
-    if imtweight:
-        for m, imt in enumerate(imts):
-            if imtweight.dic.get(imt) == 0:
-                out[:, m * L1:(m + 1) * L1] = 0
-
-
-# group the GSIMs sharing a central computation (see backbone.py) by
-# (compute_adj, apply_adj, central_key); returns the pairs (g, gsim) of
-# the other GSIMs and a dictionary group key -> pairs (g, gsim); it is
-# used both in get_mean_stds and in num_eff_gsims, so that the weights
-# of the sources follow the actual computation
-def _group_gsims(gsims):
-    singles, groups = [], {}
-    for g, gsim in enumerate(gsims):
-        compute_adj = type(gsim).compute_adj
-        apply_adj = type(gsim).apply_adj
-        key = getattr(gsim, 'central_key', None)
-        if key is None or compute_adj is None or apply_adj is None:
-            singles.append((g, gsim))
-        else:
-            group_key = (compute_adj, apply_adj, key)
-            groups.setdefault(group_key, []).append((g, gsim))
-    return singles, groups
-
-
-def num_eff_gsims(gsims):
-    """
-    :param gsims: a list of GSIMs
-    :returns: the effective number of GSIMs, used in the source weights
-
-    The GSIMs of a group sharing a central computation count as one GSIM,
-    plus SHARED_COST for each other GSIM in the group. For instance two
-    branches of KothaEtAl2020ESHM20 differing only by sigma_mu_epsilon
-    count as 1.25, while a GSIM alone in its group counts as 1:
-
-    >>> from openquake.hazardlib.gsim.kotha_2020 import KothaEtAl2020ESHM20
-    >>> from openquake.hazardlib.gsim.boore_2014 import BooreEtAl2014
-    >>> num_eff_gsims([KothaEtAl2020ESHM20(sigma_mu_epsilon=-1.35563),
-    ...                KothaEtAl2020ESHM20(sigma_mu_epsilon=1.35563),
-    ...                BooreEtAl2014()])
-    2.25
-    """
-    singles, groups = _group_gsims(gsims)
-    ncentral = len(singles) + len(groups)  # computations done in full
-    return ncentral + SHARED_COST * (len(gsims) - ncentral)
-
-
 def _fix(gsimdict, betw):
     if betw:
         out = {}
@@ -791,7 +214,6 @@ class ContextMaker(object):
     ilabel = None
     tom = None
     cluster = None  # set in RmapMaker
-    source_mb = 0  # set in build_dparam
     dt = 0
 
     @property
@@ -860,8 +282,8 @@ class ContextMaker(object):
         self.init_monitoring(self.monitor)
 
     def _init1(self, param):
-        self.dparam = {}  # multifault cache
-        self.dparam_sids = None  # the sites of the multifault cache
+        self.dparam = None  # SectionCache for multifault sources
+        self.source_mb = 0  # cumulative size of processed sources
         if 'poes' in param:
             self.poes = param['poes']
         if 'imtls' in param:
@@ -1059,6 +481,12 @@ class ContextMaker(object):
             new.wei = wei
             yield new
 
+    @property
+    def _gsim_computer(self):
+        # Copies and restricted makers can have different IMTs and conversions.
+        return gsim_computer.GsimComputer(
+            self.imts, self.conv, self.truncation_level)
+
     def apply_horiz_comp_conv(self, mean_stds, gsim):
         """
         Convert ground-motion from the GSIM's native horizontal component
@@ -1081,12 +509,7 @@ class ContextMaker(object):
         (e.g. RANDOM <-> RotD50, RotD100 <-> GEOM) are logged and left
         unconverted.
         """
-        conv = self.conv.get(gsim)
-        if not conv:
-            return
-        for m, imt in enumerate(self.imts):
-            me, si, _ta, _ph = mean_stds[:, m]
-            imc_conversion.apply_in_place((me, si), conv[imt])
+        self._gsim_computer.apply_horiz_comp_conv(mean_stds, gsim)
 
     @property
     def scenario(self):
@@ -1216,103 +639,13 @@ class ContextMaker(object):
             return {psd: concat(lst) for psd, lst in zip(psdists, bypsd)}
         return concat(ctxs)
 
-    @staticmethod
-    def _get_zbot(rup, msparam):
-        """
-        Bottom-edge depth; needed for width estimation in
-        CampbellBozorgnia2014.
-        """
-        if msparam:
-            return msparam['zbot']
-        elif rup.surface and hasattr(rup, 'surfaces'):
-            return rup.surface.zbot
-        elif rup.surface:
-            return rup.surface.mesh.depths.max()
-        else:
-            return rup.hypocenter.depth
-
-    @staticmethod
-    def _get_in_cshm(rup):
-        """
-        Whether the rupture intersects the CSHM polygon; used in the
-        McVerry and Bradley GMPEs. This is really expensive.
-        """
-        if not rup.surface:
-            return False
-        lons = rup.surface.mesh.lons.flatten()
-        lats = rup.surface.mesh.lats.flatten()
-        points_in_polygon = (
-            shapely.geometry.Point(lon, lat).within(cshm_polygon)
-            for lon, lat in zip(lons, lats))
-        return any(points_in_polygon)
-
-    def _get_rup_param(self, rup, param, msparam):
-        """
-        :param rup: a rupture
-        :param param: a rupture parameter name
-        :param msparam: multi-fault section parameters, or None
-        :returns: the value of the given rupture parameter
-        """
-        surface = rup.surface
-        if param == 'mag':
-            return numpy.round(rup.mag, 3)
-        elif param == 'strike':
-            return msparam['strike'] if msparam else surface.get_strike()
-        elif param == 'dip':
-            if msparam:
-                return msparam['dip']
-            dip = getattr(surface, 'original_dip', None)
-            return dip if dip is not None else surface.get_dip()
-        elif param == 'rake':
-            return rup.rake
-        elif param == 'ztor':
-            return (msparam['ztor'] if msparam
-                    else surface.get_top_edge_depth())
-        elif param == 'width':
-            return msparam['width'] if msparam else surface.get_width()
-        elif param == 'zbot':
-            return self._get_zbot(rup, msparam)
-        elif param == 'length':
-            # top rupture trace length (PFDHA); scalar per rupture
-            return surface.get_tor_length() if surface else 0.0
-        elif param == 'in_cshm':
-            return self._get_in_cshm(rup)
-        elif param == 'hypo_lon':
-            return rup.hypocenter.longitude
-        elif param == 'hypo_lat':
-            return rup.hypocenter.latitude
-        elif param == 'hypo_depth':
-            return rup.hypocenter.depth
-        elif param == 'is_aftershock':
-            # Set to True later in RmapMaker for ruptures with a non-zero
-            # delta_rate. Without delta_rates it stays False
-            return False
-        elif param == 'crjb':
-            # Centroid Joyner-Boore distance between an aftershock rup and
-            # its main shock. Can be provided from the delta_rates CSV
-            return numpy.nan
-        else:
-            raise ValueError('%s requires unknown rupture parameter %r' %
-                             (type(self).__name__, param))
-
     def get_rparams(self, rup):
         """
         :returns: a dictionary with the rupture parameters
         """
         msparam = rup.surface.msparam if self.dparam else None
-        dic = {param: self._get_rup_param(rup, param, msparam)
-               for param in self.REQUIRES_RUPTURE_PARAMETERS}
-        dic['occurrence_rate'] = getattr(rup, 'occurrence_rate', numpy.nan)
-        if hasattr(rup, 'temporal_occurrence_model'):
-            if isinstance(rup.temporal_occurrence_model,
-                          NegativeBinomialTOM):
-                dic['probs_occur'] = (
-                    rup.temporal_occurrence_model.get_pmf(
-                        rup.occurrence_rate))
-        elif hasattr(rup, 'probs_occur'):
-            dic['probs_occur'] = rup.probs_occur
-
-        return dic
+        return rupture_contexts.get_rparams(
+            rup, self.REQUIRES_RUPTURE_PARAMETERS, msparam, type(self).__name__)
 
     def genctxs(self, same_mag_rups, sites, src_id):
         """
@@ -1322,11 +655,7 @@ class ContextMaker(object):
         :yields: a context array for each rupture
         """
         magdist = self.maximum_distance(same_mag_rups[0].mag)
-        # positions of the sites in the multifault cache, which is built on
-        # all the sites, while the sites can be a tile (see _collapse_by_mag)
-        pos = None
-        if self.dparam and len(sites) < len(self.dparam_sids):
-            pos = numpy.searchsorted(self.dparam_sids, sites.sids)
+        pos = self.dparam.get_indices(sites) if self.dparam else None
         for rup in same_mag_rups:
             # NB: the monitor is entered once per rupture, since the
             # building of the contexts is the critical section; the
@@ -1334,110 +663,9 @@ class ContextMaker(object):
             # spent by the caller (the PoE update) would be counted too.
             # Only the contexts of a single rupture are held in memory
             with self.ctx_mon:
-                ctxs = list(self._genctx(rup, sites, src_id, magdist, pos))
+                ctxs = list(rupture_contexts.gen_rupture_context(
+                    self, rup, sites, src_id, magdist, pos))
             yield from ctxs
-
-    def _genctx(self, rup, sites, src_id, magdist, pos=None):
-        """
-        :param rup: a rupture
-        :param sites: a (filtered) site collection
-        :param src_id: source index
-        :param magdist: integration time, i.e. the maximum distance
-        :param pos: positions of the sites in the multifault cache or None
-        :yields: a context array for the given rupture
-        """
-        dparam = self.dparam
-        if dparam:
-            idx = slice(None) if pos is None else pos
-            rrups = _get(rup.surface.surfaces, 'rrup', dparam, idx)
-            rrup = numpy.min(rrups, axis=0)
-        else:
-            rrup = get_distances(rup, sites, 'rrup')
-        mask = rrup <= magdist
-        if not mask.any():
-            return
-
-        r_sites = sites.filter(mask)
-        # to debug you can insert here
-        # print(rup.surface.tor.get_tuw_df(r_sites))
-        # import pdb; pdb.set_trace()
-
-        ''' # sanity check
-        true_rrup = rup.surface.get_min_distance(r_sites)
-        numpy.testing.assert_allclose(true_rrup, rrup[mask])
-        '''
-        rparams = self.get_rparams(rup)
-        ctx = self._make_ctx(rparams, r_sites, rrup, mask)
-        dmask = mask if pos is None else pos[mask]  # for the cache
-
-        params = self.REQUIRES_DISTANCES - {'rrup'}
-        if self.fewsites or 'clon' in params or 'clat' in params:
-            params.add('clon_clat')
-
-        # compute tu only once
-        if dparam and ('rx' in params or 'ry0' in params):
-            tu = _get_tu(rup, dparam, dmask)
-        else:
-            tu = None
-        for param in params - {'clon', 'clat'}:
-            set_distances(ctx, rup, r_sites, param, dparam, dmask, tu)
-
-        # PFD multi-fault reference-line metrics: fill only the methods
-        # the configured PFD models declare (cmaker.pfd_methods); single
-        # surfaces fall back to the canonical trace-based metrics
-        for method in getattr(self, 'pfd_methods', ()):
-            if method == 'segments':
-                continue
-            if rup.surface is not None and hasattr(
-                    rup.surface, 'get_ref_metrics'):
-                r_km, x_l, l_km = rup.surface.get_ref_metrics(
-                    method, r_sites)
-            else:
-                r_km, x_l, l_km = ctx.rtor, ctx.x_l, ctx.length
-            ctx['rtor_' + method] = r_km
-            ctx['x_l_' + method] = x_l
-            ctx['length_' + method] = l_km
-
-        # Equivalent distances
-        reqv_obj = (self.reqv.get(self.trt) if self.reqv else None)
-        if reqv_obj and not rup.surface:  # PointRuptures have no surface
-            reqv = reqv_obj.get(ctx.repi, rup.mag)
-            if 'rjb' in self.REQUIRES_DISTANCES:
-                ctx.rjb = reqv
-            if 'rrup' in self.REQUIRES_DISTANCES:
-                ctx.rrup = numpy.sqrt(reqv**2 + rup.hypocenter.depth**2)
-
-        for name in r_sites.array.dtype.names:
-            setattr(ctx, name, r_sites[name])
-
-        ctx.src_id = src_id
-        if src_id >= 0:
-            ctx.rup_id = rup.rup_id
-        yield ctx
-
-    def _make_ctx(self, rparams, r_sites, rrup, mask):
-        """
-        :param rparams: a dictionary of rupture parameters
-        :param r_sites: a (filtered) site collection
-        :param rrup: rupture distances, one per site
-        :param mask: boolean mask of the sites within the integration time
-        :returns: a context recarray with shape (len(r_sites),)
-        """
-        dd = self.defaultdict.copy()
-        try:
-            po = rparams['probs_occur']
-        except KeyError:
-            dd['probs_occur'] = numpy.zeros(0)
-        else:
-            L = len(po) if len(po.shape) == 1 else po.shape[1]
-            dd['probs_occur'] = numpy.zeros(L)
-        ctx = RecordBuilder(**dd).zeros(len(r_sites))
-        for par, val in rparams.items():
-            ctx[par] = val
-
-        ctx.rrup = rrup[mask]
-        ctx.sids = r_sites.sids
-        return ctx
 
     # this is called for non-point sources (or point sources in preclassical)
     def gen_contexts(self, rups_sites, src_id):
@@ -1468,19 +696,6 @@ class ContextMaker(object):
                     self.cfactor[1] += len(ctx) - len(out)  # removed
                     yield out
 
-    def _build_dparam(self, src, sitecol):
-        self.dparam_sids = sitecol.sids
-        dparams = {'rjb', 'tuw'}
-        if self.fewsites:
-            dparams |= {'clon_clat'}
-        for sec in src.get_sections(src.get_unique_idxs()):
-            if (sec.idx, 'rrup') in self.dparam:
-                continue
-            self.dparam[sec.idx, 'rrup'] = get_dparam(sec, sitecol, 'rrup')
-            for param in dparams:
-                self.dparam[sec.idx, param] = get_dparam(sec, sitecol, param)
-        self.source_mb += getsizeof(src) / TWO20
-
     # called before building the contexts for the given sites
     def _init_sites(self, sitecol):
         self.fewsites = len(sitecol.complete) <= self.max_sites_disagg
@@ -1502,6 +717,18 @@ class ContextMaker(object):
             list of recarrays
         """
         self._init_sites(sitecol)
+        if step == 1 and getattr(src, 'code', None) == b'F':
+            with self.sec_mon:
+                cache = self.dparam
+                if cache is None or not cache.matches(
+                        src, sitecol, self.fewsites):
+                    # A shallow copy may still use the previous grid.
+                    cache = SectionCache(src, sitecol, self.fewsites)
+                cache.build(src, sitecol)
+                self.dparam = cache
+                self.source_mb += getsizeof(src) / TWO20
+        else:
+            self.dparam = None
         if getattr(src, 'location', None):
             # collapse only in classical, as for the other sources
             prec = 0
@@ -1509,9 +736,6 @@ class ContextMaker(object):
                 prec = self.collapse_precision
             return (ctx for _ks, ctx in genctxs_Pp(src, sitecol, self, prec))
         elif hasattr(src, 'source_id'):  # other source
-            if src.code == b'F' and step == 1:
-                with self.sec_mon:
-                    self._build_dparam(src, sitecol)
             minmag = self.maximum_distance.x[0]
             maxmag = self.maximum_distance.x[-1]
             with self.ir_mon:
@@ -1567,82 +791,19 @@ class ContextMaker(object):
         return self.get_pmap(ctx, tom, rup_mutex).array
 
     def _gen_poes(self, ctx):
-        # NB: by construction ctx.mag contains a single magnitude;
-        # the GMPEs are up to 2x slower per row on very large arrays (they
-        # become memory bound), so the contexts are processed in chunks,
-        # as it is important for big CollapsedPointSources
-        step = min(MAX_CTX,
-                   MAX_MS_BYTES // (32 * len(self.gsims) * len(self.imtls)))
-        for start in range(0, len(ctx), step):
-            stop = min(start + step, len(ctx))
-            for poes, mea, sig, tau, slc in self._gen_chunk_poes(
-                    ctx[start:stop]):
-                yield (poes, mea, sig, tau,
-                       slice(slc.start + start, slc.stop + start))
+        return gsim_computer.gen_poes_by_mag(self, ctx)
 
     def _gen_chunk_poes(self, ctx):
-        (M, L1), G = self.loglevels.array.shape, len(self.gsims)
-
-        # split large context arrays to avoid filling the CPU cache
-        with self.gmf_mon:
-            mean_stdt = self.get_mean_stds([ctx], split_by_mag=False)
-        ll = self.loglevels.array
-        n = len(ctx)
-        # the regular gsims are computed with a single call to
-        # truncnorm.compute_poes per slice, the others with set_poes or
-        # get_poes_site
-        regular = numpy.array([not self.oq.af and _is_regular(gsim)
-                               for gsim in self.gsims])
-        with self.poe_mon:
-            # the tables of the PoE curves are built once per chunk
-            tabs = truncnorm.build_tabs(mean_stdt, ll, self.phi_b, regular)
-            tmax = truncnorm.get_tmax(self.phi_b)
-        for slc in gen_slices(0, n, SLICE_ROWS):
-            with self.poe_mon:
-                ns = slc.stop - slc.start
-                buf = numpy.empty((G, ns, M * L1), F32)
-                truncnorm.compute_poes(mean_stdt, ll, self.phi_b, tmax,
-                                       *tabs, regular, slc.start, buf)
-                for g, gsim in enumerate(self.gsims):
-                    if regular[g]:
-                        zero_weight(gsim, self.imtls, L1, buf[g])
-                        continue
-                    ms = mean_stdt[:2, g, :, slc]
-                    if self.oq.af:  # amplification method
-                        buf[g] = get_poes_site(ms, self, ctx[slc])
-                    else:  # special cases
-                        set_poes(gsim, ms, self, ctx, buf[g], slc)
-                # poes of shape (n, L, G), as the consumers need; a view,
-                # since a contiguous copy costs more than the strided access
-                poes = buf.transpose(1, 2, 0)
-            yield (poes,
-                   mean_stdt[0, :, :, slc],
-                   mean_stdt[1, :, :, slc],
-                   mean_stdt[2, :, :, slc],
-                   slc)
-        #cs,ms,ps = ctx.nbytes/TWO20, mean_stdt.nbytes/TWO20, poes.nbytes/TWO20
-        #print('C=%.1fM, mean_stds=%.1fM, poes=%.1fM, G=%d' % (cs, ms, ps, G))
+        return gsim_computer.gen_chunk_poes(self, ctx)
 
     def gen_poes(self, ctx, dtype=F64):
         """
         :param ctx: a vectorized context (recarray) of size N
         :param dtype: the dtype of the yielded poes, F64 (default) or F32
-        :yields: poes, mea_sig, ctxt with poes of shape (N, L, G)
+        :yields: poes, mean, sigma, tau, ctxt with poes of shape (N, L, G)
         """
-        ctx.mag = numpy.round(ctx.mag, 3)
-        for mag in numpy.unique(ctx.mag):
-            ctxt = ctx[ctx.mag == mag]
-            self.cfactor[0] += len(ctxt)
-            for poes, mea, sig, tau, slc in self._gen_poes(ctxt):
-                # NB: the poes are computed in float32, so the float64 copy
-                # has the same numbers; it is needed by the code doing numpy
-                # arithmetic on the poes, which would be float32 otherwise
-                # and lose precision (see the disagg/case_5 test)
-                if dtype is F64:  # a C-contiguous copy
-                    poes = poes.astype(F64, order='C')
-                yield poes, mea, sig, tau, ctxt[slc]
+        yield from gsim_computer.gen_poes(self, ctx, dtype)
 
-    # called by get_rmap, also documented in the manual
     def get_pmap(self, ctx, tom=None, rup_mutex={}):
         """
         :param ctx: a context array
@@ -1650,12 +811,7 @@ class ContextMaker(object):
         :param rup_mutex: dictionary of weights (default empty)
         :returns: a MapArray
         """
-        rup_indep = not rup_mutex
-        sids = numpy.unique(ctx.sids)
-        pmap = MapArray(sids, size(self.imtls), len(self.gsims)).fill(rup_indep)
-        self.tom = tom or PoissonTOM(self.investigation_time)
-        self.update(pmap, ctx, rup_mutex)
-        return ~pmap if rup_indep else pmap
+        return map_array.get_pmap(self, ctx, tom, rup_mutex)
 
     def get_rmap(self, ctx, tom=None):
         """
@@ -1666,12 +822,7 @@ class ContextMaker(object):
         NB: the rates are accumulated directly, without converting
         probabilities into rates
         """
-        sids = numpy.unique(ctx.sids)
-        rmap = MapArray(sids, size(self.imtls), len(self.gsims), rates=True)
-        rmap.fill(0)
-        self.tom = tom or PoissonTOM(self.investigation_time)
-        self.update(rmap, ctx)
-        return rmap
+        return map_array.get_rmap(self, ctx, tom)
 
     def update(self, pmap, ctx, rup_mutex=None):
         """
@@ -1679,67 +830,15 @@ class ContextMaker(object):
         :param ctx: a context array
         :param rup_mutex: dictionary (src_id, rup_id) -> weight
         """
-        if self.collapse_precision and not rup_mutex and not self.cluster:
-            groups = self._gsim_groups()
-            if len(groups) > 1:
-                self._update_by_group(pmap, ctx, groups)
-                return
-        # Independent ruptures accept float32 PoEs: parametric arithmetic uses
-        # float64 rates, and nonparametric PoEs are converted before get_pnes.
-        dtype = F64 if rup_mutex or self.cluster else F32
-        for poes, mea, sig, tau, ctxt in self.gen_poes(ctx, dtype):
-            # ctxt contains an unique magnitude
-            if rup_mutex:
-                pmap.update_mutex(poes, ctxt, self.tom.time_span, rup_mutex)
-            elif self.cluster:
-                # in classical/case_35
-                for poe, sidx in zip(poes, pmap.sidx[ctxt.sids]):
-                    pmap.array[sidx] *= 1. - poe
-            else:
-                with self.upd_mon:
-                    pmap.update_indep(poes, ctxt, self.tom.time_span)
+        return pmap.update(self, ctx, rup_mutex)
 
-    def _gsim_groups(self):
-        # group the gsims requiring the same rupture parameters and
-        # distances; returns a list of triples (gidxs, rparams, dparams)
-        groups = {}
-        for g, gsim in enumerate(self.gsims):
-            key = (frozenset(gsim.REQUIRES_RUPTURE_PARAMETERS),
-                   frozenset(gsim.REQUIRES_DISTANCES))
-            groups.setdefault(key, []).append(g)
-        return [(gidxs, key[0], key[1]) for key, gidxs in groups.items()]
-
-    def _update_by_group(self, pmap, ctx, groups):
-        # collapse the contexts once per group of gsims, using only the
-        # parameters required by the group, so that the groups requiring
-        # fewer parameters collapse more; then the poes of each group are
-        # computed in a vectorized way and update the columns of the group
-        G = len(self.gsims)
-        after0 = self.cfactor[0]  # incremented by gen_poes for each group
-        after = 0.  # average number of contexts per gsim after collapsing
-        for gidxs, rparams, dparams in groups:
-            cctx = collapse_ctx(ctx, rparams, dparams, self.collapse_precision)
-            after += len(cctx) * len(gidxs) / G
-            cm = self.copy(gsims=[self.gsims[g] for g in gidxs])
-            for poes, _mea, _sig, _tau, ctxt in cm.gen_poes(cctx, F32):
-                with self.upd_mon:
-                    for k, g in enumerate(gidxs):
-                        pmap.update_indep(poes[:, :, k:k+1], ctxt,
-                                          self.tom.time_span,
-                                          gslc=slice(g, g+1))
-        self.cfactor[0] = after0 + after
-        self.cfactor[1] += len(ctx) - after  # removed by collapsing
-
-    # called by gen_poes and by the GmfComputer
+    # Also used by the GmfComputer
     def get_mean_stds(self, ctxs, split_by_mag=True):
         """
         :param ctxs: a list of contexts with N=sum(len(ctx) for ctx in ctxs)
         :param split_by_mag: where to split by magnitude
         :returns: an array of shape (4, G, M, N) with mean and stddevs
         """
-        N = sum(len(ctx) for ctx in ctxs)
-        M = len(self.imts)
-        G = len(self.gsims)
         if all(isinstance(ctx, numpy.recarray) for ctx in ctxs):
             # contexts already vectorized
             recarrays = ctxs
@@ -1751,70 +850,11 @@ class ContextMaker(object):
             recarr = numpy.concatenate(
                 recarrays, dtype=recarrays[0].dtype).view(numpy.recarray)
             recarrays = split_array(recarr, U32(numpy.round(recarr.mag*100)))
-        out = numpy.empty((4, G, M, N))
-        for gsim in self.gsims:
-            if gsim.conditional and not gsim.from_mgmpe:
-                url = ('https://docs.openquake.org/oq-engine/master/manual/'
-                       'contributing/implementing-new-gsim.html')
-                raise NotImplementedError(
-                    f'{gsim} was not instantiated with a '
-                    f'ModifiableGMPE, please read {url}')
-        # the GSIMs sharing a central computation are computed together
-        # (see _compute_group), the other GSIMs one at the time
-        singles, groups = _group_gsims(self.gsims)
-        for g, gsim in singles:
-            out[:, g] = self.get_4MN(recarrays, gsim)
-        for (compute_adj, apply_adj, _), pairs in groups.items():
-            self._compute_group(recarrays, pairs, out, compute_adj,
-                                apply_adj)
-        return out
-
-    # Share the backbone and spatial lookups for one context slice at a time.
-    def _compute_group(self, ctxs, g_gsim_pairs, out, compute_adj,
-                       apply_adj):
-        # Every branch has the same central_key, so use the first GSIM
-        # to compute the shared result.
-        first, backbone = g_gsim_pairs[0]
-        names = adjustment_options(apply_adj)
-        start = 0
-        for ctx in ctxs:
-            slc = slice(start, start + len(ctx))
-            out_central = out[:, first, :, slc]
-            out_central.fill(0)
-            adj = compute_adj(backbone, ctx, self.imts, out_central)
-            # Shift the first branch last since its slot holds the backbone.
-            for g, gsim in reversed(g_gsim_pairs):
-                branch = out[:, g, :, slc]
-                if g != first:
-                    branch[:] = out_central
-                run_adjustment(gsim, ctx, self.imts, branch, adj,
-                               apply_adj, names)
-            start = slc.stop
-        for g, gsim in g_gsim_pairs:
-            self._check_conv(out[:, g], gsim)
+        return self._gsim_computer.get_mean_stds(recarrays, self.gsims)
 
     def get_4MN(self, ctxs, gsim):
-        """
-        Called by the GmfComputer
-        """
-        N = sum(len(ctx) for ctx in ctxs)
-        M = len(self.imts)
-        out = numpy.zeros((4, M, N))
-        compute = gsim.__class__.compute
-        start = 0
-        for ctx in ctxs:
-            slc = slice(start, start + len(ctx))
-            compute(gsim, ctx, self.imts, *out[:, :, slc])
-            start = slc.stop
-        self._check_conv(out, gsim)
-        return out
-
-    # Check the stddevs and apply the horizontal component conversion.
-    def _check_conv(self, out, gsim):
-        if self.truncation_level not in (0, 1E-9, 99.) and (out[1] == 0.).any():
-            raise ValueError('Total StdDev is zero for %s' % gsim)
-        if self.conv:
-            self.apply_horiz_comp_conv(out, gsim)
+        """Called by the GmfComputer."""
+        return self._gsim_computer.get_4MN(ctxs, gsim)
 
     # not used right now
     def get_att_curves(self, site, msr, mag, aratio=1., strike=0.,
@@ -1834,79 +874,12 @@ class ContextMaker(object):
                 interp1d(ctx.rrup, phi))
 
     def estimate_weight(self, src, srcfilter):
-        """
-        :param src: a source object
-        :param srcfilter: a SourceFilter instance
-        :returns: an estimate of the CPU cost of processing the source
-        """
-        t0 = time.time()
-        # NB: nsites is set in preclassical by a different criterion for
-        # the point sources (distance to the location), so it must not be
-        # removed: get_close_sites may return sites for a discarded source
-        if src.nsites == 0:  # was discarded by the prefiltering
-            return EPS
-        sites = srcfilter.get_close_sites(src)
-        if sites is None:
-            # may happen for CollapsedPointSources
-            return EPS
-        src.nsites = len(sites)
-        if src.bysrc_unc:
-            # NB: the sources modified by the uncertainties are not
-            # split here but in classical, after modifying them;
-            # generating all their contexts now would be expensive and
-            # useless. Since each source is processed once per set of
-            # realizations with different uncertainties, the cost is
-            # proportional to the number of sets
-            C = src.num_ruptures * src.nsites * len(src.get_ts_sets())
-        elif src.code in b'pP':  # no subsampling
-            C = sum(len(ctx) for ctx in self.get_ctxs(src, sites))
-        else:
-            # the faults reduce the ruptures by about step ** 2, so about
-            # 500 ruptures are sampled for the big ones (step > 5)
-            step = max(5, int(numpy.sqrt(src.num_ruptures / 500)))
-            C = sum(len(ctx) for ctx in self.get_ctxs(src, sites, step=step))
-            # compensate the subsampling of the ruptures with the actual
-            # ratio between all the ruptures and the sampled ones
-            if C:  # then src.num_sampled > 0
-                C *= src.num_ruptures / src.num_sampled
-        src.dt = time.time() - t0
-        if not C:
-            return EPS
-        N = len(srcfilter.sitecol.complete)
-        src.nctxs = C * srcfilter.multiplier
-        # used to size the tiles in _collapse_by_mag
-        src.ctx_frac = min(C / (src.num_ruptures * src.nsites), 1.)
-        # NB: a collapsed point source with thousands of ruptures and
-        # a couple of surviving contexts is much more expensive than
-        # its nctxs suggests. The number of pairs is the relevant
-        # quantity, discounted by PAIR_COST
-        pairs = src.num_ruptures * src.nsites * srcfilter.multiplier
-        # generating the contexts of pointlike sources is fast
-        fac = .333 if src.code in b'pPAM' else 1  # heuristic
-        # the GSIMs of the group are evaluated on all the surviving
-        # contexts, so their number multiplies the cost of the contexts;
-        # the GSIMs sharing a central computation count less, since the
-        # central computation is done once per group (see num_eff_gsims)
-        weight = (fac * src.nctxs * num_eff_gsims(self.gsims) +
-                  pairs / PAIR_COST) / N
-        if src.code in b'SC':
-            # big fault ruptures are expensive, see mesh_factor; the split
-            # sources have a single magnitude, so this is exact for them
-            mags = [mag for mag, rate in src.get_annual_occurrence_rates()
-                    if rate]
-            weight *= numpy.mean([mesh_factor(src, mag) for mag in mags])
-        return weight
+        """Estimate the CPU cost of processing a source."""
+        return source_weight.estimate_weight(self, src, srcfilter)
 
     def set_weight(self, sources, srcfilter):
-        """
-        Set the weight attribute on each prefiltered source
-        """
-        if srcfilter.sitecol is None:
-            for src in sources:
-                src.weight = EPS
-        else:
-            for src in sources:
-                src.weight = self.estimate_weight(src, srcfilter)
+        """Set the weight attribute on each prefiltered source."""
+        source_weight.set_weight(self, sources, srcfilter)
 
     def __repr__(self):
         rlzs = sum(len(rlzs) for rlzs in self.gsims.values())
@@ -1934,64 +907,6 @@ def combine_pmf(o1, o2):
         for j in range(n2):
             o[i + j] += o1[i] * o2[j]
     return o
-
-
-def set_poes(gsim, mean_std, cmaker, ctx, out, slc):
-    """
-    Calculate and return probabilities of exceedance (PoEs) of one or more
-    intensity measure levels (IMLs) of one intensity measure type (IMT)
-    for one or more pairs "site -- rupture".
-
-    :param gsim:
-        A GMPE instance
-    :param mean_std:
-        An array of shape (2, M, N) with mean and standard deviations
-        for the sites and intensity measure types
-    :param cmaker:
-        The ContextMaker supplying the intensity levels and truncation
-    :param ctx:
-        A context array used by NSHMP2014 and AvgPoeGMPE
-    :param out:
-        An array of PoEs of shape (N, L) to be filled
-    :param slc:
-        The slice of context rows matching mean_std and out
-    :raises ValueError:
-        If truncation level is not ``None`` and neither non-negative
-        float number, and if ``imts`` dictionary contain wrong or
-        unsupported IMTs (see :attr:`DEFINED_FOR_INTENSITY_MEASURE_TYPES`).
-    """
-    loglevels = cmaker.loglevels.array
-    phi_b = cmaker.phi_b
-    _M, L1 = loglevels.shape
-    if hasattr(gsim, 'weights_signs'):  # for nshmp_2014, case_72
-        ctxt = ctx[slc]
-        adj = nga_west2_epistemic_adjustment(ctxt['mag'], ctxt['rrup'])
-        outs = []
-        weights, signs = zip(*gsim.weights_signs)
-        for s in signs:
-            ms = numpy.array(mean_std)  # make a copy
-            ms[0] += s * adj
-            outs.append(truncnorm.get_poes(ms, loglevels, phi_b))
-        out[:] = numpy.average(outs, weights=weights, axis=0)
-    elif hasattr(gsim, 'mixture_model'):
-        out.fill(0.)  # sum the PoEs of the mixture components into out
-        for f, w in zip(gsim.mixture_model["factors"],
-                        gsim.mixture_model["weights"]):
-            mean_stdi = mean_std.copy()
-            mean_stdi[1] *= f  # multiply stddev by factor
-            out[:] += w * truncnorm.get_poes(mean_stdi, loglevels, phi_b)
-    elif hasattr(gsim, 'weights'):  # avg_poe_gmpe
-        cm = copy.copy(cmaker)
-        cm.poe_mon = Monitor()  # avoid double counts
-        cm.gsims = gsim.gsims
-        avgs = []
-        for poes, _mea, _sig, _tau, _ctx in cm.gen_poes(ctx[slc]):
-            # poes has shape N, L, G
-            avgs.append(poes @ gsim.weights)
-        out[:] = numpy.concatenate(avgs)
-    else:  # regular case
-        truncnorm.get_poes(mean_std, loglevels, phi_b, out=out)
-    zero_weight(gsim, cmaker.imtls, L1, out)
 
 
 # used in boore_atkinson_2008

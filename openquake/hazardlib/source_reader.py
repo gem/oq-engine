@@ -36,7 +36,7 @@ from openquake.hazardlib.source.base import ts_samples_dt
 from openquake.hazardlib.lt import (
     apply_uncertainties, check_correlated, source_ids, get_bset_value,
     restrict_ts_samples, BranchSet, Branch)
-from openquake.hazardlib.rmap_maker import get_unique_inverse
+from openquake.hazardlib.cmakers import get_unique_inverse
 from openquake.hazardlib.valid import basename
 
 TWO24 = 2**24

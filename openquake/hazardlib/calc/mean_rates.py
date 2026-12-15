@@ -17,7 +17,7 @@
 # along with OpenQuake. If not, see <http://www.gnu.org/licenses/>.
 
 import numpy
-from openquake.hazardlib.rmap_maker import get_cmakers, get_unique_inverse
+from openquake.hazardlib.cmakers import get_cmakers, get_unique_inverse
 
 F32 = numpy.float32
 CUTOFF = 1E-12

@@ -29,7 +29,8 @@ from h5py._hl.group import Group
 from openquake.baselib.general import DictArray, AccumDict
 from openquake.baselib import hdf5, writers
 from openquake.baselib.general import decode
-from openquake.commonlib import calc, util, datastore
+from openquake.hazardlib.hazard_maps import make_uhs
+from openquake.commonlib import util, datastore
 from openquake.calculators import base
 from openquake.calculators.views import view, text_table
 from openquake.calculators.extract import (
@@ -249,7 +250,7 @@ def export_hcurves_csv(ekey, dstore):
                 oq.hazard_maps):
             hmap = extract(dstore, 'hmaps?kind=' + kind)[kind]
         if key == 'uhs' and oq.poes and oq.uniform_hazard_spectra:
-            uhs_curves = calc.make_uhs(hmap, info)
+            uhs_curves = make_uhs(hmap, info)
             writers.write_csv(
                 fname, util.compose_arrays(sitemesh, uhs_curves),
                 comment=comment)

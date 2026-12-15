@@ -28,10 +28,10 @@ from openquake.baselib import parallel
 from openquake.baselib.general import (
     AccumDict, pprod, agg_probs, shortlist)
 from openquake.baselib.general import encode
-from openquake.hazardlib import stats, map_array, valid
+from openquake.hazardlib import stats, hazard_maps, valid
 from openquake.hazardlib.calc import disagg, mean_rates
-from openquake.hazardlib.rmap_maker import (
-    read_cmakers, read_ctx_by_grp, read_unc_ts_sets)
+from openquake.hazardlib.cmakers import read_cmakers, read_unc_ts_sets
+from openquake.hazardlib.rmap_maker import read_ctx_by_grp
 from openquake.commonlib import util
 from openquake.calculators import base, getters
 
@@ -260,9 +260,9 @@ class DisaggregationCalculator(base.HazardCalculator):
             # integrates the amplification function against bedrock
             # distributions rupture by rupture
             soil_imtls = {imt: oq.soil_intensities for imt in oq.imtls}
-            iml3 = map_array.compute_hmaps(mean_curves, soil_imtls, oq.poes)
+            iml3 = hazard_maps.compute_hmaps(mean_curves, soil_imtls, oq.poes)
         else:
-            iml3 = map_array.compute_hmaps(
+            iml3 = hazard_maps.compute_hmaps(
                 mean_curves, oq.imtls, oq.poes)
         if iml3.sum() == 0:
             raise SystemExit('Cannot do any disaggregation: zero hazard')

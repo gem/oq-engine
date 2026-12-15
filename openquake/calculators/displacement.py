@@ -50,8 +50,8 @@ from openquake.hazardlib import valid, source_reader
 from openquake.hazardlib.calc.displacement import (
     calc_rates, DEFAULT_RED_CFG)
 from openquake.hazardlib.calc.mean_rates import to_probs
-from openquake.hazardlib.map_array import (
-    MapArray, compute_hazard_maps, rates_dt)
+from openquake.hazardlib.hazard_maps import compute_hazard_maps
+from openquake.hazardlib.map_array import MapArray, rates_dt
 from openquake.hazardlib.pfd_lt import (
     CALC_R_SIGMA_SLOT, R_SIGMA_KM_KEY, PFD_SLOTS_BY_UTYPE)
 from openquake.pfd.adapter import PFDModelAdapter, style_from_rake

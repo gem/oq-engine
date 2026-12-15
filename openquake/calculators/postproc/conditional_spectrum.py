@@ -22,11 +22,11 @@ import logging
 import numpy
 from openquake.baselib import parallel, hdf5, sap
 from openquake.baselib.general import decode
-from openquake.hazardlib.map_array import compute_hazard_maps
+from openquake.hazardlib.hazard_maps import compute_hazard_maps
 from openquake.hazardlib.imt import from_string
 from openquake.hazardlib import valid, InvalidFile
-from openquake.hazardlib.rmap_maker import (
-    read_cmakers, read_ctx_by_grp, read_unc_ts_sets)
+from openquake.hazardlib.cmakers import read_cmakers, read_unc_ts_sets
+from openquake.hazardlib.rmap_maker import read_ctx_by_grp
 from openquake.hazardlib.calc.cond_spectra import get_cs_out, outdict
 
 U16 = numpy.uint16

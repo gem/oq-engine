@@ -24,8 +24,8 @@ import numpy
 from openquake.baselib import general, parallel, hdf5
 from openquake.hazardlib import pmf, geo, valid, truncnorm
 from openquake.baselib.general import AccumDict, groupby
-from openquake.hazardlib.rmap_maker import get_cmakers, read_unc_ts_sets
-from openquake.hazardlib.contexts import estimate_nctxs
+from openquake.hazardlib.cmakers import get_cmakers, read_unc_ts_sets
+from openquake.hazardlib.point_contexts import estimate_nctxs
 from openquake.hazardlib.source.point import grid_point_sources
 from openquake.hazardlib.source.base import get_code2cls
 from openquake.hazardlib.source_group import (
@@ -48,7 +48,7 @@ TWO32 = 2 ** 32
 PSD_EXACT = 1000  # km, pointsource_distance considered exact (see autogrid)
 # context estimates stored in the datastore as dataset 'nctxs'
 # NB: 'exact' is the number of contexts with PSD_EXACT (when gridding,
-# of the point sources without gridding, see contexts._count_nogrid),
+# of the point sources without gridding, see point_contexts._count_nogrid),
 # 'psd100' the number of contexts with the pointsource_distance of the
 # user, when not gridding (see count_psdist), 'gridded' is the number of
 # contexts of the gridded point sources before collapse_precision,
@@ -258,7 +258,7 @@ def count_psdist(srcs, sf, cmaker, monitor):
     """
     Estimate the contexts that the point sources would generate with the
     pointsource_distance of the user and with PSD_EXACT, see
-    contexts.estimate_nctxs
+    point_contexts.estimate_nctxs
 
     :returns: a dictionary with the two estimates
     """
@@ -303,7 +303,7 @@ def preclassical(sources, sf, cmaker, secparams, num_tasks, monitor=None):
         srcs = grid_point_sources(srcs, cmaker.ps_grid_spacing)
         # the contexts of the gridded point sources are counted in
         # classical, together with an estimate of the contexts without
-        # gridding, to log the reduction (see contexts._count_nogrid)
+        # gridding, to log the reduction (see point_contexts._count_nogrid)
         for src in srcs:
             if hasattr(src, 'location'):
                 src.count_nogrid = True

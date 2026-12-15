@@ -22,7 +22,8 @@ Median spectrum post-processor
 import logging
 import numpy as np
 from openquake.baselib import hdf5, sap, parallel, general, performance
-from openquake.hazardlib import rmap_maker
+from openquake.hazardlib.cmakers import read_cmakers
+from openquake.hazardlib.rmap_maker import read_ctx_by_grp
 
 U32 = np.uint32
 I64 = np.int64
@@ -140,9 +141,9 @@ def _compute_spectra(dstore, concurrent_tasks):
     if (ref_uhs[..., 1:] < ref_uhs[..., :-1]).any():
         raise ValueError('Median spectrum requires ascending intensity '
                          'measure levels. Specify poes in descending order.')
-    cmakers = rmap_maker.read_cmakers(dstore).to_array()
+    cmakers = read_cmakers(dstore).to_array()
     G = {grp_id: len(cm.gsims) for grp_id, cm in enumerate(cmakers)}
-    ctx_by_grp = rmap_maker.read_ctx_by_grp(dstore)
+    ctx_by_grp = read_ctx_by_grp(dstore)
     # check_rup_unique(ctx_by_grp)
     totsize = sum(len(ctx) * G[grp_id] for grp_id, ctx in ctx_by_grp.items())
     blocksize = totsize / (concurrent_tasks or 1)
