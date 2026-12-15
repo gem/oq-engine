@@ -27,8 +27,9 @@ from openquake.hazardlib import site, contexts, truncnorm, gsim_computer
 from openquake.hazardlib.pmf import PMF
 from openquake.hazardlib.const import TRT
 from openquake.hazardlib.tom import PoissonTOM
-from openquake.hazardlib.contexts import (
-    ContextMaker, get_distances, collapse_ctx, concat)
+from openquake.hazardlib.contexts import ContextMaker, concat
+from openquake.hazardlib.collapse import collapse_ctx
+from openquake.hazardlib.point_contexts import estimate_nctxs
 from openquake.hazardlib import valid
 from openquake.hazardlib.geo.surface import SimpleFaultSurface as SFS
 from openquake.hazardlib.source.multi_fault import save_and_split
@@ -39,7 +40,7 @@ from openquake.hazardlib.geo.surface.multi import build_secparams
 from openquake.hazardlib.site import Site, SiteCollection
 from openquake.hazardlib.source import PointSource, AreaSource
 from openquake.hazardlib.source.point import grid_point_sources
-from openquake.hazardlib.calc.filters import split_source
+from openquake.hazardlib.calc.filters import get_distances, split_source
 from openquake.hazardlib.mfd import ArbitraryMFD, TruncatedGRMFD
 from openquake.hazardlib.scalerel import WC1994, PointMSR
 from openquake.hazardlib.geo.nodalplane import NodalPlane
@@ -469,11 +470,11 @@ class EstimateNctxsTestCase(unittest.TestCase):
         # pointsource-distance boundary), one far site and one outside.
         for max_sites, expected in [(0, 10), (10, 12)]:
             self.cmaker.max_sites_disagg = max_sites
-            self.assertEqual(contexts.estimate_nctxs(
+            self.assertEqual(estimate_nctxs(
                 self.cmaker, [self.src], self.sites), expected)
-            self.assertEqual(contexts.estimate_nctxs(
+            self.assertEqual(estimate_nctxs(
                 self.cmaker, [self.src] * 2, self.sites), expected * 2)
-        self.assertEqual(contexts.estimate_nctxs(
+        self.assertEqual(estimate_nctxs(
             self.cmaker, [], self.sites), 0)
 
     def test_filtered_sites(self):
@@ -481,7 +482,7 @@ class EstimateNctxsTestCase(unittest.TestCase):
         # filtered collection is below the threshold.
         self.cmaker.max_sites_disagg = 2
         sites = self.sites.filtered([1, 2])
-        self.assertEqual(contexts.estimate_nctxs(
+        self.assertEqual(estimate_nctxs(
             self.cmaker, [self.src], sites), 6)
 
     def test_magnitude_distance_boundary(self):
@@ -492,7 +493,7 @@ class EstimateNctxsTestCase(unittest.TestCase):
             for psdist in [25., 30.]:
                 self.cmaker.max_sites_disagg = max_sites
                 self.cmaker.pointsource_distance = psdist
-                self.assertEqual(contexts.estimate_nctxs(
+                self.assertEqual(estimate_nctxs(
                     self.cmaker, [self.src], sites), 4)
 
 
