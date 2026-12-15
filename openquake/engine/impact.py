@@ -26,6 +26,7 @@ from openquake.baselib import sap, config, performance
 from openquake.commonlib import datastore
 from openquake.calculators.postrisk.impact_report_status import (
     read_report_status, relevant_report_status, format_report_status)
+from openquake.hazardlib import valid
 from openquake.hazardlib.shakemap.parsers import User
 from openquake.hazardlib.shakemap.validate import (
     ImpactParam, IMPACT_FORM_DEFAULTS, IMPACT_IMTS, impact_validate)
@@ -177,13 +178,18 @@ main_cmd.ses_seed = 'SES seed'
 main_cmd.local_timestamp = 'Local timestamp of the event (optional)'
 main_cmd.exposure_hdf5 = ('File containing the exposure, site model '
                           'and vulnerability functions')
-main_cmd.aggregate_exposure = 'Aggregate the exposure by site, taxonomy'
+# the boolean options are converted, otherwise any string given in the
+# command line (including "false") would be considered true
+main_cmd.aggregate_exposure = dict(
+    help='Aggregate the exposure by site, taxonomy', type=valid.boolean)
 main_cmd.station_data_file = 'CSV file with the station data'
 main_cmd.maximum_distance_stations = 'Maximum distance from stations in km'
 main_cmd.msr = 'Magnitude scaling relationship'
 main_cmd.approach = 'For instance use_shakemap_from_usgs'
 main_cmd.loglevel = 'Log level'
-main_cmd.make_impact_reports = 'Make two-page report for each involved country'
+main_cmd.make_impact_reports = dict(
+    help='Make two-page report for each involved country',
+    type=valid.boolean)
 main_cmd.within_event_correlation_model = (
     'Within-event correlation model (by default LothBaker2013)')
 main_cmd.between_event_correlation_model = (
