@@ -131,15 +131,17 @@ def main_cmd(usgs_id, rupture_file=None,
     monitor = performance.Monitor()
     _rup, rupdic, oqparams, err = impact_validate(
         post, User(level=userlevel), rupture_file, station_data_file, monitor)
+    if err:  # then oqparams is None
+        callback(None, oqparams, exc=err)
+        return
     if aggregate_exposure:
         oqparams['aggregate_exposure'] = 'true'
     if approach == 'use_shakemap_from_usgs':
         oqparams['secondary_perils'] = (
             'AllstadtEtAl2022Landslides, AllstadtEtAl2022Liquefaction')
         oqparams['intensity_measure_types'] = IMPACT_IMTS['shakemap']
-    if err:
-        callback(None, oqparams, exc=err)
-        return
+    if make_impact_reports:  # as in the WebUI
+        oqparams['postrisk_func'] = 'make_impact_reports.main'
 
     # in  testing mode create new job contexts
     [job] = engine.create_jobs([oqparams], loglevel, None,
