@@ -40,6 +40,11 @@ from openquake.hazardlib.calc.filters import upper_maxdist
 
 COUNTRY_PROFILES_BASE_URL = "https://github.com/gem/risk-profiles/tree/master"
 REPORT_DPI = 30 if any('pytest' in arg for arg in sys.argv) else 300
+# parameters of the rupture listed in the notes of the report
+RUPTURE_NOTES = {
+    'usgs_id': 'USGS identifier', 'lon': 'Longitude', 'lat': 'Latitude',
+    'dep': 'Depth', 'mag': 'Magnitude', 'rake': 'Rake', 'dip': 'Dip',
+    'strike': 'Strike'}
 
 
 def _fig_to_png(fig):
@@ -324,16 +329,18 @@ class CountryImpactReportBuilder:
         )
         rupdic = oqparam.rupture_dict
         meta = notes_data["metadata"]
-        meta.append(f'USGS identifier: {rupdic["usgs_id"]}')
-        meta.append(f'Longitude: {rupdic["lon"]}')
-        meta.append(f'Latitude: {rupdic["lat"]}')
-        meta.append(f'Depth: {rupdic["dep"]}')
-        # rounded as in the title of the event, see title_with_mag
-        meta.append(f'Magnitude: {float(rupdic["mag"]):.1f}')
-        meta.append(f'Rake: {rupdic["rake"]}')
-        meta.append(f'Dip: {rupdic["dip"]}')
-        meta.append(f'Strike: {rupdic["strike"]}')
-        if rupdic['approach'] != 'use_shakemap_from_usgs':
+        # the parameters missing in the rupture dictionary are not listed;
+        # for instance there is no dip nor strike when the ShakeMap is
+        # used from the command line
+        for key, name in RUPTURE_NOTES.items():
+            value = rupdic.get(key)
+            if value is None:
+                continue
+            if key == 'mag':
+                # rounded as in the title of the event, see title_with_mag
+                value = f'{float(value):.1f}'
+            meta.append(f'{name}: {value}')
+        if rupdic.get('approach') != 'use_shakemap_from_usgs':
             meta.append(f'Mosaic model: {oqparam.mosaic_model}')
             meta.append(
                 f'Tectonic region type: {oqparam.tectonic_region_type}')
