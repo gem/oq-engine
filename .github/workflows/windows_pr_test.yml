@@ -86,7 +86,7 @@ jobs:
             {
               Write-Host "Install on PR"
               Write-Host "Head ref: $env:GITHUB_HEAD_REF"
-              Write-Host "python install.py devel"
+              Write-Host "python install.py --opt-deps test devel"
               python install.py --opt-deps test devel
             }
             # already made by "--opt-deps test"
@@ -98,18 +98,18 @@ jobs:
           # python -m pip install pytest flake8
       - name: Test importing pyproj and hazardlib in both orders, to check the pyproj wheel
         run: |
-          C:\Users\runneradmin\openquake\Scripts\activate.ps1
-          cd D:\a\oq-engine\oq-engine\openquake
-          pytest baselib\tests\pyproj_wheel_test.py
-          pytest hazardlib\tests\pyproj_wheel_test.py
-          pytest hazardlib\tests\correlation_models  # test tolerance
+          C:/Users/runneradmin/openquake/Scripts/activate.ps1
+          cd D:/a/oq-engine/oq-engine/openquake
+          pytest baselib/tests/pyproj_wheel_test.py
+          pytest hazardlib/tests/pyproj_wheel_test.py
+          pytest hazardlib/tests/correlation_models  # test tolerance
       - name: Run Webui console and curl for the standalone tools
         timeout-minutes: 5
         run: |
-          C:\Users\runneradmin\openquake\Scripts\activate.ps1
+          C:/Users/runneradmin/openquake/Scripts/activate.ps1
           oq.exe --version
           ping 127.0.0.1 -n 3 > null
-          Start-Job -ScriptBlock{& oq.exe webui start 127.0.0.1:8800 -s 2>&1 > "$env:LOCALAPPDATA\Temp\webui.log" }
+          Start-Job -ScriptBlock{& oq.exe webui start 127.0.0.1:8800 -s 2>&1 > "$env:LOCALAPPDATA/Temp/webui.log" }
           ping 127.0.0.1 -n 6 > null
           do {
              Write-Host "waiting..."
@@ -129,9 +129,9 @@ jobs:
           ping 127.0.0.1 -n 6 > null
       - name: Run tests for hazardlib, sep, commands, engine, risklib, commonlib and baselib to test installation
         run: |
-          C:\Users\runneradmin\openquake\Scripts\activate.ps1
+          C:/Users/runneradmin/openquake/Scripts/activate.ps1
           oq --version
-          Start-Job -ScriptBlock{& 'C:\Users\runneradmin\openquake\Scripts\oq.exe' engine --upgrade-db}
+          Start-Job -ScriptBlock{& 'C:/Users/runneradmin/openquake/Scripts/oq.exe' engine --upgrade-db}
           sleep 10
-          cd D:\a\oq-engine\oq-engine\openquake
+          cd D:/a/oq-engine/oq-engine/openquake
           pytest -vv --doctest-modules --disable-warnings --color=yes --durations=10 sep commands engine risklib commonlib baselib
