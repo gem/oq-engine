@@ -32,7 +32,7 @@ from openquake.calculators.country_impact_report_utils import (
     get_configured_path, get_report_time_event, get_fatalities_loss_type)
 from openquake.calculators.export import (
     AGGRISK_FIELD_EXPLANATION, AGGRISK_FIELD_DESCRIPTION,
-    EXPOSED_VALUE_EXPLANATION, REPORTED_VALUE_EXPLANATION)
+    REPORT_EXPOSED_VALUE_EXPLANATION, REPORTED_VALUE_EXPLANATION)
 from openquake.calculators.postproc.plots import (
     plot_variable, plot_region_names, plot_assets_map, MapDataElements)
 from openquake.hazardlib.calc.filters import upper_maxdist
@@ -609,8 +609,8 @@ class CountryImpactReportBuilder:
                       else "Range of losses (5% - 95%)")
         table_data = [[
             self.Paragraph("<b>Impact metric</b>", body_left_style),
+            self.Paragraph(f"<b>{col_header}</b>", body_right_style),
             self.Paragraph("<b>Exposed value</b>", body_right_style),
-            self.Paragraph(f"<b>{col_header}</b>", body_right_style)
         ]]
         for meta in LOSS_METADATA.values():
             # NOTE: in order to make it easier to understand and communicate,
@@ -623,9 +623,9 @@ class CountryImpactReportBuilder:
             table_data.append([
                 self.Paragraph(meta["label"], body_left_style),
                 self.Paragraph(_humanize_summary_value(
-                    self.summary_data[exposed_key]), body_right_style),
+                    self.summary_data[meta["label"]]), body_right_style),
                 self.Paragraph(_humanize_summary_value(
-                    self.summary_data[meta["label"]]), body_right_style)
+                    self.summary_data[exposed_key]), body_right_style),
             ])
         summary_table = self.Table(
             table_data,
@@ -639,6 +639,9 @@ class CountryImpactReportBuilder:
             ("BACKGROUND", (0, 0), (-1, 0), self.colors.whitesmoke),
             ("PADDING", (0, 0), (-1, -1), 4),
             ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            # a single border encloses the impact metrics and their losses,
+            # to separate them from the exposed values
+            ("BOX", (0, 0), (1, -1), 1.5, self.colors.red),
         ]
         summary_table.setStyle(self.TableStyle(style_cmds))
         return summary_table
@@ -658,9 +661,18 @@ class CountryImpactReportBuilder:
 
         # the maximum distance is computed from the rupture, if available
         source = 'rupture' if self.rupture is not None else 'epicentre'
+        # the exposed values displayed in the summary table
+        population, assets = [
+            _humanize_summary_value(self.summary_data[
+                LOSS_METADATA[lt]["label"] + "_exposed"])
+            for lt in ('residents', 'number')]
+        expressed = 'estimates' if self.no_uncertainty else 'ranges'
         exposed_value_txt = (
-            f'The exposed value refers to the assets and population located'
-            f' within a {self.maximum_distance} km radius of the {source}.')
+            f'The impact metrics, expressed as {expressed} of potential'
+            ' losses, are calculated based on the exposed values, which'
+            f' refer to the population ({population}) and assets ({assets})'
+            f' located within a radius of {self.maximum_distance} km from'
+            f' the {source}.')
         left_bundle.append(
             self.Paragraph(exposed_value_txt, body_left_style))
         if self.no_uncertainty:
@@ -814,11 +826,11 @@ class CountryImpactReportBuilder:
         # items displayed in the first page of the report
         metrics = [(meta["label"], self._metric_explanation(lt))
                    for lt, meta in LOSS_METADATA.items()]
-        # NOTE: the fatalities are described with the occupants, even if
-        # the summary table uses the residents as exposed value also for
-        # the fatalities (see _build_summary_table)
-        exposed = [(meta["label"], EXPOSED_VALUE_EXPLANATION[lt])
-                   for lt, meta in LOSS_METADATA.items()]
+        # the population (i.e. the residents) is the exposed value of the
+        # fatalities and of the rendered homeless, while the assets (i.e.
+        # the number of buildings) are the exposed value of the buildings
+        # destroyed (see _build_summary_table)
+        exposed = list(REPORT_EXPOSED_VALUE_EXPLANATION.items())
         # statistic displayed in the maps, plus the ones in the table
         keys = {"Median": "q50", "Mean": "lossmea"}[self.loss_metric]
         keys = {keys, "q50"} if self.no_uncertainty else {
@@ -828,8 +840,7 @@ class CountryImpactReportBuilder:
                     if key in keys]
         return [
             ("Impact metrics", None, metrics),
-            ("Exposed value",
-             "The exposed value depends on the impact metric:", exposed),
+            ("Exposed value", None, exposed),
             ("Reported values", None, reported),
         ]
 
