@@ -25,6 +25,7 @@ import numpy
 from openquake.baselib.general import decode
 
 STATUS_KEY = 'impact_report_status'
+REPORTS_KEY = 'impact'  # group containing the reports, one per country
 GENERATED, SKIPPED, FAILED = 'generated', 'skipped', 'failed'
 SEE_LOG = 'see the job log for details'
 
@@ -57,6 +58,20 @@ def read_report_status(dstore):
     df = dstore.read_df(STATUS_KEY)
     return [{name: decode(value) for name, value in row.items()}
             for row in df.to_dict('records')]
+
+
+def complete_reports(dstore):
+    """
+    :param dstore: a datastore
+    :returns: the ISO3 codes of the countries having a complete report,
+        i.e. both in PDF and in PNG format; the incomplete reports left by
+        a failed generation in older engines are discarded
+    """
+    if REPORTS_KEY not in dstore:
+        return []
+    group = dstore[REPORTS_KEY]
+    return [iso3 for iso3 in group
+            if 'report_pdf' in group[iso3] and 'report_png' in group[iso3]]
 
 
 def relevant_report_status(statuses):
