@@ -155,7 +155,10 @@ def main_cmd(usgs_id, rupture_file=None,
     except Exception as exc:
         callback(job.calc_id, oqparams, exc=exc)
     else:
-        callback(job.calc_id, oqparams, exc=None)
+        # the outcome of the country impact reports, if requested, is
+        # passed as in the notification email sent by the WebUI
+        callback(job.calc_id, oqparams, exc=None,
+                 warnings=_get_report_lines(job.calc_id))
 
 
 main_cmd.usgs_id = 'ShakeMap ID'  # i.e. us6000m0xl

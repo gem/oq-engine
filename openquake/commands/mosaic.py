@@ -333,7 +333,9 @@ sample_rups.slowest = 'profile and show the slowest operations'
 impact_res = dict(count_errors=0, res_list=[])
 
 
-def callback(job_id, params, exc=None):
+def callback(job_id, params, exc=None, warnings=None):
+    # called by main_cmd at the end of each job; the warnings describe the
+    # outcome of the country impact reports, which are not requested here
     if exc:
         logging.error(str(exc), exc_info=True)
         impact_res['count_errors'] += 1
