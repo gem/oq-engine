@@ -19,7 +19,7 @@
 import os
 import pathlib
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, Mock, MagicMock, ANY
 import pytest
 import numpy
 import pandas
@@ -246,6 +246,28 @@ def test_cli_correlation_models(kw, level, expected):
     assert user.level == level
     assert (post['within_event_correlation_model'],
             post['between_event_correlation_model']) == expected
+
+
+def test_cli_report_lines():
+    # when the job succeeds, oq impact passes to the callback the outcome
+    # of the country impact reports, as in the WebUI notification email;
+    # the validation and the job are replaced by fakes
+    lines = ['Country impact report generated for: ITA', '']
+    job = MagicMock(calc_id=42)  # usable in a with statement
+    callback = Mock()
+    with patch.object(impact, 'impact_validate',
+                      return_value=(None, {}, {}, None)), \
+            patch.object(impact.engine, 'create_jobs', return_value=[job]), \
+            patch.object(impact.engine, 'run_jobs'), \
+            patch.object(impact, '_get_report_lines',
+                         return_value=lines) as get_lines:
+        impact.main_cmd('us6000t7zp', exposure_hdf5='exposure.hdf5',
+                        callback=callback, make_impact_reports=True)
+    get_lines.assert_called_once_with(42)
+    callback.assert_called_once_with(42, ANY, exc=None, warnings=lines)
+    # the reports are made as in the WebUI
+    oqparams = callback.call_args.args[1]
+    assert oqparams['postrisk_func'] == 'make_impact_reports.main'
 
 
 # Consistency between the status of the country impact reports and the
