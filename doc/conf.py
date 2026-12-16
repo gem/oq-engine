@@ -84,10 +84,10 @@ html_static_path = ["_static"]
 html_favicon = "_static/OQ-Logo circle_shade.png"
 
 
-json_url_path = ".ddown_doc.json"
-if not os.path.exists(json_url_path):
-    shutil.copyfile("samples/dot_ddown_doc.json.sample",
-                    json_url_path)
+json_url_path = "https://docs.openquake.org/.ddown_doc.json"
+# if not os.path.exists(json_url_path):
+#     shutil.copyfile("samples/dot_ddown_doc.json.sample",
+#                     json_url_path)
 
 it_is_master = False
 
