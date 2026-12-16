@@ -24,10 +24,22 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        #os: [windows-2022, windows-2025]
+        # os: [windows-2022, windows-2025]
         os: [windows-2022]
         python-version: ["3.13", "3.14"]
     steps:
+      - name: Extract Branch Name
+        shell: bash
+        run: |
+          if [ "${{ github.event.inputs.git-ref }}" ]; then
+              echo "branch=${{ github.event.inputs.git-ref }}"
+              echo "branch=${{ github.event.inputs.git-ref }}" >> $GITHUB_OUTPUT
+          else
+              echo "branch=${GITHUB_HEAD_REF:-${GITHUB_REF#refs/heads/}}"
+              echo "branch=${GITHUB_HEAD_REF:-${GITHUB_REF#refs/heads/}}" >> $GITHUB_OUTPUT
+          fi
+        id: extract_branch
+
       - name: Check out the codebase.
         uses: actions/checkout@v6
       - name: Clone Repository (Custom Ref)
@@ -59,9 +71,9 @@ jobs:
           #
           if ($Env:BRANCH)
           {
-            Write-Host "Install with workflow_dispatch"
-            Write-Host "python install.py --opt-deps test devel --version ${env:BRANCH}"
-            python install.py devel --opt-deps test --version ${env:BRANCH}
+            Write-Host "Install with workflow_dispatch for branch ${{ steps.extract_branch.outputs.branch }}"
+            Write-Host "python install.py --opt-deps test devel"
+            python install.py devel --opt-deps test
           }
           else
           {
