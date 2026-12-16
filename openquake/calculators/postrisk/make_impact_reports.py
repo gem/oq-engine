@@ -31,7 +31,7 @@ from openquake.calculators.country_impact_report_builder import (
     CountryImpactReportBuilder)
 from openquake.calculators.extract import extract, _get_data
 from openquake.calculators.postrisk.impact_report_status import (
-    GENERATED, SKIPPED, FAILED, SEE_LOG, save_report_status)
+    GENERATED, SKIPPED, FAILED, SEE_LOG, REPORTS_KEY, save_report_status)
 from openquake.calculators.country_impact_report_utils import (
     EventContext, ReportOptions, LOSS_METADATA, get_configured_path,
     get_fatalities_loss_type, points_to_gdf)
@@ -300,6 +300,19 @@ def _save_report_status(dstore, statuses):
         )
 
 
+def _remove_reports(dstore, key=REPORTS_KEY):
+    # Remove the reports stored under the given key (by default all of
+    # them, otherwise the one of a single country), so that outdated or
+    # incomplete reports are not offered for download; a failure is only
+    # logged, so that it does not stop the generation of the other reports
+    try:
+        if key in dstore:
+            del dstore[key]
+    except Exception:
+        logging.error(f"Could not remove {key} from the datastore",
+                      exc_info=True)
+
+
 def _make_country_report(iso3, dstore, oqparam, adm_level, ctx, cache):
     # Make the report for a single country and return the pair
     # (status, reason); ctx is the tuple returned by _build_report_contexts
@@ -327,6 +340,9 @@ def _generate_reports(dstore, adm_level, threshold_deg, calc_id):
     try:
         dstore.close()
         dstore.open('r+')
+        # the reports of a previous generation are replaced, so that the
+        # reports offered for download are consistent with the new status
+        _remove_reports(dstore)
         dstore.export_dir = (
             config.directory.custom_tmp or tempfile.gettempdir())
         oqparam = dstore['oqparam']
@@ -355,6 +371,8 @@ def _generate_reports(dstore, adm_level, threshold_deg, calc_id):
         except Exception:
             _log_report_error(
                 f"Error while generating impact report for {iso3}")
+            # the report may have been partially saved
+            _remove_reports(dstore, f'{REPORTS_KEY}/{iso3}')
             status, reason = FAILED, ''
         statuses.append((iso3, status, reason))
     _save_report_status(dstore, statuses)
