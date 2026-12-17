@@ -49,7 +49,9 @@ class TestAeloFormErrors:
         page.on('pageerror', lambda error: errors.append(str(error)))
         page.route('**/v1/aelo_site_classes',
                    lambda route: pending.append(route))
-        page.reload()
+        # Firefox delays load until the intercepted request is released.
+        with page.expect_request('**/v1/aelo_site_classes'):
+            page.reload(wait_until='domcontentloaded')
         page.locator('#asce_version').select_option(asce_version)
         assert len(pending) == 1
         assert errors == []
