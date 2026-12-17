@@ -48,8 +48,10 @@ from openquake.baselib import parallel, hdf5
 from openquake.baselib.general import humansize, block_splitter
 from openquake.hazardlib import valid, source_reader
 from openquake.hazardlib.calc.displacement import (
-    calc_rates, DEFAULT_RED_CFG, FLOATING_CODES, SurfaceRuptures)
+    calc_rates, get_lower_depth, explicit_ruptures, DEFAULT_RED_CFG,
+    FLOATING_CODES, SurfaceRuptures)
 from openquake.hazardlib.calc.mean_rates import to_probs
+from openquake.hazardlib.codes import NON_PARAMETRIC
 from openquake.hazardlib.map_array import (
     MapArray, compute_hazard_maps, rates_dt)
 from openquake.hazardlib.pfd_lt import (
@@ -147,6 +149,34 @@ def pfd_methods(pfd_lt):
     return methods
 
 
+def pinned_geometry(pfd_lt):
+    """
+    :param pfd_lt: a :class:`~openquake.hazardlib.pfd_lt.PFDLogicTree`
+    :returns: a list of triples ``(branch_id, class_name, params)`` for the
+        primary surface-rupture branches that pin a parameter describing
+        the geometry of the fault (the dip or the seismogenic depth of
+        Mammarella et al. 2024), which otherwise comes from each source
+    """
+    out = []
+    available = get_available('primary_surf_rup')
+    for branchset in pfd_lt.branchsets:
+        slot = PFD_SLOTS_BY_UTYPE.get(branchset.uncertainty_type)
+        if slot != 'primary_surf_rup':
+            continue
+        for branch in branchset.branches:
+            if not isinstance(branch.value, tuple):
+                continue  # dummy/pseudo branch
+            class_name, params = branch.value
+            cls = available.get(class_name)
+            if cls is None:
+                continue
+            pinned = PFDModelAdapter(
+                cls(**params), params).pinned_geometry_params()
+            if pinned:
+                out.append((branch.branch_id, class_name, pinned))
+    return out
+
+
 def set_pfd_methods(cmakers, methods):
     """
     Attach the multi-fault reference-line union to the cmakers and add the
@@ -174,26 +204,47 @@ def _mags(mags):
 
 
 def _surface_ctxs(src, cmaker, sitecol, tolerance):
-    # the contexts of the ruptures of the source at the surface
-    if src.code not in FLOATING_CODES:
+    # the contexts of the ruptures of the source at the surface, with the
+    # declared lower seismogenic depth as zbot
+    if src.code in FLOATING_CODES:
+        # the down-dip float gives the geometry, not a probability:
+        # the surface positions carry the whole rate of their magnitude
+        # and P(SR | m) comes from the primary surface-rupture model only
+        surf = SurfaceRuptures(src, tolerance)
+        ctxs = list(cmaker.get_ctxs(surf, sitecol))
+        if surf.blind:
+            logging.warning(
+                'Source %s: the ruptures of magnitude %s have positions '
+                'along strike where no top edge is within '
+                'surface_rupture_depth_tolerance_km=%s of the surface; '
+                'there they are treated as blind and give no '
+                'displacement hazard (annual rate %.3e discarded)',
+                src.source_id, _mags(surf.blind), tolerance,
+                sum(surf.blind.values()))
+        # a collapsed rupture stands for all the down-dip positions,
+        # so its bottom is the bottom of the source
+        groups = [(surf.lower_depth, ctxs)]
+    else:
         # the ruptures are given one by one (no float): a rupture with a
-        # buried top edge is a blind rupture by construction
-        return [ctx for ctx in cmaker.get_ctxs(src, sitecol)
-                if float(numpy.asarray(ctx.ztor).flat[0]) <= tolerance]
-    # the down-dip float gives the geometry, not a probability: the
-    # surface positions carry the whole rate of their magnitude and
-    # P(SR | m) comes from the primary surface-rupture model only
-    surf = SurfaceRuptures(src, tolerance)
-    ctxs = list(cmaker.get_ctxs(surf, sitecol))
-    if surf.blind:
-        logging.warning(
-            'Source %s: the ruptures of magnitude %s have positions along '
-            'strike where no top edge is within '
-            'surface_rupture_depth_tolerance_km=%s of the surface; there '
-            'they are treated as blind and give no displacement hazard '
-            '(annual rate %.3e discarded)', src.source_id, _mags(surf.blind),
-            tolerance, sum(surf.blind.values()))
-    return ctxs
+        # buried top edge is a blind rupture by construction. The declared
+        # depth is the one of the characteristic fault, if any, or the one
+        # of each explicit rupture of a non-parametric source
+        parts = (explicit_ruptures(src) if src.code == NON_PARAMETRIC
+                 else [(get_lower_depth(src), src)])
+        groups = []
+        for depth, rups in parts:
+            groups.append((depth, [
+                ctx for ctx in cmaker.get_ctxs(rups, sitecol)
+                if float(numpy.asarray(ctx.ztor).flat[0]) <= tolerance]))
+    out = []
+    for depth, ctxs in groups:
+        if depth is not None:
+            # the seismogenic depth seen by the surface-rupture models is
+            # the declared one, not the bottom of the rupture mesh
+            for ctx in ctxs:
+                ctx.zbot[:] = depth
+        out.extend(ctxs)
+    return out
 
 
 def displacement(srcs, cmaker, sitecol, pfd_lt, rlzs, monitor):
@@ -292,6 +343,12 @@ class DisplacementCalculator(base.HazardCalculator):
         cmakers = self.csm.get_cmakers()
         # only the reference-line methods the PFD models actually declare
         set_pfd_methods(cmakers, pfd_methods(pfd_lt))
+        for branch_id, class_name, pinned in pinned_geometry(pfd_lt):
+            logging.warning(
+                'PFD branch %s sets %s for %s on matching sources. '
+                'Omit a parameter to use the corresponding source value.',
+                branch_id, ', '.join('%s=%s' % kv for kv in pinned.items()),
+                class_name)
         # the sparse table from which the curves are recomputed
         self.datastore.create_df(
             '_rates', [(n, rates_dt[n]) for n in rates_dt.names], GZIP)

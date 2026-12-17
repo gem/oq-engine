@@ -247,14 +247,21 @@ def to_surface(pairs):
         if tag == 'simpleFaultGeometry':
             coords, usd, lsd, dip, spacing = extra
             trace = geo.Line([geo.Point(*p) for p in coords])
-            surfaces.append(geo.SimpleFaultSurface.from_fault_data(
-                trace, usd, lsd, dip, spacing))
+            surface = geo.SimpleFaultSurface.from_fault_data(
+                trace, usd, lsd, dip, spacing)
+            # the declared lower seismogenic depth, as in the source
+            # converter, for the PFD calculator
+            surface.original_zbot = float(lsd)
+            surfaces.append(surface)
         elif tag == 'complexFaultGeometry':
             all_coords, spacing = extra
             edges = [geo.Line([geo.Point(*p) for p in coords])
                      for coords in all_coords]
-            surfaces.append(geo.ComplexFaultSurface.from_fault_data(
-                edges, spacing))
+            surface = geo.ComplexFaultSurface.from_fault_data(edges, spacing)
+            # and the deepest point of the declared bottom edge
+            surface.original_zbot = float(
+                max(point.depth for point in edges[-1]))
+            surfaces.append(surface)
         elif tag == 'planarSurface':
             tl, tr, br, bl = extra
             surface = geo.PlanarSurface.from_corner_points(
