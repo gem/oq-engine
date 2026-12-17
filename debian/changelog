@@ -1,4 +1,7 @@
   [Christopher Brooks]
+  * Fixed ESHM20 BCHydro XVF taper validation to prevent silently
+    ignored arguments and NaN predictions from invalid bounds;
+    corrected parameter documentation and added regression tests.
   * In AELO mode raise a hard error if specifying reference site
     conditions in addition to `site_model_file` given it contains
     per-site parameters that must be used for specified AELO site
