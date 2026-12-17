@@ -41,6 +41,35 @@ def aelo_form(authenticated_page):
 @pytest.mark.parametrize('user', [2], indirect=True)
 @pytest.mark.parametrize('application_mode', ['AELO'], indirect=True)
 class TestAeloFormErrors:
+    @pytest.mark.parametrize('asce_version', ['ASCE7-22', 'ASCE7-16'])
+    def test_site_classes_loading(self, authenticated_page, asce_version):
+        page = authenticated_page
+        errors = []
+        pending = []
+        page.on('pageerror', lambda error: errors.append(str(error)))
+        page.route('**/v1/aelo_site_classes',
+                   lambda route: pending.append(route))
+        page.reload()
+        page.locator('#asce_version').select_option(asce_version)
+        assert len(pending) == 1
+        assert errors == []
+        site_class = page.locator('#site_class')
+        expect(site_class).to_be_disabled()
+        expect(site_class.locator('option')).to_have_text(
+            ['-- 2. Select ASCE standards first --'])
+        expect(page.locator('#vs30')).to_be_disabled()
+        route = pending.pop()
+        response = route.fetch()
+        classes = response.json()[asce_version]
+        route.fulfill(response=response)
+        expect(site_class).to_be_enabled()
+        expect(site_class).to_have_value('BC')
+        expected = (['BC'] if asce_version == 'ASCE7-16' else list(classes))
+        expect(site_class.locator('option')).to_have_text(
+            [classes[key]['display_name'] for key in expected])
+        expect(page.locator('#vs30')).to_have_value(str(classes['BC']['vs30']))
+        assert errors == []
+
     def test_spinner_on_second_submission(self, aelo_form):
         pending = []
         page = aelo_form

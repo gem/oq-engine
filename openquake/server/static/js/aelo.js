@@ -48,8 +48,8 @@ window.initAeloForm = function() {
 
         site_class_select.empty();
 
-        if (!asce_version) {
-            // If no ASCE version is selected, lock the dropdowns back down
+        if (!asce_version || !window.AELO.site_classes[asce_version]) {
+            // Lock the dropdowns until a version and its classes are ready.
             site_class_select.prop('disabled', true);
             site_class_select.append($('<option>', {
                 value: '',
