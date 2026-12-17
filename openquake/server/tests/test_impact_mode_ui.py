@@ -24,6 +24,45 @@ from openquake.server.tests.pages.impact_page import (
     ImpactPageLevel0, ImpactPageLevel1, ImpactPageLevel2)
 from playwright.sync_api import expect
 
+# NB: page.route(url_pattern, handler) intercepts the requests of the
+# browser matching the pattern, which never reach the server: the handler
+# receives each one as a Route object and either answers it at once with
+# route.fulfill(status=..., json=...) or keeps it, to answer it later in
+# the test (e.g. to check the page while the request is pending).
+# The routes added later take precedence over the ones added before.
+
+# a 1x1 transparent PNG, encoded as the maps returned by the server
+PNG = ('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAA'
+       'AAYAAjCB0C8AAAAASUVORK5CYII=')
+
+# a reply of /v1/calc/impact_get_rupture_data with an intensity map only
+# (no pga_map_png), so that only the intensity map can show the image row
+RUPTURE_DATA = dict(
+    lon=10.0, lat=45.0, dep=10.0, mag=6.0, rake=0.0, dip=90, strike=0,
+    maximum_distance=100, truncation_level=3,
+    local_timestamp='2026-12-04 10:00:00+01:00', time_event='day',
+    rupture_file=None, rupture_was_loaded=False, mosaic_models=['EUR'],
+    trts={'EUR': ['Active Shallow Crust']}, mosaic_model='EUR',
+    trt='Active Shallow Crust', mmi_map_png=PNG, title='Test event')
+
+
+@pytest.fixture
+def impact_rupture(authenticated_page):
+    # retrieve the rupture data, served by the test, with an approach
+    # that shows the button to retrieve the stations
+    page = authenticated_page
+    ImpactPageLevel2(page).set_approach('Use point rupture from the USGS')
+    # answer the rupture request with RUPTURE_DATA, instead of letting the
+    # server download the data from the USGS
+    page.route('**/v1/calc/impact_get_rupture_data',
+               lambda route: route.fulfill(json=RUPTURE_DATA))
+    # submit the form directly, without entering a USGS id, since the
+    # reply is fake anyway
+    page.evaluate("$('#impact_get_rupture_form').submit()")
+    # the reply has been handled when its longitude is in the form
+    expect(page.locator('#lon')).to_have_value('10')
+    return page
+
 
 @pytest.mark.parametrize("user", [0], indirect=True)
 @pytest.mark.parametrize("application_mode", ["IMPACT"], indirect=True)
@@ -383,3 +422,76 @@ def test_login_wrong_password(page, live_server, user, test_credentials,
                               application_mode):
     LoginPage(page, live_server.url).check_wrong_password(
         test_credentials['username'])
+
+
+@pytest.mark.parametrize('user', [2], indirect=True)
+@pytest.mark.parametrize('application_mode', ['IMPACT'], indirect=True)
+@pytest.mark.parametrize('default_usgs_id', [''], indirect=True)
+class TestImpactForm:
+    def test_intensity_map_only(self, impact_rupture, default_usgs_id):
+        # before, a wrong selector left the row hidden when there was no
+        # PGA map; the other tests always received both maps
+        page = impact_rupture
+        # the floating 1x1 map gives no height to the row, so that
+        # Playwright would consider it hidden anyway: check its display
+        expect(page.locator('#shakemap-image-row')).to_have_css(
+            'display', 'block')
+        expect(page.locator('#intensity-map')).to_have_css(
+            'display', 'block')
+
+    @pytest.mark.parametrize('button, endpoint, spinner', [
+        ('#getStationDataFromUsgs', '**/v1/impact_get_stations_from_usgs',
+         '#get_stations_from_usgs_waiting'),
+        ('#submit_impact_calc', '**/v1/calc/impact_run',
+         '.submit_impact_calc_waiting')])
+    def test_spinner_on_every_request(self, impact_rupture, default_usgs_id,
+                                      button, endpoint, spinner):
+        # the spinner is hidden at the end of each request; before, it was
+        # never shown again for the second request
+        page = impact_rupture
+        # keep each request unanswered in pending, to check the spinner
+        # while it is pending; it is answered by pending.pop().fulfill()
+        pending = []
+        page.route(endpoint, lambda route: pending.append(route))
+        for attempt in range(2):
+            with page.expect_request(endpoint):
+                page.locator(button).click()
+            expect(page.locator(spinner)).to_be_visible()
+            # a failure is the shortest way to end the request
+            pending.pop().fulfill(status=400, json={'error_msg': 'Retry'})
+            dialog = page.locator('#errorDialog')
+            expect(dialog.locator('.modal-body-pre')).to_have_text('Retry')
+            dialog.get_by_role('button', name='Close').click()
+            expect(dialog).to_be_hidden()
+            expect(page.locator(spinner)).to_be_hidden()
+            expect(page.locator(button)).to_be_enabled()
+
+    def test_spinner_static_url(self, impact_rupture, default_usgs_id,
+                                settings):
+        # the spinner URL must include the WEBUI_PATHPREFIX, like STATIC_URL;
+        # before, it was hardcoded as /static/
+        page = impact_rupture
+        assert page.evaluate('gem_static_url') == settings.STATIC_URL
+        # check the URL with a prefix without moving the server
+        page.evaluate("gem_static_url = '/prefixed/static/'")
+        # keep the request unanswered, so that the spinner stays visible
+        # until the check; it is answered at the end
+        pending = []
+        endpoint = '**/v1/impact_get_stations_from_usgs'
+        page.route(endpoint, lambda route: pending.append(route))
+        with page.expect_request(endpoint):
+            page.locator('#getStationDataFromUsgs').click()
+        spinner_img = page.locator(
+            '#get_stations_from_usgs_waiting .loading-spinner')
+        expect(spinner_img).to_have_attribute(
+            'src', '/prefixed/static/img/spinner.gif')
+        pending.pop().fulfill(status=400, json={'error_msg': 'Retry'})
+
+    def test_no_leaked_globals(self, impact_rupture, default_usgs_id):
+        page = impact_rupture
+        # the forms are reset when changing approach, with loops whose
+        # variables were not declared, so that they became globals
+        ImpactPageLevel2(page).set_approach(
+            'Provide earthquake rupture parameters')
+        for name in ['field', 'select_id']:
+            assert page.evaluate(f'typeof window.{name}') == 'undefined'
