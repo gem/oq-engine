@@ -45,15 +45,23 @@ window.initAeloForm = function() {
         const asce_version = $(this).val();
         const site_class_select = $('select#site_class');
         const input_vs30 = $('input#vs30');
+        const loading_error = window.AELO.site_classes_error;
 
         site_class_select.empty();
+        $('#aelo_site_classes_status').text(loading_error);
 
         if (!asce_version || !window.AELO.site_classes[asce_version]) {
             // Lock the dropdowns until a version and its classes are ready.
+            let placeholder = '-- 2. Select ASCE standards first --';
+            if (loading_error) {
+                placeholder = '-- Site classes unavailable --';
+            } else if (asce_version) {
+                placeholder = '-- Loading site classes... --';
+            }
             site_class_select.prop('disabled', true);
             site_class_select.append($('<option>', {
                 value: '',
-                text: '-- 2. Select ASCE standards first --',
+                text: placeholder,
                 selected: true,
                 disabled: true
             }));
@@ -111,6 +119,9 @@ window.initAeloForm = function() {
         const site_classes = window.AELO.site_classes[asce_version];
         // Disabled required fields do not prevent submission while loading.
         if (!site_classes || !site_classes[site_class]) {
+            $('#aelo_site_classes_status').text(
+                window.AELO.site_classes_error ||
+                'Site classes are still loading. Please wait.');
             return;
         }
         $('.submit_aelo_calc_waiting').show();

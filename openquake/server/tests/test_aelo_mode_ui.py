@@ -38,20 +38,34 @@ def aelo_form(authenticated_page):
     return authenticated_page
 
 
+@pytest.fixture
+def pending_site_classes(authenticated_page):
+    page = authenticated_page
+    errors = []
+    pending = []
+    page.on('pageerror', lambda error: errors.append(str(error)))
+    page.route('**/v1/aelo_site_classes',
+               lambda route: pending.append(route))
+    # Firefox delays load until the intercepted request is released.
+    with page.expect_request('**/v1/aelo_site_classes'):
+        page.reload(wait_until='domcontentloaded')
+    # Observe the real submit event after the application's handler runs.
+    page.evaluate('''() => {
+        window.aeloSubmitPrevented = [];
+        document.querySelector('#aelo_run_form').addEventListener(
+            'submit', event => {
+                window.aeloSubmitPrevented.push(event.defaultPrevented);
+            });
+    }''')
+    return page, pending, errors
+
+
 @pytest.mark.parametrize('user', [2], indirect=True)
 @pytest.mark.parametrize('application_mode', ['AELO'], indirect=True)
 class TestAeloFormErrors:
     @pytest.mark.parametrize('asce_version', ['ASCE7-22', 'ASCE7-16'])
-    def test_site_classes_loading(self, authenticated_page, asce_version):
-        page = authenticated_page
-        errors = []
-        pending = []
-        page.on('pageerror', lambda error: errors.append(str(error)))
-        page.route('**/v1/aelo_site_classes',
-                   lambda route: pending.append(route))
-        # Firefox delays load until the intercepted request is released.
-        with page.expect_request('**/v1/aelo_site_classes'):
-            page.reload(wait_until='domcontentloaded')
+    def test_site_classes_loading(self, pending_site_classes, asce_version):
+        page, pending, errors = pending_site_classes
         form = AeloPage(page)
         form.set_location(45, 9)
         form.set_site_name('Pavia')
@@ -61,7 +75,7 @@ class TestAeloFormErrors:
         site_class = page.locator('#site_class')
         expect(site_class).to_be_disabled()
         expect(site_class.locator('option')).to_have_text(
-            ['-- 2. Select ASCE standards first --'])
+            ['-- Loading site classes... --'])
         expect(page.locator('#vs30')).to_be_disabled()
         submissions = []
 
@@ -70,17 +84,20 @@ class TestAeloFormErrors:
             route.fulfill(status=400, json={'error_msg': 'Try again'})
 
         page.route('**/v1/calc/aelo_run', respond_to_submission)
-        original_url = page.url
         page.locator('#submit_aelo_calc').click(no_wait_after=True)
         assert errors == []
-        assert page.url == original_url
+        assert page.evaluate('window.aeloSubmitPrevented') == [True]
         assert submissions == []
+        status = page.locator('#aelo_site_classes_status')
+        expect(status).to_have_text(
+            'Site classes are still loading. Please wait.')
         expect(page.locator('.submit_aelo_calc_waiting')).to_be_hidden()
         expect(page.locator('#submit_aelo_calc')).to_be_enabled()
         route = pending.pop()
         response = route.fetch()
         classes = response.json()[asce_version]
         route.fulfill(response=response)
+        expect(status).to_be_empty()
         expect(site_class).to_be_enabled()
         expect(site_class).to_have_value('BC')
         expected = (['BC'] if asce_version == 'ASCE7-16' else list(classes))
@@ -91,6 +108,34 @@ class TestAeloFormErrors:
             page.locator('#submit_aelo_calc').click()
         expect(page.locator('#errorDialog')).to_be_visible()
         assert len(submissions) == 1
+        assert page.evaluate('window.aeloSubmitPrevented') == [True, True]
+        assert errors == []
+
+    def test_site_classes_load_failure(self, pending_site_classes):
+        page, pending, errors = pending_site_classes
+        submissions = []
+        page.route('**/v1/calc/aelo_run',
+                   lambda route: submissions.append(route))
+        pending.pop().fulfill(status=503, body='Service unavailable')
+        status = page.locator('#aelo_site_classes_status')
+        message = ('Unable to load site classes. '
+                   'Reload the page to try again.')
+        expect(status).to_have_text(message)
+        form = AeloPage(page)
+        form.set_location(45, 9)
+        form.set_site_name('Pavia')
+        for version in ('ASCE7-22', 'ASCE7-16'):
+            form.select_asce_version(version)
+            expect(page.locator('#site_class')).to_be_disabled()
+            expect(page.locator('#site_class option')).to_have_text(
+                ['-- Site classes unavailable --'])
+            expect(page.locator('#vs30')).to_be_disabled()
+            page.locator('#submit_aelo_calc').click(no_wait_after=True)
+            expect(status).to_have_text(message)
+            expect(page.locator('.submit_aelo_calc_waiting')).to_be_hidden()
+            expect(page.locator('#submit_aelo_calc')).to_be_enabled()
+        assert page.evaluate('window.aeloSubmitPrevented') == [True, True]
+        assert submissions == []
         assert errors == []
 
     def test_spinner_on_second_submission(self, aelo_form):
