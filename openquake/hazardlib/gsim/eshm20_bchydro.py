@@ -62,15 +62,16 @@ class FABATaperSFunc(FABATaperStep):
     (Named such because of its S-like shape.)
 
     :param float a:
-        'ceiling', where the function begins falling from 1.
+        Finite lower bound, where the taper is zero (required).
     :param float b:
-        'floor', where the function reaches zero.
+        Finite upper bound, where the taper is one (required).
     """
-    def __init__(self, a=0., b=0.):
+    def __init__(self, a, b):
         self.a = a
         self.b = b
-        # a must be less than or equal to b
-        assert self.a <= self.b
+        # Bounds must be finite, with a strictly less than b
+        if not (np.isfinite(a) and np.isfinite(b) and a < b):
+            raise ValueError("SFunc requires finite bounds a < b")
 
     def __call__(self, x):
         """
@@ -160,11 +161,15 @@ class FABATaperGaussian(FABATaperStep):
     def __init__(self, a=-np.inf, b=np.inf, sigma=1.0):
         self.sigma = sigma
         # Gaussian sigma must be positive non-zero and upper bound must be
-        # greater than or equal to the lower bound
+        # strictly greater than the lower bound
         assert self.sigma > 0
-        assert b >= a
+        if not b > a:
+            raise ValueError("Gaussian taper requires a < b")
         self.phi_a = phix(a / self.sigma)
         self.phi_diff = phix(b / self.sigma) - self.phi_a
+        if not self.phi_diff > 0:
+            raise ValueError(
+                "Gaussian taper bounds must have positive probability")
 
     def __call__(self, x):
         """
@@ -192,9 +197,9 @@ class BCHydroESHM20SInter(AbrahamsonEtAl2015SInter):
     ESHM20 adjustment of the BC Hydro GMPE for subduction interface events with
     theta6 calibrated to Mediterranean data.
 
-    Introduces several configurable parameters; theta6_adjustment,
-    sigma_mu_epsilon, and faba_model. Please see the original BCHydro
-    model (in abrahamson_2015.py) for an explanation of these parameters.
+    Introduces several configurable parameters: theta6_adjustment,
+    sigma_mu_epsilon, and faba_taper_model. Please see the original
+    BCHydro model (in abrahamson_2015.py) for an explanation.
     """
     kind = "eshm20"
 

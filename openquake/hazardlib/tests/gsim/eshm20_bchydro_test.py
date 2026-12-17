@@ -64,6 +64,34 @@ class FABATaperTestCase(unittest.TestCase):
                              0.841637913, 1.0, 1.0])
         np.testing.assert_array_almost_equal(model(self.x), expected, 7)
 
+    def test_invalid_taper_bounds(self):
+        for taper in (FABATaperSFunc, FABATaperGaussian):
+            for a, b in ((0., 0.), (1., 0.)):
+                with self.subTest(taper=taper.__name__, a=a, b=b):
+                    with self.assertRaisesRegex(ValueError, "a < b"):
+                        taper(a=a, b=b)
+
+    def test_gaussian_zero_probability(self):
+        for a, b in ((10., 11.), (-11., -10.)):
+            with self.subTest(a=a, b=b):
+                with self.assertRaisesRegex(ValueError, "probability"):
+                    FABATaperGaussian(a=a, b=b)
+
+
+class BCHydroESHM20ConfigurationTestCase(unittest.TestCase):
+    def test_unused_faba_args(self):
+        for gsim in (BCHydroESHM20SInter, BCHydroESHM20SSlab):
+            for kwargs in ({"faba_model": "Step"},
+                           {"a": -100., "b": 100.}):
+                with self.subTest(gsim=gsim.__name__, kwargs=kwargs):
+                    with self.assertRaisesRegex(
+                            TypeError, "faba_taper_model"):
+                        gsim(**kwargs)
+
+    def test_sfunc_requires_bounds(self):
+        with self.assertRaises(TypeError):
+            BCHydroESHM20SInter(faba_taper_model="SFunc")
+
 
 # Subduction Interface
 class BCHydroESHM20SInterCentralTestCase(BaseGSIMTestCase):
