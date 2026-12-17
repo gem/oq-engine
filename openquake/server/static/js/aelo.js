@@ -17,6 +17,20 @@
 window.initAeloForm = function() {
     // NOTE: avoiding to call it DEFAULT_SITE_CLASS to avoid confusion with the 'default' one
     const PRESELECTED_SITE_CLASS = 'BC';
+    let submitting = false;
+
+    // Disabled Vs30 fields are populated from the selected site class.
+    function update_submit_button() {
+        const asce_version = $('#asce_version').val();
+        const site_class = $('#site_class').val();
+        const site_classes = window.AELO.site_classes[asce_version];
+        const inputs_complete = $('#aelo_run_form [required]:enabled')
+            .get().every(input => input.value.trim() !== '');
+        const disabled = submitting || !site_classes ||
+            !site_classes[site_class] || !inputs_complete;
+        $('#submit_aelo_calc').prop('disabled', disabled);
+        return !disabled;
+    }
 
     var vs30_original_placeholder = $('input#vs30').attr('placeholder');
     $('select#site_class').on('change', function() {
@@ -124,8 +138,12 @@ window.initAeloForm = function() {
                 'Site classes are still loading. Please wait.');
             return;
         }
+        if (!update_submit_button()) {
+            return;
+        }
+        submitting = true;
+        update_submit_button();
         $('.submit_aelo_calc_waiting').show();
-        $('#submit_aelo_calc').prop('disabled', true);
         $('.submit_aelo_calc_waiting').html(
             '<img src="' + gem_static_url + 'img/spinner.gif" ' +
             'class="loading-spinner" /> Processing...');
@@ -174,7 +192,8 @@ window.initAeloForm = function() {
                 'AELO request failed (HTTP ' + data.status + ').';
             diaerror.show_text(false, "Error", err_msg);
         }).always(function () {
-            $('#submit_aelo_calc').prop('disabled', false);
+            submitting = false;
+            update_submit_button();
             $('.submit_aelo_calc_waiting').hide();
         });
     });
@@ -182,4 +201,8 @@ window.initAeloForm = function() {
     $("#aelo_run_form input").click(function() {
         $(this).css("background-color", "white");
     });
+    $('#aelo_run_form').on('input change', 'input, select', function() {
+        update_submit_button();
+    });
+    update_submit_button();
 }

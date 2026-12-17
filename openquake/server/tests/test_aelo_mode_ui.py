@@ -84,7 +84,9 @@ class TestAeloFormErrors:
             route.fulfill(status=400, json={'error_msg': 'Try again'})
 
         page.route('**/v1/calc/aelo_run', respond_to_submission)
-        page.locator('#submit_aelo_calc').click(no_wait_after=True)
+        expect(page.locator('#submit_aelo_calc')).to_be_disabled()
+        # A programmatic submit must also be safe while the button is locked.
+        page.locator('#aelo_run_form').evaluate('form => form.requestSubmit()')
         assert errors == []
         assert page.evaluate('window.aeloSubmitPrevented') == [True]
         assert submissions == []
@@ -92,7 +94,7 @@ class TestAeloFormErrors:
         expect(status).to_have_text(
             'Site classes are still loading. Please wait.')
         expect(page.locator('.submit_aelo_calc_waiting')).to_be_hidden()
-        expect(page.locator('#submit_aelo_calc')).to_be_enabled()
+        expect(page.locator('#submit_aelo_calc')).to_be_disabled()
         route = pending.pop()
         response = route.fetch()
         classes = response.json()[asce_version]
@@ -130,13 +132,64 @@ class TestAeloFormErrors:
             expect(page.locator('#site_class option')).to_have_text(
                 ['-- Site classes unavailable --'])
             expect(page.locator('#vs30')).to_be_disabled()
-            page.locator('#submit_aelo_calc').click(no_wait_after=True)
+            expect(page.locator('#submit_aelo_calc')).to_be_disabled()
+            page.locator('#aelo_run_form').evaluate(
+                'form => form.requestSubmit()')
             expect(status).to_have_text(message)
             expect(page.locator('.submit_aelo_calc_waiting')).to_be_hidden()
-            expect(page.locator('#submit_aelo_calc')).to_be_enabled()
+            expect(page.locator('#submit_aelo_calc')).to_be_disabled()
         assert page.evaluate('window.aeloSubmitPrevented') == [True, True]
         assert submissions == []
         assert errors == []
+
+    def test_submit_requires_inputs(self, authenticated_page):
+        page = authenticated_page
+        button = page.locator('#submit_aelo_calc')
+        expect(button).to_be_disabled()
+        values = {'lat': '45', 'lon': '9', 'site_name': 'Pavia'}
+        for field, value in values.items():
+            page.locator(f'#{field}').fill(value)
+            expect(button).to_be_disabled()
+        page.locator('#asce_version').select_option('ASCE7-22')
+        expect(button).to_be_enabled()
+        for field, value in values.items():
+            page.locator(f'#{field}').fill(' ')
+            expect(button).to_be_disabled()
+            page.locator(f'#{field}').fill(value)
+            expect(button).to_be_enabled()
+        page.locator('#site_class').select_option('custom')
+        expect(button).to_be_disabled()
+        page.locator('#vs30').fill('760')
+        expect(button).to_be_enabled()
+        page.locator('#vs30').fill('')
+        expect(button).to_be_disabled()
+        for site_class in ('default', 'BC'):
+            page.locator('#site_class').select_option(site_class)
+            expect(page.locator('#vs30')).to_be_disabled()
+            expect(button).to_be_enabled()
+        page.locator('#asce_version').select_option('ASCE7-16')
+        expect(button).to_be_enabled()
+
+    def test_submit_state_during_request(self, aelo_form):
+        page = aelo_form
+        pending = []
+        page.route('**/v1/calc/aelo_run',
+                   lambda route: pending.append(route))
+        button = page.locator('#submit_aelo_calc')
+        with page.expect_request('**/v1/calc/aelo_run'):
+            button.click()
+        expect(page.locator('.submit_aelo_calc_waiting')).to_be_visible()
+        page.locator('#site_name').fill('Edited site')
+        expect(button).to_be_disabled()
+        page.locator('#site_name').fill('')
+        expect(button).to_be_disabled()
+        pending.pop().fulfill(status=400, json={'error_msg': 'Try again'})
+        expect(page.locator('#errorDialog')).to_be_visible()
+        expect(page.locator('.submit_aelo_calc_waiting')).to_be_hidden()
+        expect(button).to_be_disabled()
+        page.locator('#errorDialog').get_by_role('button', name='Close').click()
+        page.locator('#site_name').fill('Pavia')
+        expect(button).to_be_enabled()
 
     def test_spinner_on_second_submission(self, aelo_form):
         pending = []
