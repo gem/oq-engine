@@ -19,7 +19,8 @@ window.initAeloForm = function() {
     const PRESELECTED_SITE_CLASS = 'BC';
     let submitting = false;
 
-    // Disabled Vs30 fields are populated from the selected site class.
+    // Check enabled required fields. For predefined site classes,
+    // Vs30 is supplied automatically, so its disabled input is ignored.
     function update_submit_button() {
         const asce_version = $('#asce_version').val();
         const site_class = $('#site_class').val();
