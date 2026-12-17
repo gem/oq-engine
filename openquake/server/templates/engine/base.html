@@ -106,8 +106,8 @@
   {% endblock footer %}
   {% block scripts %}
   <script type="text/javascript" src="{{ STATIC_URL }}lib/html5shiv/js/html5shiv.min.js"></script>
-  <script type="text/javascript" src="{{ STATIC_URL }}lib/jquery/js/jquery-1.9.1.js"></script>
-  <script type="text/javascript" src="{{ STATIC_URL }}lib/jquery/js/jquery-ui-1.10.3.custom.js"></script>
+  {# assets.min.js (the GeoNode assets of 2013) provides jQuery 1.8.3, #}
+  {# jQuery UI 1.10.1 and the Bootstrap 2 plugins used by the pages #}
   <script type="text/javascript" src="{{ STATIC_URL }}js/assets.min.js"></script>
   <script type="text/javascript" src="{{ STATIC_URL }}lib/bootstrap-extend/js/jasny-bootstrap.min.js"></script>
   <script type="text/javascript" src="{{ STATIC_URL }}lib/underscore/js/underscore-min.js"></script>
