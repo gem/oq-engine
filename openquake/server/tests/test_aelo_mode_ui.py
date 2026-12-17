@@ -17,6 +17,7 @@
 # along with OpenQuake. If not, see <http://www.gnu.org/licenses/>.
 
 # NB: run these tests with OQ_APPLICATION_MODE=AELO,
+import re
 from urllib.parse import urljoin
 
 import pytest
@@ -270,9 +271,26 @@ class TestAeloFormErrors:
         expect(page.locator('#lat')).to_have_css(
             'background-color', 'rgb(255, 255, 255)')
 
-    def test_no_tag_controls(self, aelo_form):
-        expect(aelo_form.locator('#tag-filters')).to_have_count(0)
-        expect(aelo_form.locator('.manage-tags')).to_have_count(0)
+    @pytest.mark.parametrize('tags', [[], ['Legacy tag']])
+    def test_no_tag_controls(self, authenticated_page, tags):
+        page = authenticated_page
+        job = dict(id=42, owner='test_user', calculation_mode='classical',
+                   status='complete', is_running=False, relevant=True,
+                   description='AELO test calculation', tags=tags)
+        page.route(re.compile(r'/v1/calc/list\?'),
+                   lambda route: route.fulfill(json=[job]))
+        page.route(re.compile(r'/v1/calc/list/count\?'),
+                   lambda route: route.fulfill(json=1))
+        page.reload()
+        row = AeloPage(page).get_job_row(42)
+        expect(row).to_be_visible()
+        expect(page.locator('#tag-filters')).to_have_count(0)
+        expect(page.locator('.manage-tags')).to_have_count(0)
+        expect(page.locator('#calculation_table th')).to_have_text([
+            'ID', 'User', 'Calculation', 'Description', 'Start time',
+            'Status', 'Action'])
+        expect(row.locator('td')).to_have_count(7)
+        expect(page.locator('.tag-column-table')).to_have_count(0)
 
     def test_no_tag_refresh_without_selector(self, aelo_form):
         # Check the request synchronously, including repeated refreshes.
