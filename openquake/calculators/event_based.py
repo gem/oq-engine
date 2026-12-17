@@ -56,7 +56,7 @@ from openquake.commonlib.calc import (
     gmvs_to_poes, make_hmaps, slice_dt, build_slice_by_event, RuptureImporter,
     SLICE_BY_EVENT_NSITES, get_proxies, get_model_lts)
 from openquake.risklib.riskinput import str2rsi, rsi2str
-from openquake.calculators import base, views, preclassical
+from openquake.calculators import base, gmf_io, views, preclassical
 from openquake.calculators.getters import sig_eps_dt, get_ebrupture
 from openquake.calculators.classical import ClassicalCalculator
 from openquake.calculators.extract import Extractor
@@ -1161,8 +1161,9 @@ class EventBasedCalculator(base.HazardCalculator):
         if oq.ground_motion_fields and 'gmf_data' not in dstore:
             # if GMFs not already created by store_gmfs_from_shakemap
             prim_imts = oq.get_primary_imtls()
-            base.create_gmf_data(dstore, prim_imts, oq.sec_imts,
-                                 E=E, R=oq.number_of_logic_tree_samples)
+            gmf_io.create_gmf_data(
+                dstore, prim_imts, oq.sec_imts, E=E,
+                R=oq.number_of_logic_tree_samples)
             dstore.create_dset('gmf_data/sigma_epsilon', sig_eps_dt(oq.imtls))
             if self.N >= SLICE_BY_EVENT_NSITES:
                 dstore.create_dset('gmf_data/slice_by_event', slice_dt)
