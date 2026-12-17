@@ -105,18 +105,24 @@ window.initAeloForm = function() {
     });
 
     $("#aelo_run_form").submit(function (event) {
+        event.preventDefault();
+        const site_class = $('select#site_class').val();
+        const asce_version = $("#asce_version").val();
+        const site_classes = window.AELO.site_classes[asce_version];
+        // Disabled required fields do not prevent submission while loading.
+        if (!site_classes || !site_classes[site_class]) {
+            return;
+        }
         $('.submit_aelo_calc_waiting').show();
         $('#submit_aelo_calc').prop('disabled', true);
         $('.submit_aelo_calc_waiting').html(
             '<img src="' + gem_static_url + 'img/spinner.gif" ' +
             'class="loading-spinner" /> Processing...');
-        const site_class = $('select#site_class').val();
-        const asce_version = $("#asce_version").val();
         var vs30;
         if (site_class === 'custom') {
             vs30 = $("input#vs30").val();
         } else {
-            vs30 = window.AELO.site_classes[asce_version][site_class]['vs30'];
+            vs30 = site_classes[site_class]['vs30'];
             if (Array.isArray(vs30)) { // the default site class has 3 Vs30 values
                 vs30 = vs30.join(' ');
             } else {
@@ -160,7 +166,6 @@ window.initAeloForm = function() {
             $('#submit_aelo_calc').prop('disabled', false);
             $('.submit_aelo_calc_waiting').hide();
         });
-        event.preventDefault();
     });
 
     $("#aelo_run_form input").click(function() {

@@ -52,6 +52,9 @@ class TestAeloFormErrors:
         # Firefox delays load until the intercepted request is released.
         with page.expect_request('**/v1/aelo_site_classes'):
             page.reload(wait_until='domcontentloaded')
+        form = AeloPage(page)
+        form.set_location(45, 9)
+        form.set_site_name('Pavia')
         page.locator('#asce_version').select_option(asce_version)
         assert len(pending) == 1
         assert errors == []
@@ -60,6 +63,20 @@ class TestAeloFormErrors:
         expect(site_class.locator('option')).to_have_text(
             ['-- 2. Select ASCE standards first --'])
         expect(page.locator('#vs30')).to_be_disabled()
+        submissions = []
+
+        def respond_to_submission(route):
+            submissions.append(route.request)
+            route.fulfill(status=400, json={'error_msg': 'Try again'})
+
+        page.route('**/v1/calc/aelo_run', respond_to_submission)
+        original_url = page.url
+        page.locator('#submit_aelo_calc').click(no_wait_after=True)
+        assert errors == []
+        assert page.url == original_url
+        assert submissions == []
+        expect(page.locator('.submit_aelo_calc_waiting')).to_be_hidden()
+        expect(page.locator('#submit_aelo_calc')).to_be_enabled()
         route = pending.pop()
         response = route.fetch()
         classes = response.json()[asce_version]
@@ -70,6 +87,10 @@ class TestAeloFormErrors:
         expect(site_class.locator('option')).to_have_text(
             [classes[key]['display_name'] for key in expected])
         expect(page.locator('#vs30')).to_have_value(str(classes['BC']['vs30']))
+        with page.expect_request('**/v1/calc/aelo_run'):
+            page.locator('#submit_aelo_calc').click()
+        expect(page.locator('#errorDialog')).to_be_visible()
+        assert len(submissions) == 1
         assert errors == []
 
     def test_spinner_on_second_submission(self, aelo_form):
