@@ -53,8 +53,16 @@ else if (window.application_mode === 'IMPACT') {
                                var input = $(e.target);
                                var form = input.parents('form')[0];
 
-                               $(form).ajaxSubmit(
+                               $.ajax(
                                    {
+                                    url: form.action,
+                                    type: 'POST',
+                                    // send the form as it is, including
+                                    // the files; the browser sets the
+                                    // multipart content type
+                                    data: new FormData(form),
+                                    processData: false,
+                                    contentType: false,
                                     xhr: function () {  // custom xhr to add progress bar management
                                         var myXhr = $.ajaxSettings.xhr();
                                         if(myXhr.upload){ // if upload property exists

@@ -16,7 +16,8 @@
     'use strict';
 
     function isMissing(value) {
-        var normalized = $.trim(value).toLowerCase();
+        // attr() gives undefined for a missing attribute
+        var normalized = (value || '').trim().toLowerCase();
         return normalized === '' || normalized === 'nan' ||
             normalized === 'none' || normalized === 'null';
     }
