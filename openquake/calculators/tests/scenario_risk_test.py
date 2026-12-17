@@ -28,7 +28,9 @@ from openquake.commonlib.datastore import DataStore
 from openquake.hazardlib import InvalidFile, site
 from openquake.hazardlib.gsim_lt import InvalidLogicTree
 from openquake.risklib import asset, scientific
-from openquake.calculators import base, gmf_io
+from openquake.calculators import gmf_io
+from openquake.calculators.exposure import save_agg_values
+from openquake.calculators.shakemap import _store_shakemap_sites
 from openquake.calculators.tests import CalculatorTestCase, strip_calc_id
 from openquake.calculators.views import view, text_table
 from openquake.calculators.export import export
@@ -65,8 +67,8 @@ def test_shakemap_remap_updates_aggregations(tmp_path):
     path = str(tmp_path / 'shakemap.hdf5')
     with DataStore(path, mode='w') as dstore:
         calc = SimpleNamespace(datastore=dstore, oqparam=oq)
-        base.save_agg_values(dstore, assets, oq.loss_types, oq.aggregate_by)
-        base._store_shakemap_sites(calc, grid.filtered([1]), assets)
+        save_agg_values(dstore, assets, oq.loss_types, oq.aggregate_by)
+        _store_shakemap_sites(calc, grid.filtered([1]), assets)
         numpy.testing.assert_equal(dstore['agg_keys'][:], [b'b'])
         numpy.testing.assert_equal(dstore['agg_values']['structural'],
                                    [200, 200])
