@@ -272,6 +272,21 @@ When the reverse proxy is configured, add the following to `openquake/server/loc
 USE_REVERSE_PROXY = True
 ```
 
+### HTTPS
+
+When HTTPS ends on *nginx* (or on another proxy in front of it) and the requests reach *gunicorn* over plain HTTP, Django must know that the original request used HTTPS, otherwise it refuses the login form. The proxy where HTTPS ends must always set the `X-Forwarded-Proto` header, replacing any value sent by the client (with *nginx*, `proxy_set_header X-Forwarded-Proto $scheme;`), and *gunicorn* must be reachable only through the proxy. Then add to `openquake/server/local_settings.py`:
+```python
+SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+```
+If another *nginx* stands between that proxy and *gunicorn*, it must pass the header on unchanged (`proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;`), since its own `$scheme` is `http`, and it must be reachable only from that proxy. The proxy should also pass the `Host` header of the original request (with *nginx*, `proxy_set_header Host $http_host;`); `USE_X_FORWARDED_HOST` is needed only if the proxy sends it as `X-Forwarded-Host` instead.
+
+When the WebUI is reached only over HTTPS, the session and CSRF cookies can be sent only over HTTPS:
+```python
+SESSION_COOKIE_SECURE = True
+CSRF_COOKIE_SECURE = True
+```
+The proxy where HTTPS ends should also redirect `http` to `https` and send the `Strict-Transport-Security` header (with *nginx*, `add_header Strict-Transport-Security "max-age=63072000" always;`), so that the browsers stop using plain `http` for the server after their first visit.
+
 ### Security headers
 
 The WebUI sends with every response the headers telling the browsers not to show it inside a frame of any site (`X-Frame-Options: DENY`), to use the declared content type of the files, not to send its URLs to the external sites linked by its pages, and to isolate its windows from the ones of other sites. The defaults are set in `openquake/server/settings.py` and can be changed in `openquake/server/local_settings.py`. For instance, to let the pages of the WebUI itself (but no other site) show the WebUI inside a frame:
