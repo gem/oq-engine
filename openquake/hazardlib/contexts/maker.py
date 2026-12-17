@@ -35,11 +35,9 @@ from openquake.hazardlib.site import SiteCollection, site_param_dt
 from openquake.hazardlib.calc.filters import (
     SourceFilter, IntegrationDistance, magdepdist,
     getdefault, MINMAG, MAXMAG)
-from openquake.hazardlib import collapse
 from openquake.hazardlib.source import rupture
 from openquake.hazardlib import source_weight
-from openquake.hazardlib import point_contexts
-from openquake.hazardlib import gsim_computer, map_array, rupture_contexts
+from . import collapse, computer, point, rupture as rupture_contexts
 
 U8 = numpy.uint8
 I32 = numpy.int32
@@ -474,7 +472,7 @@ class ContextMaker(object):
     @property
     def _gsim_computer(self):
         # Copies and restricted makers can have different IMTs and conversions.
-        return gsim_computer.GsimComputer(
+        return computer.GsimComputer(
             self.imts, self.conv, self.truncation_level)
 
     def apply_horiz_comp_conv(self, mean_stds, gsim):
@@ -617,7 +615,7 @@ class ContextMaker(object):
             elif getattr(src, 'location', None):  # point source
                 # the contexts are shared between the distances
                 self._init_sites(sites)
-                for ks, ctx in point_contexts.genctxs_Pp(
+                for ks, ctx in point.genctxs_Pp(
                         src, sites, self, self.collapse_precision, psdists):
                     for k in ks:
                         bypsd[k].append(ctx)
@@ -690,7 +688,7 @@ class ContextMaker(object):
     def _init_sites(self, sitecol):
         self.fewsites = len(sitecol.complete) <= self.max_sites_disagg
         if (self.fewsites or
-                self.REQUIRES_DISTANCES & point_contexts.CLOSEST_KEYS):
+                self.REQUIRES_DISTANCES & point.CLOSEST_KEYS):
             self.defaultdict['clon'] = F64(0.)
             self.defaultdict['clat'] = F64(0.)
 
@@ -726,7 +724,7 @@ class ContextMaker(object):
             prec = 0
             if step == 1 and src_id != -1:
                 prec = self.collapse_precision
-            return (ctx for _ks, ctx in point_contexts.genctxs_Pp(
+            return (ctx for _ks, ctx in point.genctxs_Pp(
                 src, sitecol, self, prec))
         elif hasattr(src, 'source_id'):  # other source
             minmag = self.maximum_distance.x[0]
@@ -783,19 +781,13 @@ class ContextMaker(object):
         ctx = self.from_srcs(srcs, sitecol)
         return self.get_pmap(ctx, tom, rup_mutex).array
 
-    def _gen_poes(self, ctx):
-        return gsim_computer.gen_poes_by_mag(self, ctx)
-
-    def _gen_chunk_poes(self, ctx):
-        return gsim_computer.gen_chunk_poes(self, ctx)
-
     def gen_poes(self, ctx, dtype=F64):
         """
         :param ctx: a vectorized context (recarray) of size N
         :param dtype: the dtype of the yielded poes, F64 (default) or F32
         :yields: poes, mean, sigma, tau, ctxt with poes of shape (N, L, G)
         """
-        yield from gsim_computer.gen_poes(self, ctx, dtype)
+        yield from computer.gen_poes(self, ctx, dtype)
 
     def get_pmap(self, ctx, tom=None, rup_mutex={}):
         """
@@ -804,6 +796,7 @@ class ContextMaker(object):
         :param rup_mutex: dictionary of weights (default empty)
         :returns: a MapArray
         """
+        from openquake.hazardlib import map_array
         return map_array.get_pmap(self, ctx, tom, rup_mutex)
 
     def get_rmap(self, ctx, tom=None):
@@ -815,6 +808,7 @@ class ContextMaker(object):
         NB: the rates are accumulated directly, without converting
         probabilities into rates
         """
+        from openquake.hazardlib import map_array
         return map_array.get_rmap(self, ctx, tom)
 
     def update(self, pmap, ctx, rup_mutex=None):
@@ -950,66 +944,3 @@ def get_mean_stds(gsim, ctx, imts, return_dicts=False, **kw):
         return [{imt.string: out[o, m] for m, imt in enumerate(imts)}
                 for o in range(4)]
     return out
-
-
-# mock of a rupture used in the tests and in the SMT module of the OQ-MBTK
-class RuptureContext:
-    """
-    Rupture calculation context for ground shaking intensity models.
-
-    Instances of this class represent relevant features of a single rupture.
-    Every GSIM class is required to declare what :attr:`rupture parameters
-    <GroundShakingIntensityModel.REQUIRES_RUPTURE_PARAMETERS>` does it need.
-    Only those required parameters are made available in a result context
-    object.
-    """
-    src_id = 0
-    rup_id = 0
-    _slots_ = (
-        'mag', 'strike', 'dip', 'rake', 'ztor', 'hypo_lon', 'hypo_lat',
-        'hypo_depth', 'width', 'hypo_loc', 'length', 'src_id', 'rup_id')
-
-    def __init__(self, param_pairs=()):
-        for param, value in param_pairs:
-            setattr(self, param, value)
-
-    def size(self):
-        """
-        If the context is a multi rupture context, i.e. it contains an array
-        of magnitudes and it refers to a single site, returns the size of
-        the array, otherwise returns 1.
-        """
-        nsites = len(self.sids)
-        if nsites == 1 and isinstance(self.mag, numpy.ndarray):
-            return len(self.mag)
-        return nsites
-
-    # used in acme_2019
-    def __len__(self):
-        return len(self.sids)
-
-    def __eq__(self, other):
-        """
-        Return True if ``other`` has same attributes with same values.
-        """
-        if isinstance(other, self.__class__):
-            if self._slots_ == other._slots_:
-                oks = []
-                for s in self._slots_:
-                    a, b = getattr(self, s, None), getattr(other, s, None)
-                    if a is None and b is None:
-                        ok = True
-                    elif a is None and b is not None:
-                        ok = False
-                    elif a is not None and b is None:
-                        ok = False
-                    elif hasattr(a, 'shape') and hasattr(b, 'shape'):
-                        if a.shape == b.shape:
-                            ok = numpy.allclose(a, b)
-                        else:
-                            ok = False
-                    else:
-                        ok = a == b
-                    oks.append(ok)
-                return numpy.all(oks)
-        return False

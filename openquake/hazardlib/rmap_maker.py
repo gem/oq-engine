@@ -25,7 +25,7 @@ from openquake.hazardlib import valid
 from openquake.hazardlib.tom import PoissonTOM
 from openquake.hazardlib.calc.filters import (
     SourceFilter, FilteredAway)
-from openquake.hazardlib.gsim_computer import gen_poes_by_mag
+from openquake.hazardlib.contexts.computer import gen_poes_by_mag
 from openquake.hazardlib.map_array import (
     MapArray, get_pmap as get_pmap, get_rmap as get_rmap)
 from openquake.hazardlib.contexts import (
