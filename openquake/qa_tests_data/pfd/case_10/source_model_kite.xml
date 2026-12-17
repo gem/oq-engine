@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="utf-8"?>
+<nrml xmlns="http://openquake.org/xmlns/nrml/0.5"
+      xmlns:gml="http://www.opengis.net/gml">
+  <sourceModel name="A characteristic kite surface and a kite fault declared with a simple geometry">
+    <sourceGroup name="faults" tectonicRegion="Active Shallow Crust">
+      <characteristicFaultSource id="C" name="Fault C" tectonicRegion="Active Shallow Crust">
+        <incrementalMFD binWidth="0.1" minMag="6.0">
+          <occurRates>1.0E-3</occurRates>
+        </incrementalMFD>
+        <rake>-90.0</rake>
+        <surface>
+          <kiteSurface>
+            <profile>
+              <gml:LineString>
+                <gml:posList>
+                  10.00 45.0 0.0
+                  10.00 44.865108 15.0
+                </gml:posList>
+              </gml:LineString>
+            </profile>
+            <profile>
+              <gml:LineString>
+                <gml:posList>
+                  10.05 45.0 0.0
+                  10.05 44.892086 12.0
+                </gml:posList>
+              </gml:LineString>
+            </profile>
+            <profile>
+              <gml:LineString>
+                <gml:posList>
+                  10.10 45.0 0.0
+                  10.10 44.919065 9.0
+                </gml:posList>
+              </gml:LineString>
+            </profile>
+            <profile>
+              <gml:LineString>
+                <gml:posList>
+                  10.15 45.0 0.0
+                  10.15 44.946043 6.0
+                </gml:posList>
+              </gml:LineString>
+            </profile>
+          </kiteSurface>
+        </surface>
+      </characteristicFaultSource>
+      <kiteFaultSource id="D" name="Fault D" tectonicRegion="Active Shallow Crust">
+        <simpleFaultGeometry>
+          <gml:LineString>
+            <gml:posList>
+              11.0 45.0
+              11.0 45.2158372
+            </gml:posList>
+          </gml:LineString>
+          <dip>60.0</dip>
+          <upperSeismoDepth>0.0</upperSeismoDepth>
+          <lowerSeismoDepth>12.0</lowerSeismoDepth>
+        </simpleFaultGeometry>
+        <magScaleRel>WC1994</magScaleRel>
+        <ruptAspectRatio>1.0</ruptAspectRatio>
+        <incrementalMFD binWidth="0.1" minMag="5.7">
+          <occurRates>1.0E-3</occurRates>
+        </incrementalMFD>
+        <rake>-90.0</rake>
+      </kiteFaultSource>
+    </sourceGroup>
+  </sourceModel>
+</nrml>
