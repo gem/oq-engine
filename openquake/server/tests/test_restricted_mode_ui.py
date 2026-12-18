@@ -311,6 +311,17 @@ class TestCalculationTable:
         assert methods == ['POST']
         assert page.evaluate('window.sentFormData') == [fields]
 
+    def test_continue_file_chooser(self, calc_table):
+        # a click on the Continue button reaches the file input laid over
+        # it by the stylesheet, which opens the file chooser
+        page, _ = calc_table
+        page.evaluate('closeTimer()')
+        button = EnginePage(page).get_job_row(42).locator('.btn-file')
+        with page.expect_file_chooser() as chooser:
+            button.click()
+        assert chooser.value.element.get_attribute('name') == 'archive'
+        expect(button).to_have_text('Continue')
+
     @pytest.mark.parametrize('event', ['cancel', 'focus'])
     def test_continue_dialog_closed(self, calc_table, event):
         page, jobs = calc_table
