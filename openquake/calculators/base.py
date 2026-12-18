@@ -2034,7 +2034,8 @@ def store_gmfs_from_shakemap(calc, haz_sitecol, assetcol):
                         oq.get_total_residual_correlation_model(),
                         'between_event_model':
                         oq.get_between_event_correlation_model(),
-                        'cholesky_limit': oq.cholesky_limit}
+                        'cholesky_limit': oq.cholesky_limit,
+                        'region_grid_spacing': oq.region_grid_spacing}
         else:
             # no correlation required, basic calculation is faster
             gmf_dict = {'kind': 'basic'}
