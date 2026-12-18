@@ -327,7 +327,8 @@ class CountryImpactReportBuilder:
         meta.append(f'Longitude: {rupdic["lon"]}')
         meta.append(f'Latitude: {rupdic["lat"]}')
         meta.append(f'Depth: {rupdic["dep"]}')
-        meta.append(f'Magnitude: {rupdic["mag"]}')
+        # rounded as in the title of the event, see title_with_mag
+        meta.append(f'Magnitude: {float(rupdic["mag"]):.1f}')
         meta.append(f'Rake: {rupdic["rake"]}')
         meta.append(f'Dip: {rupdic["dip"]}')
         meta.append(f'Strike: {rupdic["strike"]}')
