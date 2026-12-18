@@ -113,8 +113,8 @@ REPORTED_VALUE_EXPLANATION = {
 }
 
 
-# meaning of the damage states, used in the definitions of the country
-# impact reports (the final period is added by the report)
+# meaning of the damage states, used in the definitions of the impact
+# summary table (the final period is added by the table)
 DAMAGE_STATE_EXPLANATION = {
     'Slight': ('Minor damage, predominantly non-structural, with little or'
                ' no loss of structural capacity. Typical signs include cracks'
