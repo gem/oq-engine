@@ -23,6 +23,10 @@ import os
 import getpass
 import logging
 from openquake.baselib import sap, config, performance
+from openquake.commonlib import datastore
+from openquake.calculators.postrisk.impact_report_status import (
+    read_report_status, relevant_report_status, format_report_status)
+from openquake.hazardlib import valid
 from openquake.hazardlib.shakemap.parsers import User
 from openquake.hazardlib.shakemap.validate import (
     ImpactParam, IMPACT_FORM_DEFAULTS, IMPACT_IMTS, impact_validate)
@@ -33,11 +37,29 @@ CDIR = os.path.dirname(__file__)  # openquake/engine
 
 def trivial_callback(
         job_id, params, job_owner_email=None, outputs_uri=None, exc=None,
-        email_file_path=None):
+        warnings=None, email_file_path=None):
     if exc:
         logging.error('', exc_info=True)
         sys.exit('There was an error: %s' % exc)
     print('Finished job(s) %d correctly. Params: %s' % (job_id, params))
+    for warning in warnings or []:
+        print(warning)
+
+
+def _get_report_lines(calc_id):
+    # Return the lines describing the outcome of the country impact reports,
+    # to be added to the notification email, or None if there are none
+    try:
+        with datastore.read(calc_id) as ds:
+            lines = format_report_status(
+                relevant_report_status(read_report_status(ds)))
+    except Exception:
+        logging.error('Could not read the status of the impact reports',
+                      exc_info=True)
+        return None
+    if not lines:
+        return None
+    return [*lines, '']
 
 
 def main_web(allparams, jobctxs,
@@ -54,6 +76,7 @@ def main_web(allparams, jobctxs,
                      outputs_uri, exc=exc, email_file_path=email_file_path)
         else:  # success
             callback(job.calc_id, params, job_owner_email, outputs_uri,
+                     warnings=_get_report_lines(job.calc_id),
                      email_file_path=email_file_path)
 
 
@@ -109,15 +132,17 @@ def main_cmd(usgs_id, rupture_file=None,
     monitor = performance.Monitor()
     _rup, rupdic, oqparams, err = impact_validate(
         post, User(level=userlevel), rupture_file, station_data_file, monitor)
+    if err:  # then oqparams is None
+        callback(None, oqparams, exc=err)
+        return
     if aggregate_exposure:
         oqparams['aggregate_exposure'] = 'true'
     if approach == 'use_shakemap_from_usgs':
         oqparams['secondary_perils'] = (
             'AllstadtEtAl2022Landslides, AllstadtEtAl2022Liquefaction')
         oqparams['intensity_measure_types'] = IMPACT_IMTS['shakemap']
-    if err:
-        callback(None, oqparams, exc=err)
-        return
+    if make_impact_reports:  # as in the WebUI
+        oqparams['postrisk_func'] = 'make_impact_reports.main'
 
     # in  testing mode create new job contexts
     [job] = engine.create_jobs([oqparams], loglevel, None,
@@ -130,7 +155,10 @@ def main_cmd(usgs_id, rupture_file=None,
     except Exception as exc:
         callback(job.calc_id, oqparams, exc=exc)
     else:
-        callback(job.calc_id, oqparams, exc=None)
+        # the outcome of the country impact reports, if requested, is
+        # passed as in the notification email sent by the WebUI
+        callback(job.calc_id, oqparams, exc=None,
+                 warnings=_get_report_lines(job.calc_id))
 
 
 main_cmd.usgs_id = 'ShakeMap ID'  # i.e. us6000m0xl
@@ -153,13 +181,18 @@ main_cmd.ses_seed = 'SES seed'
 main_cmd.local_timestamp = 'Local timestamp of the event (optional)'
 main_cmd.exposure_hdf5 = ('File containing the exposure, site model '
                           'and vulnerability functions')
-main_cmd.aggregate_exposure = 'Aggregate the exposure by site, taxonomy'
+# the boolean options are converted, otherwise any string given in the
+# command line (including "false") would be considered true
+main_cmd.aggregate_exposure = dict(
+    help='Aggregate the exposure by site, taxonomy', type=valid.boolean)
 main_cmd.station_data_file = 'CSV file with the station data'
 main_cmd.maximum_distance_stations = 'Maximum distance from stations in km'
 main_cmd.msr = 'Magnitude scaling relationship'
 main_cmd.approach = 'For instance use_shakemap_from_usgs'
 main_cmd.loglevel = 'Log level'
-main_cmd.make_impact_reports = 'Make two-page report for each involved country'
+main_cmd.make_impact_reports = dict(
+    help='Make two-page report for each involved country',
+    type=valid.boolean)
 main_cmd.within_event_correlation_model = (
     'Within-event correlation model (by default LothBaker2013)')
 main_cmd.between_event_correlation_model = (

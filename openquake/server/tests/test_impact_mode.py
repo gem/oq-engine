@@ -294,7 +294,11 @@ class ImpactModeTestCase(django.test.TransactionTestCase):
         # Check that the Django views to visualize simplified and advanced
         # outputs pages do not raise any exceptions
         self.get(f'/engine/{job_id}/outputs', prefix='')
-        self.get(f'/engine/{job_id}/outputs_impact', prefix='')
+        page = self.get(f'/engine/{job_id}/outputs_impact', prefix='')
+        # the page tells when the country reports were not requested
+        not_requested = b'Country impact reports were not requested'
+        self.assertEqual(not_requested in self.get_response_content(page),
+                         'make_impact_reports' not in data)
         # NOTE: the get_json utility decodes the json and returns a dict
         ret = self.get_json('%s/impact' % job_id)
         self.assertEqual(list(ret), ['loss_type_descriptions', 'impact'])
@@ -354,7 +358,21 @@ class ImpactModeTestCase(django.test.TransactionTestCase):
             self.assertEqual(
                 set(impact_resources),
                 {'avg_gmf_plots', 'assets', 'aggrisk', 'aggrisk_tags',
-                 'exposure_by_mmi', 'exposure_by_lse', 'country_reports'})
+                 'exposure_by_mmi', 'exposure_by_lse', 'country_reports',
+                 'country_report_status'})
+            # there is an outcome for each country considered, and the
+            # generated reports are the ones stored in the datastore
+            statuses = impact_resources['country_report_status']
+            generated = [st['iso3'] for st in statuses
+                         if st['status'] == 'generated']
+            self.assertEqual(set(generated), set(impact_iso3_list))
+            for st in statuses:
+                self.assertEqual(set(st), {'iso3', 'status', 'reason'})
+                self.assertIn(st['status'],
+                              ('generated', 'skipped', 'failed'))
+            # the outcomes are listed in the notification email too
+            self.assertIn('Country impact report generated for: '
+                          + ', '.join(generated), email_content)
             self.assertIsInstance(impact_resources['avg_gmf_plots'], dict)
             for imt, url in impact_resources['avg_gmf_plots'].items():
                 self.assertIn(f'avg_gmf-{imt}.png', url)
