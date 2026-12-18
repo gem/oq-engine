@@ -304,14 +304,15 @@ def _save_report(dstore, iso3, pdf=True, png=True):
 def _fake_country_report(iso3, dstore, oqparam, adm_level, ctx, cache):
     # Replace _make_country_report, with the same signature, simulating
     # the three possible outcomes: FRA is generated, CHE is skipped
-    # because of no losses and ITA fails after saving the PDF (as when the
-    # content of the report does not fit in its pages), leaving a partial
-    # report in the datastore; the other arguments are not used
+    # because of no losses and ITA fails after saving the PDF and the PNG
+    # of the first page (as when the rendering of the second page fails),
+    # leaving a partial report in the datastore; the other arguments are
+    # not used
     if iso3 == 'CHE':
         return SKIPPED, NO_LOSSES
-    _save_report(dstore, iso3, png=(iso3 == 'FRA'))
+    _save_report(dstore, iso3)
     if iso3 == 'ITA':
-        raise RuntimeError('the report does not fit in its pages')
+        raise RuntimeError('the second page cannot be rendered')
     return GENERATED, ''
 
 
@@ -369,6 +370,27 @@ def test_regeneration_replaces_reports(dstore, monkeypatch):
     # DEU is not among the countries of the new generation, so that its
     # old report is not offered any more
     assert _status(dstore) == [('FRA', GENERATED), ('CHE', SKIPPED)]
+    assert complete_reports(dstore) == ['FRA']
+
+
+def _fail_delete(dstore, key):
+    # Replace DataStore.__delitem__, to simulate a failure of the cleanup
+    raise OSError(f'Could not delete {key}')
+
+
+def test_failed_cleanup_hides_reports(dstore, monkeypatch):
+    _save_report(dstore, 'CHE')  # made by a previous generation
+    # the removal of the reports fails, while the status is saved, since
+    # there is no previous status to delete
+    monkeypatch.setattr(datastore.DataStore, '__delitem__', _fail_delete)
+    _generate(dstore, monkeypatch, ['FRA', 'ITA', 'CHE'])
+    assert _status(dstore) == [
+        ('FRA', GENERATED), ('ITA', FAILED), ('CHE', SKIPPED)]
+    # the old report of CHE and the partial report of ITA survive, with
+    # the PDF and the PNG of the first page, but they are not offered,
+    # since their status says that they were not generated
+    assert 'impact/CHE/report_png' in dstore
+    assert 'impact/ITA/report_png' in dstore
     assert complete_reports(dstore) == ['FRA']
 
 
