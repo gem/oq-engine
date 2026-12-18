@@ -45,6 +45,9 @@ RUPTURE_NOTES = {
     'usgs_id': 'USGS identifier', 'lon': 'Longitude', 'lat': 'Latitude',
     'dep': 'Depth', 'mag': 'Magnitude', 'rake': 'Rake', 'dip': 'Dip',
     'strike': 'Strike'}
+# font of the symbols missing in NotoSans, like "≤" in the intervals of the
+# map legends; it is the font used by matplotlib to draw those legends
+SYMBOL_FONT = "DejaVuSans"
 
 
 def _fig_to_png(fig):
@@ -54,6 +57,23 @@ def _fig_to_png(fig):
     fig.savefig(buf, format="png", dpi=REPORT_DPI, bbox_inches="tight")
     plt.close(fig)
     return buf.getvalue()
+
+
+def _symbol_font_path():
+    # Return the path of the DejaVu Sans font distributed with matplotlib
+    import matplotlib
+    return (Path(matplotlib.get_data_path()) / "fonts" / "ttf" /
+            "DejaVuSans.ttf")
+
+
+def _interval_markup(interval):
+    # Return the markup of an interval of the map legend, like "≤ 1", to be
+    # written after a region name: NotoSans is used, so that the intervals
+    # look the same whatever the font of the region name, except for "≤",
+    # which is missing in NotoSans and is written with the symbol font
+    text = escape(interval).replace(
+        "≤", f'<font name="{SYMBOL_FONT}">≤</font>')
+    return f'<font name="NotoSans">({text})</font>'
 
 
 def _humanize_summary_value(value):
@@ -101,6 +121,7 @@ def _register_fonts(fonts_dir):
             italic=f"{family}-Italic",
             boldItalic=f"{family}-Bold",
         )
+    pdfmetrics.registerFont(TTFont(SYMBOL_FONT, str(_symbol_font_path())))
 
 
 class CountryImpactReportBuilder:
@@ -696,11 +717,8 @@ class CountryImpactReportBuilder:
             self.Paragraph("Regions with highest number of fatalities:",
                            title_style),
             self.ListFlowable(
-                # the interval is written with NotoSans, since the font
-                # selected for the region name may lack symbols like "≤"
                 [self.ListItem(self.Paragraph(
-                    f'{escape(region_name)} '
-                    f'<font name="NotoSans">({interval})</font>',
+                    f'{escape(region_name)} {_interval_markup(interval)}',
                     self.ParagraphStyle(
                         "region",
                         parent=body_left_style,
