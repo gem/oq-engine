@@ -1546,6 +1546,16 @@ def calc_result(request, result_id):
         services.calc_result, int(result_id), export_type)
 
 
+SECONDARY_PERILS = ('liquefaction', 'landslide')
+
+
+def _bad_secondary_peril():
+    # the answer when the secondary_peril parameter of exposure_by_lse is
+    # missing or invalid
+    return HttpResponseBadRequest(
+        'Please specify secondary_peril: "landslide" or "liquefaction"')
+
+
 def _output_error(exc, job, what):
     # the answer when reading the output `what` of a job fails: 404 if the
     # job has no such output (a missing dataset, or no datastore at all),
@@ -1623,9 +1633,8 @@ def exposure_by_lse(request, calc_id):
         a JSON object as documented in rest-api.rst
     """
     secondary_peril = request.GET.get('secondary_peril')
-    if secondary_peril not in ('liquefaction', 'landslide'):
-        return HttpResponseBadRequest(
-            'Please specify secondary_peril: "landslide" or "liquefaction"')
+    if secondary_peril not in SECONDARY_PERILS:
+        return _bad_secondary_peril()
     try:
         # accepts 0/1 and false/true, as documented in rest-api.rst
         discard_empty = valid.boolean(request.GET.get('discard_empty', '1'))
@@ -1640,6 +1649,10 @@ def exposure_by_lse(request, calc_id):
                 f'&discard_empty={discard_empty}')
     except Exception as exc:
         return _output_error(exc, job, 'exposure_by_lse')
+    # the extractor encodes the strings as bytes, which are not JSON
+    for col in df.columns:
+        if df[col].dtype.kind == 'S':
+            df[col] = hdf5.decode_array(df[col])
     column_description = {
         col: description
         for col, description in EXPOSURE_FIELD_DESCRIPTION.items()
@@ -2277,6 +2290,8 @@ def _impact_summary_labels(oqparam):
 def extract_html_table(request, calc_id, name):
     summarize = _get_bool_param(request.GET, 'summarize')
     secondary_peril = request.GET.get('secondary_peril')
+    if name == 'exposure_by_lse' and secondary_peril not in SECONDARY_PERILS:
+        return _bad_secondary_peril()
     if secondary_peril:
         name += f'?secondary_peril={secondary_peril}'
     job = get_job_for_view(request, calc_id)
