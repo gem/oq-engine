@@ -33,10 +33,7 @@
 from dataclasses import dataclass
 import pandas as pd
 import numpy as np
-try:
-    import networkx as nx
-except ImportError:
-    nx = None
+import networkx as nx
 import logging
 
 from openquake.baselib import parallel

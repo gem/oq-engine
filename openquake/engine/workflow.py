@@ -32,11 +32,6 @@ import numpy
 import pandas
 import toml
 
-try:
-    from setproctitle import setproctitle
-except ImportError:
-    def setproctitle(title):
-        "Do nothing"
 from openquake.baselib import general, hdf5, sap
 from openquake.hazardlib import InvalidFile
 from openquake.calculators import views

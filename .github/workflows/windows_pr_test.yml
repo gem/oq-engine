@@ -24,10 +24,22 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        #os: [windows-2022, windows-2025]
+        # os: [windows-2022, windows-2025]
         os: [windows-2022]
-        python-version: ["3.13"]
+        python-version: ["3.13", "3.14"]
     steps:
+      - name: Extract Branch Name
+        shell: bash
+        run: |
+          if [ "${{ github.event.inputs.git-ref }}" ]; then
+              echo "branch=${{ github.event.inputs.git-ref }}"
+              echo "branch=${{ github.event.inputs.git-ref }}" >> $GITHUB_OUTPUT
+          else
+              echo "branch=${GITHUB_HEAD_REF:-${GITHUB_REF#refs/heads/}}"
+              echo "branch=${GITHUB_HEAD_REF:-${GITHUB_REF#refs/heads/}}" >> $GITHUB_OUTPUT
+          fi
+        id: extract_branch
+
       - name: Check out the codebase.
         uses: actions/checkout@v6
       - name: Clone Repository (Custom Ref)
@@ -40,29 +52,28 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       # You can test your matrix by printing the current Python version
-      - name: Display Python version and check OS, after install OQ and test
+      - name: Install OQ
         env:
           BRANCH: ${{ github.event.inputs.git-ref }}
           GITHUB_HEAD_REF: ${{ github.head_ref }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $need_to_run = 0
-          @"
-          import sys
-          import platform
-          py_version = ".".join(map(str, sys.version_info[:2]))
-          os_version = platform.platform(terse=True)
-          if py_version == "3.12" and os_version == "Windows-2019Server" :
-              print (1)
-          "@ | Tee-Object -FilePath "check.py" -Append
-          $need_to_run = python check.py
-
-          echo "to_run=$need_to_run" | Out-File -FilePath $Env:GITHUB_ENV -Encoding utf8 -Append
-
-          Write-Host "Check value: $need_to_run"
-          if ($need_to_run -eq 1) {
-            Write-Host "We do not support this OS and python3.12"
-            exit 0
+          echo "${Env:environment}"
+          Write-Host $Env:GITHUB_REF
+          echo "Branch environment"
+          Write-Host $Env:BRANCH
+          git status
+          set PIP_DEFAULT_TIMEOUT=100
+          python -m pip install pip --upgrade
+          #echo Branch to test %BRANCH%
+          #if %BRANCH%=="" (python install.py --opt-deps test devel) else (python install.py --opt-deps test devel --version %BRANCH%)
+          write-Host "Branch to test $($Env:BRANCH)"
+          #
+          if ($Env:BRANCH)
+          {
+            Write-Host "Install with workflow_dispatch for branch ${{ steps.extract_branch.outputs.branch }}"
+            Write-Host "python install.py --opt-deps test devel"
+            python install.py devel --opt-deps test
           }
           else
           {
@@ -80,35 +91,37 @@ jobs:
             if ($Env:BRANCH)
             {
               Write-Host "Install with workflow_dispatch"
-              Write-Host "python install.py devel"
-              python install.py devel
+              Write-Host "python install.py --opt-deps test devel"
+              python install.py --opt-deps test devel
             }
             else
             {
               Write-Host "Install on PR"
               Write-Host "Head ref: $env:GITHUB_HEAD_REF"
-              Write-Host "python install.py devel"
-              python install.py devel
+              Write-Host "python install.py --opt-deps test devel"
+              python install.py --opt-deps test devel
             }
-            C:\Users\runneradmin\openquake\Scripts\activate.ps1
-            python -m pip install pytest flake8
+            # already made by "--opt-deps test"
+            # C:\Users\runneradmin\openquake\Scripts\activate.ps1
+            # python -m pip install pytest flake8
           }
+          # already made by "--opt-deps test"
+          # C:\Users\runneradmin\openquake\Scripts\activate.ps1
+          # python -m pip install pytest flake8
       - name: Test importing pyproj and hazardlib in both orders, to check the pyproj wheel
-        if: always() && env.to_run == 0
         run: |
-          C:\Users\runneradmin\openquake\Scripts\activate.ps1
-          cd D:\a\oq-engine\oq-engine\openquake
-          pytest baselib\tests\pyproj_wheel_test.py
-          pytest hazardlib\tests\pyproj_wheel_test.py
-          pytest hazardlib\tests\correlation_models  # test tolerance
+          C:/Users/runneradmin/openquake/Scripts/activate.ps1
+          cd D:/a/oq-engine/oq-engine/openquake
+          pytest baselib/tests/pyproj_wheel_test.py
+          pytest hazardlib/tests/pyproj_wheel_test.py
+          pytest hazardlib/tests/correlation_models  # test tolerance
       - name: Run Webui console and curl for the standalone tools
         timeout-minutes: 5
-        if: always() && env.to_run == 0
         run: |
-          C:\Users\runneradmin\openquake\Scripts\activate.ps1
+          C:/Users/runneradmin/openquake/Scripts/activate.ps1
           oq.exe --version
           ping 127.0.0.1 -n 3 > null
-          Start-Job -ScriptBlock{& oq.exe webui start 127.0.0.1:8800 -s 2>&1 > "$env:LOCALAPPDATA\Temp\webui.log" }
+          Start-Job -ScriptBlock{& oq.exe webui start 127.0.0.1:8800 -s 2>&1 > "$env:LOCALAPPDATA/Temp/webui.log" }
           ping 127.0.0.1 -n 6 > null
           do {
              Write-Host "waiting..."
@@ -127,11 +140,10 @@ jobs:
           curl.exe -X HEAD -I --fail http://127.0.0.1:8800/taxonomy/
           ping 127.0.0.1 -n 6 > null
       - name: Run tests for hazardlib, sep, commands, engine, risklib, commonlib and baselib to test installation
-        if: always() && env.to_run == 0
         run: |
-          C:\Users\runneradmin\openquake\Scripts\activate.ps1
+          C:/Users/runneradmin/openquake/Scripts/activate.ps1
           oq --version
-          Start-Job -ScriptBlock{& 'C:\Users\runneradmin\openquake\Scripts\oq.exe' engine --upgrade-db}
+          Start-Job -ScriptBlock{& 'C:/Users/runneradmin/openquake/Scripts/oq.exe' engine --upgrade-db}
           sleep 10
-          cd D:\a\oq-engine\oq-engine\openquake
+          cd D:/a/oq-engine/oq-engine/openquake
           pytest -vv --doctest-modules --disable-warnings --color=yes --durations=10 sep commands engine risklib commonlib baselib

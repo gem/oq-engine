@@ -242,9 +242,7 @@ STANDALONE_APP_INFO = [
 # WARNING: don't touch the "]" alone just above: it is used by oq-builder:..build.sh
 #          script to identify the end of STANDALONE_APP_INFO
 
-WHEELHOUSE_URL = "https://wheelhouse.openquake.org/unified/"
-URL_STANDALONE = "https://wheelhouse.openquake.org/py/standalone/post-inst/"
-
+GEM_WHEELS_URL = "https://wheelhouse.openquake.org/gem261118/"
 
 def install_standalone(pycmd, apps=STANDALONE_APP_INFO):
     """Install the optional Django applications using the target Python."""
@@ -255,8 +253,7 @@ def install_standalone(pycmd, apps=STANDALONE_APP_INFO):
             subprocess.check_call(
                 [pycmd, "-m", "pip", "install",
                  "--no-index", "--no-cache-dir",
-                 "--find-links", WHEELHOUSE_URL,
-                 "--find-links", URL_STANDALONE,
+                 "--find-links", GEM_WHEELS_URL,
                  app["pkg"] + app["ver"]])
             subprocess.check_call([pycmd, "-m", "pip", "check"])
         except subprocess.CalledProcessError:
@@ -517,6 +514,8 @@ def requirements_url(inst, version, from_fork):
             f"{platform_}{mac}.txt")
 
 
+# here just for historical reason, now the only
+# source of thruth is pyproject.toml file
 def install_requirements(inst, pycmd, version, from_fork):
     """
     Install the requirements file.
@@ -536,32 +535,55 @@ def git_zip_url(commit):
     return f"https://github.com/gem/oq-engine/archive/{commit}.zip"
 
 
-def install_engine(inst, pycmd, version, noupgrade):
+def install_engine(inst, opt_deps, pycmd, version, noupgrade):
     """
     Install the engine itself, from the local repo, from pypi or from a
     github branch.
     """
     upgrade = [] if noupgrade else ["--upgrade"]
     if inst in (devel, devel_server):  # install from the local repo
-        subprocess.check_call([pycmd, "-m", "pip", "install", "-e", CDIR])
+        print("DEV install from the local repo")
+        subprocess.check_call(
+            [pycmd, "-m", "pip", "install", "--no-index", "--no-cache-dir",
+             "--find-links", GEM_WHEELS_URL, "-e", CDIR + (
+                 "[" + opt_deps + "]" if opt_deps else "")])
     elif version is None:  # install the stable version
+        print("DEV install the stable version")
         subprocess.check_call(
-            [pycmd, "-m", "pip", "install"] + upgrade
-            + ["openquake.engine"])
+            [pycmd, "-m", "pip", "install",
+             "--no-deps"] + upgrade + ["openquake.engine"])
+        subprocess.check_call(
+            [pycmd, "-m", "pip", "install", "--no-index", "--no-cache-dir",
+             "--find-links", GEM_WHEELS_URL, "openquake.engine" + (
+                 "[" + opt_deps + "]" if opt_deps else "")])
     elif re.match(r"\d+(\.\d+)+", version):  # install an official version
+        print("DEV install an official version")
         subprocess.check_call(
-            [pycmd, "-m", "pip", "install"] + upgrade
+            [pycmd, "-m", "pip", "install",
+             "--no-deps"] + upgrade
             + [f"openquake.engine{normalize_version(version)}"])
+        subprocess.check_call(
+            [pycmd, "-m", "pip", "install", "--no-index", "--no-cache-dir",
+             "--find-links", GEM_WHEELS_URL,
+             "openquake.engine" + (
+                 "[" + opt_deps + "]" if opt_deps else "")
+             + normalize_version(version)])
     else:  # install a branch from github (only for user or server)
+        print("DEV install a branch from github (only for user or server)")
         commit = latest_commit(version)
         print("Installing commit", commit)
         with tempfile.TemporaryDirectory() as tmp:
             custom_env = os.environ.copy()
             custom_env["TMPDIR"] = tmp  # Linux/macOS
             custom_env["TEMP"] = tmp    # Windows
+
             subprocess.check_call(
                 [pycmd, "-m", "pip", "install"] + upgrade
-                + [git_zip_url(commit), "--no-clean"], env=custom_env)
+                + ["--no-index", "--no-cache-dir",
+                   "--find-links", GEM_WHEELS_URL, "openquake.engine"
+                   + ( ( "[" + opt_deps + "]" ) if opt_deps else "" )
+                   + "@" + git_zip_url(commit), "--no-clean"], env=custom_env)
+
         fix_version(commit, inst.VENV)
     subprocess.check_call([pycmd, "-m", "pip", "check"])
 
@@ -696,7 +718,7 @@ def success_message(inst, oqreal):
     print("The engine was installed successfully.\n" + msg)
 
 
-def install(inst, version, from_fork, noupgrade):
+def install(inst, opt_deps, version, from_fork, noupgrade):
     """
     Install the engine in one of the four possible modes
     """
@@ -718,8 +740,9 @@ def install(inst, version, from_fork, noupgrade):
     pycmd = python_exe(inst)
 
     upgrade_pip(pycmd, noupgrade)
-    install_requirements(inst, pycmd, version, from_fork)
-    install_engine(inst, pycmd, version, noupgrade)
+    # fully resolved by pyproject.toml file
+    # install_requirements(inst, pycmd, version, from_fork)
+    install_engine(inst, opt_deps, pycmd, version, noupgrade)
 
     errors = install_standalone(pycmd)
 
@@ -781,6 +804,7 @@ if __name__ == "__main__":
                         help="install in the current Python environment")
     parser.add_argument("--noupgrade", action="store_true",
                         help="not use '--upgrade' in pip install calls")
+    parser.add_argument("--opt-deps", help="optional dependencies <dep1[,dep2[...]]>")
     parser.add_argument("--remove", action="store_true",
                         help="disinstall the engine")
     parser.add_argument("--version",
@@ -799,7 +823,7 @@ if __name__ == "__main__":
         if args.remove:
             remove(inst)
         else:
-            errors = install(inst, args.version, args.from_fork,
+            errors = install(inst, args.opt_deps, args.version, args.from_fork,
                              args.noupgrade)
             if errors:
                 # NB: even if one of the tools is missing, the engine will work

@@ -43,6 +43,7 @@ from django.views.decorators.http import require_http_methods
 from django.shortcuts import render
 from django.utils.html import urlize
 import numpy
+from PIL import Image
 
 from openquake.baselib import hdf5, config
 from openquake.baselib.general import groupby, gettemp, mp, decode
@@ -525,7 +526,6 @@ def download_png(request, calc_id, what):
     """
     job = get_job_for_view(request, calc_id)
     try:
-        from PIL import Image
         response = HttpResponse(content_type="image/png")
         with datastore.read(job.ds_calc_dir + '.hdf5') as ds:
             arr = ds['png/%s' % what][:]
