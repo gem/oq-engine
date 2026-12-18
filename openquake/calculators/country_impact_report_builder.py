@@ -32,8 +32,7 @@ from openquake.calculators.country_impact_report_utils import (
     get_configured_path, get_report_time_event, get_fatalities_loss_type)
 from openquake.calculators.export import (
     AGGRISK_FIELD_EXPLANATION, AGGRISK_FIELD_DESCRIPTION,
-    EXPOSED_VALUE_EXPLANATION, REPORTED_VALUE_EXPLANATION,
-    DAMAGE_STATE_EXPLANATION)
+    EXPOSED_VALUE_EXPLANATION, REPORTED_VALUE_EXPLANATION)
 from openquake.calculators.postproc.plots import (
     plot_variable, plot_region_names, plot_assets_map, MapDataElements)
 from openquake.hazardlib.calc.filters import upper_maxdist
@@ -829,8 +828,6 @@ class CountryImpactReportBuilder:
                     if key in keys]
         return [
             ("Impact metrics", None, metrics),
-            # the impact metrics refer to the damage states
-            ("Damage states", None, list(DAMAGE_STATE_EXPLANATION.items())),
             ("Exposed value",
              "The exposed value depends on the impact metric:", exposed),
             ("Reported values", None, reported),
