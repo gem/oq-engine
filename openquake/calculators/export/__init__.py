@@ -88,6 +88,15 @@ EXPOSED_VALUE_EXPLANATION = {
                  ' area included in the impact analysis'),
 }
 
+# meaning of the exposed values displayed in the country impact reports,
+# i.e. the population (residents) and the assets (number of buildings)
+REPORT_EXPOSED_VALUE_EXPLANATION = {
+    'Population': ('Number of people living within the area considered in'
+                   ' the impact analysis'),
+    'Assets': ('Number of buildings located within the area considered in'
+               ' the impact analysis'),
+}
+
 
 # meaning of the statistics reported for each impact metric
 REPORTED_VALUE_EXPLANATION = {
