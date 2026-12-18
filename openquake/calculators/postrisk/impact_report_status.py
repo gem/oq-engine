@@ -63,15 +63,23 @@ def read_report_status(dstore):
 def complete_reports(dstore):
     """
     :param dstore: a datastore
-    :returns: the ISO3 codes of the countries having a complete report,
-        i.e. both in PDF and in PNG format; the incomplete reports left by
-        a failed generation in older engines are discarded
+    :returns: the ISO3 codes of the countries whose report can be offered
+        for download, i.e. having the report both in PDF and in PNG format
+        and, if the status of the reports is stored, marked as generated;
+        in this way, the reports left by a failed generation, or by a
+        generation whose cleanup failed, are discarded
     """
     if REPORTS_KEY not in dstore:
         return []
     group = dstore[REPORTS_KEY]
-    return [iso3 for iso3 in group
-            if 'report_pdf' in group[iso3] and 'report_png' in group[iso3]]
+    iso3s = [iso3 for iso3 in group
+             if 'report_pdf' in group[iso3] and 'report_png' in group[iso3]]
+    statuses = read_report_status(dstore)
+    if statuses is not None:  # None for the reports of older engines
+        generated = {st['iso3'] for st in statuses
+                     if st['status'] == GENERATED}
+        iso3s = [iso3 for iso3 in iso3s if iso3 in generated]
+    return iso3s
 
 
 def relevant_report_status(statuses):

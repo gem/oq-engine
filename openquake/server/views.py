@@ -69,7 +69,7 @@ from openquake.calculators.postproc.compute_rtgm import notification_dtype
 from openquake.calculators.postproc.plots import plot_shakemap, plot_rupture
 from openquake.calculators.postrisk.impact_report_status import (
     SKIPPED, FAILED, read_report_status, relevant_report_status,
-    format_report_status)
+    format_report_status, complete_reports)
 from openquake.engine import __version__ as oqversion
 from openquake.engine import engine
 from openquake.engine.aelo import (
@@ -1191,9 +1191,10 @@ def impact_run_with_shakemap(request):
 
 
 def extract_report_from_datastore(dstore, iso3, file_format, page=1):
-    impact_group = dstore['impact']
-    if iso3 not in impact_group:
+    # only the reports listed in the impact resources can be downloaded
+    if iso3 not in complete_reports(dstore):
         raise ValueError(f"ISO3 '{iso3}' not found")
+    impact_group = dstore['impact']
     # the PNG of the first page is stored as report_png, the following
     # ones as report_png_2, report_png_3, ...
     name = f'report_{file_format}' + ('' if page == 1 else f'_{page}')
