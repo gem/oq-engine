@@ -36,7 +36,6 @@ from openquake.hazardlib.calc.filters import (
     SourceFilter, IntegrationDistance, magdepdist,
     getdefault, MINMAG, MAXMAG)
 from openquake.hazardlib.source import rupture
-from openquake.hazardlib import source_weight
 from . import collapse, computer, point, rupture as rupture_contexts
 
 U8 = numpy.uint8
@@ -859,14 +858,6 @@ class ContextMaker(object):
                 interp1d(ctx.rrup, sig),
                 interp1d(ctx.rrup, tau),
                 interp1d(ctx.rrup, phi))
-
-    def estimate_weight(self, src, srcfilter):
-        """Estimate the CPU cost of processing a source."""
-        return source_weight.estimate_weight(self, src, srcfilter)
-
-    def set_weight(self, sources, srcfilter):
-        """Set the weight attribute on each prefiltered source."""
-        source_weight.set_weight(self, sources, srcfilter)
 
     def __repr__(self):
         rlzs = sum(len(rlzs) for rlzs in self.gsims.values())

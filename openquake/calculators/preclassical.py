@@ -22,7 +22,7 @@ import operator
 import psutil
 import numpy
 from openquake.baselib import general, parallel, hdf5
-from openquake.hazardlib import pmf, geo, valid, truncnorm
+from openquake.hazardlib import pmf, geo, valid, truncnorm, source_weight
 from openquake.baselib.general import AccumDict, groupby
 from openquake.hazardlib.cmakers import get_cmakers, read_unc_ts_sets
 from openquake.hazardlib.contexts.point import PSD_EXACT, count_psdist
@@ -227,7 +227,7 @@ def filter_weight(srcs, sf, cmaker, secparams, monitor):
     if not splits:
         return {}
 
-    cmaker.set_weight(splits, sf)
+    source_weight.set_weight(cmaker, splits, sf)
     dic = {splits[0].grp_id: splits}
     psd = max_psdist(cmaker.pointsource_distance)
     if not cmaker.ps_grid_spacing and psd < PSD_EXACT:
@@ -472,7 +472,7 @@ class PreClassicalCalculator(base.HazardCalculator):
             # do nothing for atomic sources except counting the ruptures
             if sg.atomic:
                 # compute weight sequentially
-                cmakers[grp_id].set_weight(sg, sf)
+                source_weight.set_weight(cmakers[grp_id], sg, sf)
                 atomic_sources.extend(sg)
             else:
                 normal_sources.extend(sg)

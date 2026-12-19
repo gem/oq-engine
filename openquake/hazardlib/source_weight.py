@@ -140,4 +140,4 @@ def set_weight(cmaker, sources, srcfilter):
             src.weight = EPS
     else:
         for src in sources:
-            src.weight = cmaker.estimate_weight(src, srcfilter)
+            src.weight = estimate_weight(cmaker, src, srcfilter)

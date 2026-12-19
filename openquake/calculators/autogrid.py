@@ -99,7 +99,7 @@ def calibration(srcs, sites, cmaker, keys, monitor):
               rates of shape (N, L), for Starmap.reduce; the reference
               has also the rates near the maximum distance (band)
 
-    The weight is computed as in ContextMaker.estimate_weight, from the
+    The weight is computed as in source_weight.estimate_weight, from the
     number of contexts and (rupture, site) pairs; unlike the time on the
     sample, it ranks correctly the cost of the full calculation
     """
