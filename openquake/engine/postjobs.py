@@ -28,8 +28,8 @@ import tempfile
 import numpy as np
 import pandas as pd
 from openquake.baselib import hdf5, config, parallel
-from openquake.commonlib import datastore
-from openquake.calculators import gmf_io, export, views
+from openquake.commonlib import datastore, gmf_io
+from openquake.calculators import export, views
 
 
 def build_ses(dstore, calcs, out_file, may_fails=()):

@@ -51,13 +51,14 @@ from openquake.hazardlib.calc.stochastic import get_rup_array, rupture_dt
 from openquake.hazardlib.source.rupture import (
     RuptureProxy, EBRupture, get_ruptures_aw)
 from openquake.hazardlib.shakemap.parsers import adjust_hypocenter
-from openquake.commonlib import util, logs, readinput, datastore
+from openquake.commonlib import util, logs, readinput, datastore, gmf_io
 from openquake.commonlib.readinput import get_close_mosaic_models
 from openquake.commonlib.calc import (
     gmvs_to_poes, make_hmaps, slice_dt, build_slice_by_event, RuptureImporter,
     SLICE_BY_EVENT_NSITES, get_proxies, get_model_lts)
 from openquake.risklib.riskinput import str2rsi, rsi2str
-from openquake.calculators import base, gmf_io, views, preclassical
+from openquake.calculators.shakemap import store_gmfs_from_shakemap
+from openquake.calculators import base, views, preclassical
 from openquake.calculators.getters import sig_eps_dt, get_ebrupture
 from openquake.calculators.classical import ClassicalCalculator
 from openquake.calculators.extract import Extractor
@@ -1109,7 +1110,7 @@ class EventBasedCalculator(base.HazardCalculator):
         dstore = self.datastore
         if oq.impact and oq.shakemap_uri:
             # when calling `oqi usgs_id`
-            base.store_gmfs_from_shakemap(self, self.sitecol, self.assetcol)
+            store_gmfs_from_shakemap(self, self.sitecol, self.assetcol)
             return {}
         elif 'gmf_data' in dstore:
             # already computed
@@ -1138,7 +1139,7 @@ class EventBasedCalculator(base.HazardCalculator):
                     oq.hazard_curves_from_gmfs is False):
                 return {}
         elif 'grid_url' in oq.shakemap_uri:
-            base.store_gmfs_from_shakemap(self, self.sitecol, self.assetcol)
+            store_gmfs_from_shakemap(self, self.sitecol, self.assetcol)
             return {}
         elif (not oq.rupture_dict and not oq.shakemap_uri
               and 'rupture_model' not in oq.inputs):

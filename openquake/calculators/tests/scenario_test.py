@@ -29,11 +29,11 @@ from openquake.qa_tests_data.scenario import (
     case_34, case_35, case_36, case_37)
 from openquake.baselib import hdf5
 from openquake.baselib.general import gettemp
-from openquake.commonlib import readinput
+from openquake.commonlib import readinput, gmf_io
 from openquake.commonlib.datastore import DataStore
 from openquake.hazardlib import InvalidFile, nrml, site
 from openquake.hazardlib.site import SiteCollection
-from openquake.calculators import base, gmf_io, getters
+from openquake.calculators import base, getters
 from openquake.calculators.export import export
 from openquake.calculators.extract import extract
 from openquake.calculators.views import text_table, view

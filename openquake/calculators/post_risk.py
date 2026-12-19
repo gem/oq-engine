@@ -28,6 +28,7 @@ from openquake.baselib import general, parallel
 from openquake.hazardlib.stats import weighted_quantiles
 from openquake.risklib import asset, scientific, reinsurance
 from openquake.commonlib import datastore, logs
+from openquake.calculators.exposure_agg import save_agg_values
 from openquake.calculators import base, views, postrisk
 from openquake.calculators.base import expose_outputs
 from openquake.calculators.extract import extract
@@ -555,7 +556,7 @@ class PostRiskCalculator(base.RiskCalculator):
             ds.parent = datastore.read(oq.hazard_calculation_id)
             if not hasattr(self, 'assetcol'):
                 self.assetcol = ds.parent['assetcol']
-            base.save_agg_values(
+            save_agg_values(
                 ds, self.assetcol, oq.loss_types, oq.aggregate_by)
             aggby = datastore.get_oq(ds.parent).aggregate_by
             self.reaggreate = (aggby and oq.aggregate_by and

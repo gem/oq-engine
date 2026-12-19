@@ -23,7 +23,7 @@ from openquake.baselib import sap, performance
 from openquake.commonlib import datastore
 from openquake.calculators.getters import sig_eps_dt
 from openquake.calculators.base import save_version_checksum
-from openquake.calculators.gmf_io import create_gmf_data
+from openquake.commonlib.gmf_io import create_gmf_data
 from openquake.calculators.event_based import (
     run, event_based, rup_dt, EventBasedCalculator)
 

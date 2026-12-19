@@ -20,7 +20,8 @@ import numpy
 from openquake.hazardlib.shakemap.maps import get_sitecol_shakemap
 from openquake.commonlib import logs
 from openquake.commonlib.readinput import get_site_collection
-from openquake.calculators.base import calculators, store_gmfs
+from openquake.calculators.base import calculators
+from openquake.calculators.shakemap import store_gmfs
 
 
 # see qa_tests_data/scenario/case_21
