@@ -37,7 +37,8 @@ from openquake.hazardlib.geo.surface import SimpleFaultSurface
 from openquake.hazardlib.geo.surface.multi import MultiSurface
 from openquake.hazardlib.geo.surface.kite_fault import KiteSurface
 from openquake.hazardlib.calc.filters import get_dparam, get_distances
-from openquake.hazardlib.contexts import KNOWN_DISTANCES, ContextMaker
+from openquake.hazardlib.const import KNOWN_DISTANCES
+from openquake.hazardlib.contexts import ContextMaker
 from openquake.hazardlib.contexts import RuptureContext
 from openquake.hazardlib.geo import geodetic
 

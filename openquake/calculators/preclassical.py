@@ -22,10 +22,10 @@ import operator
 import psutil
 import numpy
 from openquake.baselib import general, parallel, hdf5
-from openquake.hazardlib import pmf, geo, valid, truncnorm
+from openquake.hazardlib import pmf, geo, valid, truncnorm, source_weight
 from openquake.baselib.general import AccumDict, groupby
 from openquake.hazardlib.cmakers import get_cmakers, read_unc_ts_sets
-from openquake.hazardlib.point_contexts import estimate_nctxs
+from openquake.hazardlib.contexts.point import PSD_EXACT, count_psdist
 from openquake.hazardlib.source.point import grid_point_sources
 from openquake.hazardlib.source.base import get_code2cls
 from openquake.hazardlib.source_group import (
@@ -45,10 +45,9 @@ F64 = numpy.float64
 GB = 2 ** 30
 TWO24 = 2 ** 24
 TWO32 = 2 ** 32
-PSD_EXACT = 1000  # km, pointsource_distance considered exact (see autogrid)
 # context estimates stored in the datastore as dataset 'nctxs'
 # NB: 'exact' is the number of contexts with PSD_EXACT (when gridding,
-# of the point sources without gridding, see point_contexts._count_nogrid),
+# of the point sources without gridding, see contexts.point._count_nogrid),
 # 'psd100' the number of contexts with the pointsource_distance of the
 # user, when not gridding (see count_psdist), 'gridded' is the number of
 # contexts of the gridded point sources before collapse_precision,
@@ -228,7 +227,7 @@ def filter_weight(srcs, sf, cmaker, secparams, monitor):
     if not splits:
         return {}
 
-    cmaker.set_weight(splits, sf)
+    source_weight.set_weight(cmaker, splits, sf)
     dic = {splits[0].grp_id: splits}
     psd = max_psdist(cmaker.pointsource_distance)
     if not cmaker.ps_grid_spacing and psd < PSD_EXACT:
@@ -236,7 +235,7 @@ def filter_weight(srcs, sf, cmaker, secparams, monitor):
         # on the split sources, the ones used in classical
         pts = [src for src in splits if hasattr(src, 'location')]
         if pts:
-            dic.update(count_psdist(pts, sf, cmaker, monitor))
+            dic.update(count_psdist(pts, sf, cmaker))
     return dic
 
 
@@ -252,21 +251,6 @@ def _warn_ungridded(src_groups, ps_grid_spacing):
             'ps_grid_spacing is not used for %d source(s) modified by the '
             'uncertainties: %s', len(ids), ' '.join(ids[:10]) +
             (' ...' if len(ids) > 10 else ''))
-
-
-def count_psdist(srcs, sf, cmaker, monitor):
-    """
-    Estimate the contexts that the point sources would generate with the
-    pointsource_distance of the user and with PSD_EXACT, see
-    point_contexts.estimate_nctxs
-
-    :returns: a dictionary with the two estimates
-    """
-    psdist = estimate_nctxs(cmaker, srcs, sf.sitecol)
-    exact = estimate_nctxs(cmaker.copy(pointsource_distance=PSD_EXACT),
-                           srcs, sf.sitecol)
-    return {'psdist_ctxs': int(psdist * sf.multiplier),
-            'exact_ctxs': int(exact * sf.multiplier)}
 
 
 # split by magnitude the simple, complex and kite faults with many
@@ -303,7 +287,7 @@ def preclassical(sources, sf, cmaker, secparams, num_tasks, monitor=None):
         srcs = grid_point_sources(srcs, cmaker.ps_grid_spacing)
         # the contexts of the gridded point sources are counted in
         # classical, together with an estimate of the contexts without
-        # gridding, to log the reduction (see point_contexts._count_nogrid)
+        # gridding, to log the reduction (see contexts.point._count_nogrid)
         for src in srcs:
             if hasattr(src, 'location'):
                 src.count_nogrid = True
@@ -488,7 +472,7 @@ class PreClassicalCalculator(base.HazardCalculator):
             # do nothing for atomic sources except counting the ruptures
             if sg.atomic:
                 # compute weight sequentially
-                cmakers[grp_id].set_weight(sg, sf)
+                source_weight.set_weight(cmakers[grp_id], sg, sf)
                 atomic_sources.extend(sg)
             else:
                 normal_sources.extend(sg)

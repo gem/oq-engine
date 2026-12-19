@@ -269,7 +269,7 @@ class ComplexFaultSource(ParametricSeismicSource):
                 # the slices cover a 2D grid of positions (along strike and
                 # dip), so the subsampling is quadratic in the step, as for
                 # the simple faults; this matters in preclassical, see
-                # ContextMaker.estimate_weight
+                # source_weight.estimate_weight
                 sampled = rupture_slices[self.pos_slice][::step ** 2]
                 if only_rates:
                     rates.extend([occurrence_rate] * len(sampled))

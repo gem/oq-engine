@@ -18,7 +18,8 @@
 
 from openquake.hazardlib.gsim.atkinson_boore_2006 import (
     AtkinsonBoore2006, AtkinsonBoore2006Modified2011)
-from openquake.hazardlib.contexts import RuptureContext, mean_stds
+from openquake.hazardlib.imt import PGA, from_string
+from openquake.hazardlib.contexts import RuptureContext, get_mean_stds
 from openquake.hazardlib.tests.gsim.utils import BaseGSIMTestCase
 
 import numpy
@@ -51,9 +52,9 @@ class AtkinsonBoore2006TestCase(BaseGSIMTestCase):
         ctx.src_id = 0
         ctx.rup_id = 0
         ctx.rrup = numpy.array([0.0, 0.2])
-        mean_0, stds_0 = mean_stds(ctx, gsim, 'PGA', [0, 1])
+        mean_0, stds_0 = get_mean_stds(gsim, ctx, [PGA()])[:2, 0]
         ctx.rrup = numpy.array([1.0, 0.2])
-        mean_01, stds_01 = mean_stds(ctx, gsim, 'PGA', [0, 1])
+        mean_01, stds_01 = get_mean_stds(gsim, ctx, [PGA()])[:2, 0]
         numpy.testing.assert_array_equal(mean_0, mean_01)
         numpy.testing.assert_array_equal(stds_0, stds_01)
 
@@ -126,5 +127,5 @@ class AtkinsonBoore2006Modified2011TestCase(BaseGSIMTestCase):
             'SA(2.0)': [-4.070560, -5.475234, -6.594519],
         }
         for imt_str, exp in expected.items():
-            out = mean_stds(ctx, gmm, imt_str, [0])
-            numpy.testing.assert_allclose(out[0], exp, rtol=1e-5)
+            out = get_mean_stds(gmm, ctx, [from_string(imt_str)])[0, 0]
+            numpy.testing.assert_allclose(out, exp, rtol=1e-5)

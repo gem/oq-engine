@@ -329,3 +329,66 @@ def _make_ctx(defaults, rparams, r_sites, rrup, mask):
     ctx.rrup = rrup[mask]
     ctx.sids = r_sites.sids
     return ctx
+
+
+# mock of a rupture used in the tests and in the SMT module of the OQ-MBTK
+class RuptureContext:
+    """
+    Rupture calculation context for ground shaking intensity models.
+
+    Instances of this class represent relevant features of a single rupture.
+    Every GSIM class is required to declare what :attr:`rupture parameters
+    <GroundShakingIntensityModel.REQUIRES_RUPTURE_PARAMETERS>` does it need.
+    Only those required parameters are made available in a result context
+    object.
+    """
+    src_id = 0
+    rup_id = 0
+    _slots_ = (
+        'mag', 'strike', 'dip', 'rake', 'ztor', 'hypo_lon', 'hypo_lat',
+        'hypo_depth', 'width', 'hypo_loc', 'length', 'src_id', 'rup_id')
+
+    def __init__(self, param_pairs=()):
+        for param, value in param_pairs:
+            setattr(self, param, value)
+
+    def size(self):
+        """
+        If the context is a multi rupture context, i.e. it contains an array
+        of magnitudes and it refers to a single site, returns the size of
+        the array, otherwise returns 1.
+        """
+        nsites = len(self.sids)
+        if nsites == 1 and isinstance(self.mag, numpy.ndarray):
+            return len(self.mag)
+        return nsites
+
+    # used in acme_2019
+    def __len__(self):
+        return len(self.sids)
+
+    def __eq__(self, other):
+        """
+        Return True if ``other`` has same attributes with same values.
+        """
+        if isinstance(other, self.__class__):
+            if self._slots_ == other._slots_:
+                oks = []
+                for s in self._slots_:
+                    a, b = getattr(self, s, None), getattr(other, s, None)
+                    if a is None and b is None:
+                        ok = True
+                    elif a is None and b is not None:
+                        ok = False
+                    elif a is not None and b is None:
+                        ok = False
+                    elif hasattr(a, 'shape') and hasattr(b, 'shape'):
+                        if a.shape == b.shape:
+                            ok = numpy.allclose(a, b)
+                        else:
+                            ok = False
+                    else:
+                        ok = a == b
+                    oks.append(ok)
+                return numpy.all(oks)
+        return False

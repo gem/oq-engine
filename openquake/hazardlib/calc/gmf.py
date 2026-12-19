@@ -38,7 +38,8 @@ from openquake.hazardlib.correlation_models.base import (
     SpatialCorrelationModel)
 from openquake.hazardlib.correlation_models.circulant_embedding import (
     CirculantEmbeddingFactor, RegularGridLayout)
-from openquake.hazardlib.contexts import ContextMaker, FarAwayRupture
+from openquake.hazardlib.contexts import ContextMaker
+from openquake.hazardlib.contexts.maker import FarAwayRupture
 from openquake.hazardlib.imt import from_string
 
 U8 = np.uint8

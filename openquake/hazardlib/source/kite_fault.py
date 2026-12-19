@@ -341,7 +341,7 @@ class KiteFaultSource(ParametricSeismicSource):
             # the meshes cover a 2D grid of positions (along strike and
             # dip), so the subsampling is quadratic in the step, as for
             # the simple faults; this matters in preclassical, see
-            # ContextMaker.estimate_weight
+            # source_weight.estimate_weight
             sampled = meshes[::step ** 2]
             if only_rates:
                 yield np.full(len(sampled), occ_rate)

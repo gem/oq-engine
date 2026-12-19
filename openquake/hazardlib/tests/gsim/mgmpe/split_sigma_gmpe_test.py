@@ -18,7 +18,8 @@
 import numpy as np
 import unittest
 from openquake.hazardlib import const
-from openquake.hazardlib.contexts import RuptureContext, mean_stds
+from openquake.hazardlib.imt import PGA
+from openquake.hazardlib.contexts import RuptureContext, get_mean_stds
 from openquake.hazardlib.gsim.mgmpe.split_sigma_gmpe import SplitSigmaGMPE
 
 
@@ -42,7 +43,7 @@ class SplitSigmaGMPETest(unittest.TestCase):
         stds_types = [const.StdDev.TOTAL, const.StdDev.INTER_EVENT,
                       const.StdDev.INTRA_EVENT]
         # Compute results
-        stds = mean_stds(ctx, gmm, 'PGA', [1, 2, 3])
+        stds = get_mean_stds(gmm, ctx, [PGA()])[1:, 0]
         return stds, stds_types
 
     def test_instantiation(self):

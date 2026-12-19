@@ -1059,7 +1059,7 @@ class ClassicalCalculator(base.HazardCalculator):
         without the variant sources optimization in the 'separate' field,
         see contexts.py. The 'exact' field is set to the estimated contexts
         of the gridded point sources without gridding, if any (see
-        point_contexts._count_nogrid); otherwise, if collapse_precision or
+        contexts.point._count_nogrid); otherwise, if collapse_precision or
         ps_grid_spacing is set and there is no estimate in the 'exact'
         field, it is set to the contexts before collapse_precision,
         counted for all source types.
@@ -1101,7 +1101,7 @@ class ClassicalCalculator(base.HazardCalculator):
         estimated = grid > 0  # the gridded sources have been estimated
         if psdist > 0 and not estimated:
             # pointsource_distance approximation without gridding, see
-            # preclassical.count_psdist: contexts with PSD_EXACT over
+            # contexts.point.count_psdist: contexts with PSD_EXACT over
             # the others
             psd = exact / psdist
             logging.info('cfactor = {:_d}, reduction factor {:.2f} '

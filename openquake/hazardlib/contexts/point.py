@@ -21,11 +21,13 @@
 import numpy
 
 from openquake.baselib.general import RecordBuilder
-from openquake.hazardlib.collapse import collapse_ctx
+from .collapse import collapse_ctx
 from openquake.hazardlib.geo.mesh import Mesh
 from openquake.hazardlib.geo.surface.planar import (
     project, project_back, get_distances_planar)
 from openquake.hazardlib.tom import NegativeBinomialTOM
+
+PSD_EXACT = 1000  # km, pointsource_distance considered exact (see autogrid)
 
 # REQUIRES_DISTANCES names that mean "give me closest-point coordinates";
 # all three populate both ctx.clon and ctx.clat
@@ -340,3 +342,17 @@ def estimate_nctxs(cmaker, srcs, sitecol):
             else:
                 nctxs += mcnt.sum() + (nphc - 1) * pcnt.sum()
     return int(nctxs)
+
+
+def count_psdist(srcs, sf, cmaker):
+    """
+    Estimate the contexts that the point sources would generate with the
+    pointsource_distance of the user and with PSD_EXACT.
+
+    :returns: a dictionary with the two estimates
+    """
+    psdist = estimate_nctxs(cmaker, srcs, sf.sitecol)
+    exact = estimate_nctxs(cmaker.copy(pointsource_distance=PSD_EXACT),
+                           srcs, sf.sitecol)
+    return {'psdist_ctxs': int(psdist * sf.multiplier),
+            'exact_ctxs': int(exact * sf.multiplier)}

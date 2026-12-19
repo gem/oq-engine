@@ -24,8 +24,8 @@ import numba
 from openquake.baselib.general import cached_property, humansize
 from openquake.baselib.performance import compile
 from openquake.hazardlib.tom import get_pnes, PoissonTOM
-from openquake.hazardlib.collapse import collapse_ctx
-from openquake.hazardlib.gsim_computer import gen_poes
+from openquake.hazardlib.contexts.collapse import collapse_ctx
+from openquake.hazardlib.contexts.computer import gen_poes
 from openquake.hazardlib.hazard_maps import (
     EPSILON as EPSILON, compute_hazard_maps, compute_hmaps as compute_hmaps,
     get_mean_curve as get_mean_curve, check_hmaps as check_hmaps,

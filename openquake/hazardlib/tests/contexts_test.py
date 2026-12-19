@@ -18,18 +18,21 @@
 
 import os
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 import numpy
 
 from openquake.baselib.general import DictArray, gettemp
 from openquake.baselib.performance import Monitor
-from openquake.hazardlib import site, contexts, truncnorm, gsim_computer
+from openquake.hazardlib import site, contexts, truncnorm
+from openquake.hazardlib.contexts import computer
 from openquake.hazardlib.pmf import PMF
 from openquake.hazardlib.const import TRT
 from openquake.hazardlib.tom import PoissonTOM
-from openquake.hazardlib.contexts import ContextMaker, concat
-from openquake.hazardlib.collapse import collapse_ctx
-from openquake.hazardlib.point_contexts import estimate_nctxs
+from openquake.hazardlib.contexts import ContextMaker
+from openquake.hazardlib.contexts.maker import concat
+from openquake.hazardlib.contexts.collapse import collapse_ctx
+from openquake.hazardlib.contexts.point import count_psdist, estimate_nctxs
 from openquake.hazardlib import valid
 from openquake.hazardlib.geo.surface import SimpleFaultSurface as SFS
 from openquake.hazardlib.source.multi_fault import save_and_split
@@ -75,6 +78,14 @@ def rms(delta):
 def set_msparams(src, sectiondict):
     secparams = build_secparams(sectiondict.values())
     src.set_msparams(secparams, ry0=True)
+
+
+class ContextImportsTestCase(unittest.TestCase):
+    def test_public_imports(self):
+        from openquake.hazardlib.contexts import maker, rupture
+
+        self.assertIs(ContextMaker, maker.ContextMaker)
+        self.assertIs(contexts.RuptureContext, rupture.RuptureContext)
 
 
 class ClosestPointOnTheRuptureTestCase(unittest.TestCase):
@@ -247,7 +258,7 @@ class GetCtxs01TestCase(unittest.TestCase):
         self.src.id = 1
         out = []
         for pairs in (5_000_000, 50):  # one tile and many tiles
-            with mock.patch.object(contexts, 'COLLAPSE_PAIRS', pairs):
+            with mock.patch.object(contexts.maker, 'COLLAPSE_PAIRS', pairs):
                 cm = ContextMaker('*', [AbrahamsonEtAl2014()], dict(
                     imtls={'PGA': [.1]}, collapse_precision=.03))
                 ctx = concat(list(cm.get_ctxs(self.src, sitec)))
@@ -465,6 +476,12 @@ class EstimateNctxsTestCase(unittest.TestCase):
         self.sites = SiteCollection([Site(Point(0., 0., dep))
                                      for dep in [0., 10., 20., 30.]])
 
+    def test_count_psdist(self):
+        self.cmaker.max_sites_disagg = 0
+        sf = SimpleNamespace(sitecol=self.sites, multiplier=2)
+        counts = count_psdist([self.src], sf, self.cmaker)
+        self.assertEqual(counts, {'psdist_ctxs': 20, 'exact_ctxs': 24})
+
     def test_close_and_far(self):
         # Two magnitudes survive. Each has two close sites (including the
         # pointsource-distance boundary), one far site and one outside.
@@ -500,8 +517,8 @@ class EstimateNctxsTestCase(unittest.TestCase):
 def _track_groups():
     # Record shared computations while running the original implementation.
     return mock.patch.object(
-        gsim_computer.GsimComputer, '_compute_group', autospec=True,
-        side_effect=gsim_computer.GsimComputer._compute_group)
+        computer.GsimComputer, '_compute_group', autospec=True,
+        side_effect=computer.GsimComputer._compute_group)
 
 
 class SharedGSIMTestCase(unittest.TestCase):
@@ -555,8 +572,8 @@ class SharedGSIMTestCase(unittest.TestCase):
                 separate = [maker.get_4MN([ctx], gsim)[:2] for gsim in gsims]
                 # small slices, to test the splitting in several chunks
                 with _track_groups() as grouped, \
-                        mock.patch.object(gsim_computer, 'SLICE_ROWS', 50):
-                    chunks = list(maker._gen_chunk_poes(ctx))
+                        mock.patch.object(computer, 'SLICE_ROWS', 50):
+                    chunks = list(computer.gen_chunk_poes(maker, ctx))
                 grouped.assert_called_once()
                 self.assertGreater(len(chunks), 1)
                 for poes, _mean, _sig, _tau, slc in chunks:
@@ -629,7 +646,7 @@ class SharedGSIMTestCase(unittest.TestCase):
         ctx = cm.new_ctx(1)
         ctx.mag, ctx.vs30, ctx.rjb, ctx.rake = 6.2, 350., 9., 0.
         with mock.patch.object(
-                gsim_computer.GsimComputer, '_compute_group') as grouped:
+                computer.GsimComputer, '_compute_group') as grouped:
             actual = cm.get_mean_stds([ctx])
         grouped.assert_not_called()
         expected = numpy.stack([cm.get_4MN([ctx], gsim) for gsim in gsims],
