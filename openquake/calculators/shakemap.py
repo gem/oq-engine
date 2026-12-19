@@ -27,7 +27,7 @@ from openquake.hazardlib.shakemap.gmfs import (
     to_gmfs, circulant_embedding_feasible)
 from openquake.commonlib import readinput
 from openquake.calculators import gmf_io
-from openquake.calculators.exposure_io import (
+from openquake.calculators.exposure_agg import (
     create_exposure_by_lse, save_agg_values)
 
 U32 = numpy.uint32

@@ -28,7 +28,7 @@ from openquake.baselib import general, parallel
 from openquake.hazardlib.stats import weighted_quantiles
 from openquake.risklib import asset, scientific, reinsurance
 from openquake.commonlib import datastore, logs
-from openquake.calculators.exposure_io import save_agg_values
+from openquake.calculators.exposure_agg import save_agg_values
 from openquake.calculators import base, views, postrisk
 from openquake.calculators.base import expose_outputs
 from openquake.calculators.extract import extract
