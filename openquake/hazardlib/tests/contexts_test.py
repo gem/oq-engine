@@ -258,7 +258,7 @@ class GetCtxs01TestCase(unittest.TestCase):
         self.src.id = 1
         out = []
         for pairs in (5_000_000, 50):  # one tile and many tiles
-            with mock.patch.object(contexts, 'COLLAPSE_PAIRS', pairs):
+            with mock.patch.object(contexts.maker, 'COLLAPSE_PAIRS', pairs):
                 cm = ContextMaker('*', [AbrahamsonEtAl2014()], dict(
                     imtls={'PGA': [.1]}, collapse_precision=.03))
                 ctx = concat(list(cm.get_ctxs(self.src, sitec)))
