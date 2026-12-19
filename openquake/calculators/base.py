@@ -53,10 +53,10 @@ from openquake.hazardlib.source import rupture, multi_fault
 from openquake.hazardlib.source_group import WEIGHT
 from openquake.hazardlib.geo.geodetic import geodetic_distance
 from openquake.risklib import riskinput, riskmodels, reinsurance
-from openquake.commonlib import readinput, datastore, logs
+from openquake.commonlib import readinput, datastore, logs, gmf_io
 from openquake.commonlib.model_provenance import copy_model_provenance
 from openquake.calculators.export import export as exp
-from openquake.calculators import getters, gmf_io, postproc
+from openquake.calculators import getters, postproc
 from openquake.calculators.exposure_agg import save_agg_values
 from openquake.calculators.shakemap import store_gmfs_from_shakemap
 

@@ -28,7 +28,7 @@ from openquake.commonlib.datastore import DataStore
 from openquake.hazardlib import InvalidFile, site
 from openquake.hazardlib.gsim_lt import InvalidLogicTree
 from openquake.risklib import asset, scientific
-from openquake.calculators import gmf_io
+from openquake.commonlib import gmf_io
 from openquake.calculators.exposure_agg import save_agg_values
 from openquake.calculators.shakemap import _store_shakemap_sites
 from openquake.calculators.tests import CalculatorTestCase, strip_calc_id
