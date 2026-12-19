@@ -37,7 +37,8 @@ from openquake.hazardlib.hazard_maps import get_mean_curve
 from openquake.hazardlib.stats import geom_avg_std, compute_stats
 from openquake.hazardlib.calc.stochastic import sample_ruptures
 from openquake.hazardlib.source_reader import get_bset_values
-from openquake.hazardlib.contexts import ContextMaker, FarAwayRupture
+from openquake.hazardlib.contexts import ContextMaker
+from openquake.hazardlib.contexts.maker import FarAwayRupture
 from openquake.hazardlib.cmakers import get_cmakers
 from openquake.hazardlib.calc.filters import (
     close_ruptures, magstr, nofilter, getdefault, get_distances, SourceFilter)

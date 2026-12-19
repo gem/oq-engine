@@ -26,8 +26,9 @@ import configparser
 import numpy
 from openquake.baselib import hdf5, general, InvalidFile
 from openquake.hazardlib import (
-    geo, site, nrml, sourceconverter, gsim_lt, logictree, contexts, valid,
+    geo, site, nrml, sourceconverter, gsim_lt, logictree, valid,
     cmakers)
+from openquake.hazardlib.contexts.maker import Oq
 from openquake.hazardlib.source.rupture import (
     EBRupture, get_ruptures_aw, get_ebr)
 from openquake.hazardlib.calc.filters import IntegrationDistance
@@ -57,7 +58,7 @@ def _get_sitecol(hparams, req_site_params):
     """
     inputs = hparams['inputs']
     if 'sites' in hparams:
-        sm = contexts.Oq(**hparams)
+        sm = Oq(**hparams)
         mesh = geo.Mesh.from_coords(hparams['sites'])
     elif 'sites' in inputs:
         data = open(inputs['sites']).read().replace(',', ' ').strip()
@@ -243,7 +244,7 @@ class Input(object):
         hparams.setdefault('rlz_index', None)
         hparams.setdefault('disagg_bin_edges', {})
         hparams.setdefault('epsilon_star', False)
-        self.oq = contexts.Oq(**hparams)
+        self.oq = Oq(**hparams)
         self.full_lt = get_flt(hparams)
         self.sitecol = _get_sitecol(
             hparams, self.full_lt.gsim_lt.req_site_params)

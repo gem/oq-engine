@@ -29,7 +29,8 @@ from openquake.hazardlib.contexts import computer
 from openquake.hazardlib.pmf import PMF
 from openquake.hazardlib.const import TRT
 from openquake.hazardlib.tom import PoissonTOM
-from openquake.hazardlib.contexts import ContextMaker, concat
+from openquake.hazardlib.contexts import ContextMaker
+from openquake.hazardlib.contexts.maker import concat
 from openquake.hazardlib.contexts.collapse import collapse_ctx
 from openquake.hazardlib.contexts.point import count_psdist, estimate_nctxs
 from openquake.hazardlib import valid

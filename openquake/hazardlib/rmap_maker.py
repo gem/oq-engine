@@ -28,8 +28,7 @@ from openquake.hazardlib.calc.filters import (
 from openquake.hazardlib.contexts.computer import gen_poes_by_mag
 from openquake.hazardlib.map_array import (
     MapArray, get_pmap as get_pmap, get_rmap as get_rmap)
-from openquake.hazardlib.contexts import concat
-from openquake.hazardlib.contexts.maker import TWO20
+from openquake.hazardlib.contexts.maker import concat, TWO20
 
 U32 = numpy.uint32
 F32 = numpy.float32

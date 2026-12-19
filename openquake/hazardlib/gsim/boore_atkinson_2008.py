@@ -28,7 +28,8 @@ from openquake.hazardlib.gsim.atkinson_boore_2006 import (
     AtkinsonBoore2006, _get_pga_on_rock, _get_site_amplification_linear,
     _get_site_amplification_non_linear, _compute_magnitude_scaling,
     _compute_distance_scaling, set_sig)
-from openquake.hazardlib import const, contexts
+from openquake.hazardlib import const
+from openquake.hazardlib.contexts.maker import get_dists
 from openquake.hazardlib.imt import PGA, PGV, SA
 
 
@@ -113,7 +114,7 @@ class BooreAtkinson2008(GMPE):
         # horrible hack to fix the distance parameters; needed for the can15
         # subclasses; extra distances are add in can15.eastern
         # this also affects generic_gmpe_avgsa_test.py
-        vars(ctx).update(contexts.get_dists(ctx))
+        vars(ctx).update(get_dists(ctx))
 
         # compute PGA on rock conditions - needed to compute non-linear
         # site amplification term
