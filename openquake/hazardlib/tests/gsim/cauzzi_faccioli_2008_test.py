@@ -20,7 +20,8 @@ import numpy
 from openquake.hazardlib.gsim.cauzzi_faccioli_2008 import (
     CauzziFaccioli2008, FaccioliEtAl2010)
 from openquake.hazardlib.tests.gsim.utils import BaseGSIMTestCase
-from openquake.hazardlib.contexts import RuptureContext, mean_stds
+from openquake.hazardlib.imt import PGA
+from openquake.hazardlib.contexts import RuptureContext, get_mean_stds
 
 # Test data generated from OpenSHA implementation.
 
@@ -48,10 +49,10 @@ class CauzziFaccioli2008TestCase(BaseGSIMTestCase):
         ctx.occurrence_rate = .0001
         ctx.rhypo = numpy.array([0.0, 10.0, 16.0])
         ctx.rrup = numpy.array([0.0, 10.0, 17.0])
-        mean_0, stds_0 = mean_stds(ctx, gsim, 'PGA', [0, 1])
+        mean_0, stds_0 = get_mean_stds(gsim, ctx, [PGA()])[:2, 0]
         ctx.rhypo = numpy.array([15.0, 15.0, 16.0])
         ctx.rrup = numpy.array([15.0, 15.0, 17.0])
-        mean_15, stds_15 = mean_stds(ctx, gsim, 'PGA', [0, 1])
+        mean_15, stds_15 = get_mean_stds(gsim, ctx, [PGA()])[:2, 0]
         numpy.testing.assert_array_equal(mean_0, mean_15)
         numpy.testing.assert_array_equal(stds_0, stds_15)
 

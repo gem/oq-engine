@@ -898,32 +898,19 @@ def get_dists(ctx):
             if par in KNOWN_DISTANCES}
 
 
-# used in a few hazardlib tests, more or less replaces
-# gsim.get_mean_and_stddevs(rctx, rctx, rctx, imt, stddev_types)
-def mean_stds(rctx, gsim, imt, idx=[0, 1, 2, 3]):
-    """
-    :param rctx: a RuptureContext with site and distance information
-    :param gsim: a GSIM instance
-    :param imt: an IMT string
-    :param idx: index (or list of indices) in the range 0..3 (default [0,1,2,3])
-    :returns: array of shape N or (len(idx), N)
-    """
-    cmaker = simple_cmaker([gsim], [imt])
-    ctx = cmaker.recarray([rctx])
-    out = cmaker.get_mean_stds([ctx])
-    return out[idx, 0, 0]
-
-
+# Replaces gsim.get_mean_and_stddevs(rctx, rctx, rctx, imt, stddev_types).
 def get_mean_stds(gsim, ctx, imts, return_dicts=False, **kw):
     """
-    :param gsim: a single GSIM or a a list of GSIMs
-    :param ctx: a RuptureContext or a recarray of size N with same magnitude
+    Compute mean, total sigma, tau and phi, in that order.
+
+    :param gsim: a single GSIM or a list of G GSIMs
+    :param ctx: a RuptureContext or a recarray of N rows of equal magnitude
     :param imts: a list of M IMT objects
-    :param return_dicts: if True, returns 4 dictionaries keyed by IMT strings
-    :param kw: additional keyword arguments
-    :returns:
-        an array of shape (4, M, N) obtained by applying the
-        given GSIM, ctx amd imts, or an array of shape (G, 4, M, N)
+    :param return_dicts: return four dictionaries keyed by IMT string
+        (single GSIM only)
+    :param kw: additional parameters for ContextMaker
+    :returns: an array of shape (4, M, N) for a single GSIM or (4, G, M, N)
+        for a list of GSIMs, unless return_dicts is true
     """
     single = hasattr(gsim, 'compute')
     kw['imtls'] = {imt.string: [0] for imt in imts}

@@ -19,5 +19,5 @@
 """Build rupture-site contexts and evaluate ground-motion models."""
 
 from .maker import (  # noqa: F401
-    ContextMaker, simple_cmaker, mean_stds, get_mean_stds)
+    ContextMaker, simple_cmaker, get_mean_stds)
 from .rupture import RuptureContext  # noqa: F401

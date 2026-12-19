@@ -23,7 +23,8 @@ from openquake.hazardlib.gsim.zhao_2006 import (ZhaoEtAl2006Asc,
                                                 ZhaoEtAl2006SSlabNSHMP2014,
                                                 ZhaoEtAl2006SInterCascadia,
                                                 ZhaoEtAl2006SSlabCascadia)
-from openquake.hazardlib.contexts import RuptureContext, mean_stds
+from openquake.hazardlib.imt import PGA
+from openquake.hazardlib.contexts import RuptureContext, get_mean_stds
 from openquake.hazardlib.tests.gsim.utils import BaseGSIMTestCase
 
 import numpy
@@ -98,9 +99,10 @@ class ZhaoEtAl2006SSlabTestCase(BaseGSIMTestCase):
         ctx.hypo_depth = 0.0
         ctx.rrup = numpy.array([0.0, 0.2])
         ctx.occurrence_rate = .0001
-        mean_0, stds_0 = mean_stds(ctx, self.GSIM_CLASS(), 'PGA', [0, 1])
+        mean_0, stds_0 = get_mean_stds(self.GSIM_CLASS(), ctx, [PGA()])[:2, 0]
         ctx.rrup = numpy.array([0.1, 0.2])
-        mean_01, stds_01 = mean_stds(ctx, self.GSIM_CLASS(), 'PGA', [0, 1])
+        mean_01, stds_01 = get_mean_stds(
+            self.GSIM_CLASS(), ctx, [PGA()])[:2, 0]
         numpy.testing.assert_array_equal(mean_0, mean_01)
         numpy.testing.assert_array_equal(stds_0, stds_01)
 

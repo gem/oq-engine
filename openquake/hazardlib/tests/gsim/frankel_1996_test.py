@@ -22,7 +22,7 @@ from openquake.hazardlib.gsim.frankel_1996 import (
     FrankelEtAl1996MwNSHMP2008)
 from openquake.hazardlib.tests.gsim.utils import BaseGSIMTestCase
 from openquake.hazardlib.imt import SA
-from openquake.hazardlib.contexts import RuptureContext, mean_stds
+from openquake.hazardlib.contexts import RuptureContext, get_mean_stds
 
 import numpy
 
@@ -54,11 +54,11 @@ class FrankelEtAl1996MblgAB1987NSHMP2008TestCase(BaseGSIMTestCase):
         ctx.mag = 2.9434938048208452
         ctx.rhypo = ctx.rrup = numpy.array([1])
         ctx.sids = [0]
-        mean_mw3_d1 = mean_stds(ctx, gsim, 'SA(0.1)', 0)
+        mean_mw3_d1 = get_mean_stds(gsim, ctx, [SA(0.1)])[0, 0]
 
         ctx.mag = 4.8927897867183798
         ctx.rhypo = numpy.array([10])
-        mean_mw4pt4_d10 = mean_stds(ctx, gsim, 'SA(0.1)', 0)
+        mean_mw4pt4_d10 = get_mean_stds(gsim, ctx, [SA(0.1)])[0, 0]
 
         self.assertAlmostEqual(
             float(mean_mw3_d1[0]), float(mean_mw4pt4_d10[0]))
@@ -68,11 +68,11 @@ class FrankelEtAl1996MblgAB1987NSHMP2008TestCase(BaseGSIMTestCase):
         # (Mblg = 7.752253535347597) at rhypo = 1000
         ctx.mag = 8.2093636421088814
         ctx.rhypo = ctx.rrup = numpy.array([1500.])
-        mean_mw9_d1500 = mean_stds(ctx, gsim, 'SA(0.1)', 0)
+        mean_mw9_d1500 = get_mean_stds(gsim, ctx, [SA(0.1)])[0, 0]
 
         ctx.mag = 7.752253535347597
         ctx.rhypo = numpy.array([1000.])
-        mean_mw8pt2_d1000 = mean_stds(ctx, gsim, 'SA(0.1)', 0)
+        mean_mw8pt2_d1000 = get_mean_stds(gsim, ctx, [SA(0.1)])[0, 0]
 
         self.assertAlmostEqual(
             mean_mw9_d1500[0], mean_mw8pt2_d1000[0])
@@ -83,10 +83,10 @@ class FrankelEtAl1996MblgAB1987NSHMP2008TestCase(BaseGSIMTestCase):
         ctx.mag = 5.
         ctx.sids = [0, 1]
         ctx.rhypo = ctx.rrup = numpy.array([150, 100])
-        mean_150_100 = mean_stds(ctx, gsim, 'SA(0.1)', 0)
+        mean_150_100 = get_mean_stds(gsim, ctx, [SA(0.1)])[0, 0]
 
         ctx.rhypo = numpy.array([100, 150])
-        mean_100_150 = mean_stds(ctx, gsim, 'SA(0.1)', 0)
+        mean_100_150 = get_mean_stds(gsim, ctx, [SA(0.1)])[0, 0]
         self.assertAlmostEqual(mean_150_100[1], mean_100_150[0])
         self.assertAlmostEqual(mean_150_100[0], mean_100_150[1])
 

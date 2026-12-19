@@ -91,7 +91,7 @@ class SharmaEtAl2009TestCase(BaseGSIMTestCase):
 
         with warnings.catch_warnings(record=True) as warning_stream:
             warnings.simplefilter('always')
-            contexts.mean_stds(ctx, gmpe, str(imt))
+            contexts.get_mean_stds(gmpe, ctx, [imt])
             # confirm type and content of warning
             assert len(warning_stream) == 1
             assert issubclass(warning_stream[-1].category, UserWarning)
