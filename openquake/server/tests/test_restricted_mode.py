@@ -263,6 +263,32 @@ class RestrictedModeTestCase(django.test.TransactionTestCase):
            {'status': 'complete'}, job.calc_id)
         self.remove_calc(job.calc_id)
 
+    def test_abort_other_users_job_is_forbidden(self):
+        # user2 is not a superuser and is in no group, so it must not abort
+        # the jobs of user1, nor learn whether they are running (before,
+        # a job not running answered 200 with "Job N is not running")
+        self.user2.is_superuser = False
+        self.user2.save()
+        self.user1.groups.clear()
+        self.user2.groups.clear()
+        job_dic = dict(calculation_mode='event_based',
+                       description='test_abort_other_users_job')
+        [job] = create_jobs([job_dic], user_name=self.user1.username)
+        self.c.login(username=self.user2.username, password=self.password2)
+        for status in ('complete', 'executing'):
+            db("UPDATE job SET ?D WHERE id=?x", {'status': status},
+               job.calc_id)
+            ret = self.post(f'{job.calc_id}/abort')
+            self.assertEqual(ret.status_code, 403, status)
+            self.assertEqual(db('SELECT status FROM job WHERE id=?x',
+                                job.calc_id)[0].status, status)
+        # a job that does not exist
+        self.assertEqual(self.post('999999999/abort').status_code, 404)
+        self.c.login(username=self.user1.username, password=self.password1)
+        db("UPDATE job SET ?D WHERE id=?x",
+           {'status': 'complete', 'is_running': 0}, job.calc_id)
+        self.remove_calc(job.calc_id)
+
     def test_group_permission_allows_low_level_users_to_share_own_jobs(self):
         from django.contrib.auth.models import Group, Permission
         from django.contrib.contenttypes.models import ContentType
