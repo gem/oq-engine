@@ -29,6 +29,7 @@ import pandas
 from openquake.baselib.general import (
     all_equals, RecordBuilder, random_filter, humansize)
 from openquake.hazardlib import contexts, imt
+from openquake.hazardlib.contexts.maker import STD_TYPES
 from openquake.hazardlib.gsim import get_available_gsims
 
 NORMALIZE = False
@@ -279,7 +280,7 @@ class BaseGSIMTestCase(unittest.TestCase):
             gsim = self.GSIM_CLASS(**kwargs)
 
         out_types = ["MEAN"]
-        for sdt in contexts.STD_TYPES:
+        for sdt in STD_TYPES:
             if sdt in gsim.DEFINED_FOR_STANDARD_DEVIATION_TYPES:
                 out_types.append(sdt.upper().replace(' ', '_') + '_STDDEV')
         cmaker, df = read_cmaker_df(gsim, fnames)

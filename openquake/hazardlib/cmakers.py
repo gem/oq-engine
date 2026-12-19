@@ -25,7 +25,8 @@ import numpy
 
 from openquake.baselib.general import decode
 from openquake.hazardlib import InvalidFile
-from openquake.hazardlib.contexts import ContextMaker, TWO24
+from openquake.hazardlib.contexts import ContextMaker
+from openquake.hazardlib.contexts.maker import TWO24
 from openquake.hazardlib.map_array import MapArray
 from openquake.hazardlib.rmap_maker import RmapMaker
 from openquake.hazardlib.site_amplification import AmplificationFunction
