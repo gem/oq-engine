@@ -29,7 +29,7 @@ import numpy as np
 import pandas as pd
 from openquake.baselib import hdf5, config, parallel
 from openquake.commonlib import datastore
-from openquake.calculators import base, export, views
+from openquake.calculators import gmf_io, export, views
 
 
 def build_ses(dstore, calcs, out_file, may_fails=()):
@@ -45,10 +45,10 @@ def build_ses(dstore, calcs, out_file, may_fails=()):
     logging.warning(f'Saving {out_file}')
     with hdf5.File(out_file, 'w') as h5:
         logging.info('Importing sites')
-        base.import_sites_hdf5(h5, fnames)
+        gmf_io.import_sites_hdf5(h5, fnames)
 
         logging.info('Importing ruptures')
-        base.import_ruptures_hdf5(h5, fnames)
+        gmf_io.import_ruptures_hdf5(h5, fnames)
 
         logging.info('Importing operations')
         save_performance(h5, calcs, ['total sample_ruptures',

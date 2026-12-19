@@ -33,7 +33,7 @@ from openquake.commonlib import readinput
 from openquake.commonlib.datastore import DataStore
 from openquake.hazardlib import InvalidFile, nrml, site
 from openquake.hazardlib.site import SiteCollection
-from openquake.calculators import base, getters
+from openquake.calculators import base, gmf_io, getters
 from openquake.calculators.export import export
 from openquake.calculators.extract import extract
 from openquake.calculators.views import text_table, view
@@ -79,7 +79,7 @@ def test_merge_gmf_site_ids(tmp_path):
     oq = readinput.get_oqparam(job_ini)
     oq.inputs['gmfs'] = paths
     with hdf5.File(str(tmp_path / 'merged.hdf5'), 'w') as merged:
-        base.import_gmfs_hdf5(merged, oq)
+        gmf_io.import_gmfs_hdf5(merged, oq)
         df = merged.read_df('gmf_data')
         aae(df.eid, [0, 1, 1, 1, 1, 2, 3, 3])
         aae(merged['sitecol'].lons[df.sid], [0, 1, 2, 3, 4, 1, 5, 6])
@@ -147,7 +147,7 @@ def test_import_legacy_gmfs(tmp_path):
         oq = readinput.get_oqparam(job_ini)
         oq.inputs['gmfs'] = [path]
         with hdf5.File(str(tmp_path / 'imported.hdf5'), 'w') as h5:
-            base.import_gmfs_hdf5(h5, oq)
+            gmf_io.import_gmfs_hdf5(h5, oq)
             sitecol = h5['sitecol']
             df = h5.read_df('gmf_data')
         if with_complete:  # the GMFs refer to the complete site IDs
@@ -497,7 +497,7 @@ class ScenarioTestCase(CalculatorTestCase):
         oq.inputs['gmfs'] = [ds1.filename, ds2.filename]
         fname = gettemp(suffix='.hdf5')
         with hdf5.File(fname, 'w') as h5:
-            base.import_gmfs_hdf5(h5, oq)
+            gmf_io.import_gmfs_hdf5(h5, oq)
         with hdf5.File(fname, 'r') as ds:
             sids = site.read_sitecol(ds).sids
             g_sids = ds['gmf_data/sid'][:]
@@ -510,7 +510,7 @@ class ScenarioTestCase(CalculatorTestCase):
         fnames = [ds1.filename, ds2.filename]
         fname = gettemp(suffix='.hdf5')
         with hdf5.File(fname, 'w') as h5:
-            base.import_ruptures_hdf5(h5, fnames)
+            gmf_io.import_ruptures_hdf5(h5, fnames)
         geoms = []
         with hdf5.File(fname, 'r') as ds:
             evs = ds['events'][:]

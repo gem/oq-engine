@@ -28,7 +28,7 @@ from openquake.commonlib.datastore import DataStore
 from openquake.hazardlib import InvalidFile, site
 from openquake.hazardlib.gsim_lt import InvalidLogicTree
 from openquake.risklib import asset, scientific
-from openquake.calculators import base
+from openquake.calculators import base, gmf_io
 from openquake.calculators.tests import CalculatorTestCase, strip_calc_id
 from openquake.calculators.views import view, text_table
 from openquake.calculators.export import export
@@ -305,7 +305,7 @@ class ScenarioRiskTestCase(CalculatorTestCase):
                 # the same grid sites: the rows of the complete grid used by
                 # the GMFs are the same as in the original calculation, and
                 # the GMF table is identical
-                base.import_gmfs_hdf5(imported, oq)
+                gmf_io.import_gmfs_hdf5(imported, oq)
                 sid = expected.sid.to_numpy()
                 actual_grid = imported['sitecol'].complete.array
                 numpy.testing.assert_array_equal(actual_grid[sid],
