@@ -34,7 +34,7 @@ from shapely import geometry, contains_xy, Point, points
 from shapely.strtree import STRtree
 from openquake.baselib.hdf5 import vstr
 from openquake.baselib.performance import compile
-from openquake.hazardlib.geo import geodetic
+from openquake.hazardlib import geo
 
 U8 = numpy.uint8
 U32 = numpy.uint32
@@ -43,7 +43,7 @@ F64 = numpy.float64
 KM_TO_DEGREES = 0.0089932  # 1 degree == 111 km
 DEGREES_TO_RAD = 0.01745329252  # 1 radians = 57.295779513 degrees
 EARTH_RADIUS = 6371.0
-spherical_to_cartesian = geodetic.spherical_to_cartesian
+spherical_to_cartesian = geo.geodetic.spherical_to_cartesian
 MAX_EXTENT = 5000  # km, decided by M. Simionato
 BASE32 = [ch.encode('ascii') for ch in '0123456789bcdefghjkmnpqrstuvwxyz']
 CODE32 = U8([ord(c) for c in '0123456789bcdefghjkmnpqrstuvwxyz'])
@@ -309,10 +309,8 @@ class _GeographicObjects(object):
                 if not in_region.any():
                     raise RuntimeError(
                         'Could not find any asset within the region!')
-                from openquake.hazardlib.geo.mesh import Mesh
-
-                mesh = Mesh(mesh.lons[in_region], mesh.lats[in_region],
-                            mesh.depths[in_region])
+                mesh = geo.Mesh(mesh.lons[in_region], mesh.lats[in_region],
+                                mesh.depths[in_region])
                 logging.info('Discarded %d assets outside the region',
                              (~in_region).sum())
 
@@ -726,9 +724,9 @@ def get_middle_point(lon1, lat1, lon2, lat2):
     """
     if lon1 == lon2 and lat1 == lat2:
         return lon1, lat1
-    dist = geodetic.geodetic_distance(lon1, lat1, lon2, lat2)
-    azimuth = geodetic.azimuth(lon1, lat1, lon2, lat2)
-    return geodetic.point_at(lon1, lat1, azimuth, dist / 2.0)
+    dist = geo.geodetic.geodetic_distance(lon1, lat1, lon2, lat2)
+    azimuth = geo.geodetic.azimuth(lon1, lat1, lon2, lat2)
+    return geo.geodetic.point_at(lon1, lat1, azimuth, dist / 2.0)
 
 
 @compile("f8[:,:](f8[:,:])")

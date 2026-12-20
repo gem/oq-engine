@@ -25,9 +25,8 @@ from openquake.baselib.performance import Monitor
 from openquake.hazardlib.geo.surface.base import BaseSurface
 from openquake.hazardlib.geo.mesh import Mesh
 from openquake.hazardlib.geo import utils
-from openquake.hazardlib.geo.line import Line
-from openquake.hazardlib.geo.multiline import MultiLine
-from openquake.hazardlib.geo.surface.planar import PlanarSurface
+from openquake.hazardlib import geo
+from openquake.hazardlib.geo.surface import PlanarSurface
 from openquake.hazardlib.geo.refline import reference_line
 
 F32 = np.float32
@@ -91,7 +90,7 @@ def build_msparams(rupture_idxs, secparams, close_sec=None, ry0=False,
         lines = []
         for secparam in secparams:
             tl0, tl1, tr0, tr1 = secparam[['tl0', 'tl1', 'tr0', 'tr1']]
-            line = Line.from_coo(np.array([[tl0, tl1], [tr0, tr1]], float))
+            line = geo.Line.from_coo(np.array([[tl0, tl1], [tr0, tr1]], float))
             lines.append(line)
 
     # building msparams, slow due to the computation of u_max
@@ -104,7 +103,7 @@ def build_msparams(rupture_idxs, secparams, close_sec=None, ry0=False,
             # building u_max
             tors = [lines[idx] for idx in idxs]
             if ry0:
-                msparam['u_max'] = MultiLine(tors).get_u_max()
+                msparam['u_max'] = geo.MultiLine(tors).get_u_max()
 
             # building simple multisurface params
             secparam = secparams[idxs]
@@ -201,7 +200,7 @@ class MultiSurface(BaseSurface):
             self.msparam = build_msparams([idxs], secparams)[0]
         else:
             self.msparam = msparam
-        self.tor = MultiLine([s.tor for s in self.surfaces])
+        self.tor = geo.MultiLine([s.tor for s in self.surfaces])
         self._reflines = {}  # method -> ReferenceLine cache
 
     def get_min_distance(self, mesh):

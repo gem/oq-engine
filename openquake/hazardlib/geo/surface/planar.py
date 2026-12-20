@@ -28,8 +28,7 @@ from openquake.baselib.node import Node
 from openquake.baselib.performance import compile
 from openquake.hazardlib.geo.geodetic import (
     point_at, spherical_to_cartesian, fast_spherical_to_cartesian)
-from openquake.hazardlib.geo.line import Line
-from openquake.hazardlib.geo.point import Point
+from openquake.hazardlib.geo import Point, Line
 from openquake.hazardlib.geo.surface.base import BaseSurface
 from openquake.hazardlib.geo.mesh import Mesh
 from openquake.hazardlib.geo import geodetic

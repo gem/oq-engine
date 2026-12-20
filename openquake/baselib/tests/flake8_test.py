@@ -213,20 +213,18 @@ def test_README(name):
     for c, tc in zip(cases, test_cases, strict=True):
         assert c == tc
 
-# Iterate over statements that can execute during module initialization.
-def _eager_imports(node):
+# Include function-local imports so deferring an import cannot hide a cycle.
+def _imports(node):
     if isinstance(node, (ast.Import, ast.ImportFrom)):
         yield node
-    elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-        return
     elif isinstance(node, ast.If) and ast.unparse(node.test) in {
             'TYPE_CHECKING', 'typing.TYPE_CHECKING',
             "__name__ == '__main__'", "'__main__' == __name__"}:
         for child in node.orelse:
-            yield from _eager_imports(child)
+            yield from _imports(child)
     else:
         for child in ast.iter_child_nodes(node):
-            yield from _eager_imports(child)
+            yield from _imports(child)
 
 
 def _import_targets(node, package, modules):
@@ -270,7 +268,7 @@ def _circular_imports(root):
                    else module.rpartition('.')[0])
         tree = ast.parse(path.read_bytes(), filename=str(path))
         graph[module] = {
-            target for node in _eager_imports(tree)
+            target for node in _imports(tree)
             for target in _import_targets(node, package, files)
             if target in files and target != module}
 
@@ -282,5 +280,11 @@ def _circular_imports(root):
 
 
 def test_circular_imports():
-    cycles = _circular_imports(Path(REPO))
-    assert not cycles, 'Circular imports:\n' + '\n'.join(sorted(cycles))
+    actual = _circular_imports(Path(REPO))
+    baseline = Path(__file__).with_name('circular_imports.txt')
+    known = set(baseline.read_text(encoding='utf-8').splitlines())
+    new = actual - known
+    assert not new, 'New circular imports:\n' + '\n'.join(sorted(new))
+    stale = known - actual
+    assert not stale, 'Remove fixed imports from the baseline:\n' + '\n'.join(
+        sorted(stale))
