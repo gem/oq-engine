@@ -1,4 +1,0 @@
-hazardlib.geo.mesh -> hazardlib.geo.point
-hazardlib.geo.mesh -> hazardlib.geo.polygon
-hazardlib.geo.point -> hazardlib.geo.polygon
-hazardlib.geo.polygon -> hazardlib.geo.mesh
