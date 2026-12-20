@@ -31,13 +31,13 @@ from shapely.geometry import Polygon
 from openquake.baselib.node import Node
 from openquake.baselib.general import cached_property
 from openquake.hazardlib.geo import geodetic
-from openquake.hazardlib.geo import Point
+from openquake.hazardlib.geo.point import Point
 from openquake.hazardlib.geo.line import _resample, Line
 from openquake.hazardlib.geo.mesh import RectangularMesh
 from openquake.hazardlib.geo import utils as geo_utils
 from openquake.hazardlib.geo.surface.base import BaseSurface
 from openquake.hazardlib.geo.geodetic import distance, azimuth
-from openquake.hazardlib.geo.surface import SimpleFaultSurface
+from .simple_fault import SimpleFaultSurface
 from openquake.hazardlib.geo.surface.gridded import GriddedSurface
 
 TOL = 0.4

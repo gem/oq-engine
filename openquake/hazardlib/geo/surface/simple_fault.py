@@ -27,7 +27,9 @@ import numpy
 from openquake.baselib.node import Node
 from openquake.hazardlib.geo.surface.base import BaseSurface
 from openquake.hazardlib.geo.mesh import Mesh, RectangularMesh
-from openquake.hazardlib.geo import Point, Line, utils as geo_utils
+from openquake.hazardlib.geo import utils as geo_utils
+from openquake.hazardlib.geo.line import Line
+from openquake.hazardlib.geo.point import Point
 from openquake.hazardlib.near_fault import get_plane_equation
 
 
