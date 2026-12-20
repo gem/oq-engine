@@ -27,7 +27,7 @@ from openquake.hazardlib.geo.mesh import Mesh
 from openquake.hazardlib.geo.regular_grid import regular_grid
 from openquake.hazardlib.source.rupture import get_ruptures
 from openquake.risklib.asset import Exposure
-from openquake.commonlib import datastore
+from openquake.commonlib import logs
 
 SQRT2 = 1.414
 vs30_dt = numpy.dtype([('lon', float), ('lat', float), ('vs30', float)])
@@ -235,7 +235,7 @@ def main(
     _validate_inputs(exposure_xml, sites_csv, rupture, regular_grid,
                      grid_spacing, maximum_distance, rupture_mesh_spacing)
     regular_grid = regular_grid or bool(rupture)
-    log, hdf5 = datastore.create_job_dstore("prepare site model")
+    log, hdf5 = logs.create_job_dstore("prepare site model")
     with hdf5, log:
         req_site_params = {'vs30'}
         fields = ['lon', 'lat', 'vs30']

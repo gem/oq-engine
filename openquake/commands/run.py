@@ -25,7 +25,7 @@ import getpass
 import numpy
 from openquake.baselib import performance, general, config
 from openquake.hazardlib import valid
-from openquake.commonlib import logs, readinput, datastore
+from openquake.commonlib import logs, readinput
 from openquake.hazardlib.calc.mean_rates import (
     get_rmap, get_gweights, calc_mean_rates)
 from openquake.hazardlib.source_reader import (
@@ -42,7 +42,7 @@ calc_path = None  # set only when the flag --slowest is given
 # print the mean hazard rates of the first site, without parallelization,
 # pretty useful when debugging single site calculations
 def _mean_rates(job_ini):
-    _log, dstore = datastore.create_job_dstore(
+    _log, dstore = logs.create_job_dstore(
         f'mean rates of {job_ini}')
     with dstore:
         oq = readinput.get_oqparam(job_ini)

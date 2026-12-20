@@ -24,15 +24,13 @@ import time
 import getpass
 import logging
 import traceback
-import requests
 from pdb import post_mortem
-from urllib.parse import urlparse
 from datetime import datetime, timezone
-from openquake.baselib import config, parallel, use_server
-from openquake.commonlib.auth import API_KEY
-from openquake.commonlib.db import actions as db_actions
-from openquake.commonlib import readinput, dbapi
-from openquake.commonlib import get_datadir
+from openquake.baselib import parallel, use_server
+from openquake.commonlib import datastore, get_datadir, readinput
+from openquake.commonlib.datastore import CALC_REGEX
+from openquake.commonlib.db.dispatch import (
+    dbcmd as dbcmd, WORKER_ACTIONS as WORKER_ACTIONS)
 
 UTC = timezone.utc
 LEVELS = {'debug': logging.DEBUG,
@@ -40,84 +38,7 @@ LEVELS = {'debug': logging.DEBUG,
           'warn': logging.WARNING,
           'error': logging.ERROR,
           'critical': logging.CRITICAL}
-SIMPLE_TYPES = (str, int, float, bool, datetime, list, tuple, dict, type(None))
-CALC_REGEX = r'(calc|cache)_(\d+)\.hdf5'
 root = logging.root
-WORKER_ACTIONS = {
-    'workers_' + action
-    for action in 'start stop status restart wait kill debug'.split()
-}
-
-
-def _refused_host(response, server):
-    # the internal API answers its errors in JSON, while Django refuses
-    # with an HTML page the requests whose Host is not in ALLOWED_HOSTS:
-    # in that case return an explanation instead of the page
-    if (response is not None and response.status_code == 400 and
-            'json' not in response.headers.get('Content-Type', '')):
-        return ('the WebUI at %s refused the request: check that "%s" is '
-                'listed in its ALLOWED_HOSTS (see the WebUI log)' % (
-                    server, urlparse(server).hostname))
-
-
-def _worker_api(action, *args):
-    """Call a worker-control endpoint on the WebUI API."""
-    server = os.environ.get('OQ_WEBAPI_SERVER', config.webapi.server)
-    endpoint = '%s/v0/worker_%s' % (server.rstrip('/'), action[8:])
-    try:
-        response = requests.post(
-            endpoint, json={'args': args},
-            headers={'X-API-Key': API_KEY}, timeout=600)
-        response.raise_for_status()
-    except requests.RequestException as exc:
-        raise RuntimeError('Unable to call worker endpoint %s: %s' % (
-            endpoint, _refused_host(exc.response, server) or exc)) from exc
-    return response.json()
-
-
-def _db_api(action, *args):
-    """Call a database action through the internal API endpoint."""
-    server = os.environ.get('OQ_WEBAPI_SERVER', config.webapi.server)
-    endpoint = '%s/v0/db/%s' % (server.rstrip('/'), action)
-    try:
-        response = requests.post(
-            endpoint, json={'args': dbapi.to_json(args)},
-            headers={'X-API-Key': API_KEY}, timeout=600)
-    except requests.RequestException as exc:
-        raise RuntimeError(
-            'Unable to call database endpoint %s: %s' % (endpoint, exc)) from exc
-    if response.status_code == 404:
-        raise dbapi.NotFound
-    try:
-        response.raise_for_status()
-    except requests.RequestException as exc:
-        detail = _refused_host(response, server) or response.text
-        raise RuntimeError(
-            'Database action %s failed: %s' % (action, detail)) from exc
-    return dbapi.from_json(response.json())
-
-
-def dbcmd(action, *args):
-    """
-    A dispatcher to the database server.
-
-    :param string action: database action to perform
-    :param tuple args: arguments
-    """
-    # make sure the passed arguments are simple (i.e. not Django
-    # QueryDict that cannot be deserialized without settings.py)
-    for arg in args:
-        if type(arg) not in SIMPLE_TYPES:
-            raise TypeError(f'{arg} is not a simple type')
-    if action in WORKER_ACTIONS:
-        if not use_server():
-            # keep local: needed only when not using the server
-            from openquake.baselib.workerpool import WorkerMaster
-            return getattr(WorkerMaster(-1), action[8:])()
-        return _worker_api(action, *args)
-    if not use_server():
-        return getattr(db_actions, action)(dbapi.db, *args)
-    return _db_api(action, *args)
 
 
 def get_job_info(job_id):
@@ -357,3 +278,22 @@ def init(job_ini, dummy=None, log_level='info', log_file=None,
         job_ini = readinput.get_params(job_ini)
     return LogContext(job_ini, log_level, log_file, user_name, hc_id,
                       host, pdb)
+
+
+def create_job_dstore(description='custom calculation', parent=(), ini=None):
+    """
+    :returns: <DataStore> and <LogContext> associated to the calculation
+
+    The datastore can be used in a `with` block, which closes it on exit.
+    """
+    if ini is not None:
+        dic = ini
+    else:
+        dic = dict(description=description, calculation_mode='custom')
+    log = init(dic)
+    oqparam = log.get_oqparam(validate=False)
+    dstore = datastore.new(log.calc_id, oqparam, mode='w')
+    dstore.parent = parent
+    if parent:
+        dstore._export_dir = datastore.get_oq(parent).export_dir
+    return log, dstore

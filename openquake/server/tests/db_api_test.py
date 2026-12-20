@@ -5,6 +5,7 @@ from openquake.baselib import config
 import uuid
 from openquake.commonlib import logs, dbapi
 from openquake.commonlib.auth import API_KEY
+from openquake.commonlib.db import dispatch
 from openquake.server.tests.views_test import start_webui, stop_webui
 
 
@@ -82,7 +83,7 @@ def test_worker_api_rejects_invalid_configuration(api_client):
 
 
 def test_dbcmd_can_use_database_api(api_client, monkeypatch):
-    monkeypatch.setattr(logs, 'use_server', lambda: True)
+    monkeypatch.setattr(dispatch, 'use_server', lambda: True)
     old_server = config.webapi.server
     config.webapi.server = api_client.base_url
     try:
@@ -93,7 +94,7 @@ def test_dbcmd_can_use_database_api(api_client, monkeypatch):
 
 
 def test_dbcmd_uses_explicit_write_transaction(api_client, monkeypatch):
-    monkeypatch.setattr(logs, 'use_server', lambda: True)
+    monkeypatch.setattr(dispatch, 'use_server', lambda: True)
     old_server = config.webapi.server
     config.webapi.server = api_client.base_url
     tag_name = uuid.uuid4().hex[:16]
@@ -109,7 +110,7 @@ def test_dbcmd_uses_explicit_write_transaction(api_client, monkeypatch):
 def test_dbcmd_explains_unknown_host(api_client, monkeypatch):
     # a request using a host name not in ALLOWED_HOSTS gets an HTML 400
     # page from Django; the error must point to ALLOWED_HOSTS
-    monkeypatch.setattr(logs, 'use_server', lambda: True)
+    monkeypatch.setattr(dispatch, 'use_server', lambda: True)
     server = api_client.base_url.replace('127.0.0.1', 'localhost')
     monkeypatch.setenv('OQ_WEBAPI_SERVER', server)
     for action, args in [('engine_version', ()), ('workers_status', ())]:

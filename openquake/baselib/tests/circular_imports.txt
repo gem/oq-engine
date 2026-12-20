@@ -1,8 +1,3 @@
-commonlib.datastore -> commonlib.logs
-commonlib.logs -> commonlib.readinput
-commonlib.oqvalidation -> commonlib.datastore
-commonlib.readinput -> commonlib.logs
-commonlib.readinput -> commonlib.oqvalidation
 hazardlib.geo -> hazardlib.geo.line
 hazardlib.geo -> hazardlib.geo.mesh
 hazardlib.geo -> hazardlib.geo.multiline

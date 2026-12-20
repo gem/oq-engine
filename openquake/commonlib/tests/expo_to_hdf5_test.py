@@ -19,7 +19,7 @@ import os
 import numpy
 from openquake.commonlib.expo_to_hdf5 import store
 from openquake.commonlib.expo_count import count_assets
-from openquake.commonlib.datastore import create_job_dstore
+from openquake.commonlib.logs import create_job_dstore
 
 ae = numpy.testing.assert_equal
 EXPECTED_ASSETS = sorted([
