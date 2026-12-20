@@ -80,11 +80,11 @@ import collections.abc
 
 import numpy
 
-from openquake.baselib import hdf5
+from openquake.baselib import hdf5, InvalidFile
 from openquake.baselib.general import CallableDict, groupby, gettemp
 from openquake.baselib.node import (
     node_to_xml, Node, striptag, ValidatingXmlParser, floatformat)
-from openquake.hazardlib import valid, sourceconverter, InvalidFile
+from openquake.hazardlib import valid, sourceconverter
 
 F64 = numpy.float64
 NAMESPACE = 'http://openquake.org/xmlns/nrml/0.4'

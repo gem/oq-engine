@@ -23,8 +23,8 @@ from collections.abc import Sequence
 
 import numpy
 
+from openquake.baselib import InvalidFile
 from openquake.baselib.general import decode
-from openquake.hazardlib import InvalidFile
 from openquake.hazardlib.contexts import ContextMaker
 from openquake.hazardlib.contexts.maker import TWO24
 from openquake.hazardlib.map_array import MapArray

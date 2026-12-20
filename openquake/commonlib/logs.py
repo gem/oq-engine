@@ -31,7 +31,7 @@ from datetime import datetime, timezone
 from openquake.baselib import config, parallel, use_server
 from openquake.commonlib.auth import API_KEY
 from openquake.commonlib.db import actions as db_actions
-from openquake.commonlib import readinput, dbapi
+from openquake.commonlib import dbapi
 from openquake.commonlib import get_datadir
 
 UTC = timezone.utc
@@ -275,6 +275,8 @@ class LogContext:
         """
         if self.oqparam:  # set by submit_job
             return self.oqparam
+        from openquake.commonlib import readinput
+
         return readinput.get_oqparam(self.params, validate=validate)
 
     def get_job(self):
@@ -349,6 +351,8 @@ def init(job_ini, dummy=None, log_level='info', log_file=None,
     3. create a job in the database if job_or_calc == "job"
     4. return a LogContext instance associated to a calculation ID
     """
+    from openquake.commonlib import readinput
+
     if job_ini in ('job', 'calc'):  # backward compatibility
         job_ini = dummy
     if isinstance(job_ini, dict):

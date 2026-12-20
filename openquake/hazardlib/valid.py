@@ -43,7 +43,6 @@ from openquake.hazardlib.gsim.base import (
 from openquake.hazardlib.calc.filters import (  # noqa
     IntegrationDistance, floatdict
 )
-from openquake.sep import classes
 
 BASE64 = set(
     string.ascii_uppercase + string.ascii_lowercase + string.digits + "-_")
@@ -1391,6 +1390,8 @@ def secondary_perils(value: str):
     >>> secondary_perils("Jibson2007ALandslides, AllstadtEtAl2022Liquefaction")
     ['Jibson2007ALandslides', 'AllstadtEtAl2022Liquefaction']
     """
+    from openquake.sep import classes
+
     clsnames = namelist(value)
     out = []
     for name in clsnames:

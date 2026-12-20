@@ -33,12 +33,12 @@ import itertools
 import collections
 import operator
 import numpy
-from openquake.baselib import hdf5
+from openquake.baselib import hdf5, InvalidFile
 from openquake.baselib.general import decode
 from openquake.baselib.node import node_from_elem, context
 from openquake.baselib.general import (
     cached_property, groupby, group_array, AccumDict, BASE183)
-from openquake.hazardlib import nrml, InvalidFile, pmf, valid
+from openquake.hazardlib import nrml, pmf, valid
 from openquake.hazardlib.gsim_lt import (
     GsimLogicTree, bsnodes, keyno, abs_paths, IMTWeigher)
 from openquake.hazardlib.lt import (
