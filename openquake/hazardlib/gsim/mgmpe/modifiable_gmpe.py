@@ -29,7 +29,7 @@ import numpy as np
 from openquake.hazardlib.imt import PGA, from_string
 from openquake.hazardlib.gsim.base import GMPE, registry, CoeffsTable
 from openquake.hazardlib.const import StdDev
-from openquake.hazardlib.gsim.backbone import dump_gsim_toml
+from openquake.hazardlib.gsim.serialization import dump_gsim_toml
 from openquake.hazardlib.gsim.mgmpe.conditional_gmpe import (
     ConditionalGMPE, compute_imts_subset as compute_imts_subset)
 

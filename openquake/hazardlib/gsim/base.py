@@ -35,8 +35,9 @@ from openquake.hazardlib import const
 from openquake.hazardlib.const import KNOWN_DISTANCES
 from openquake.hazardlib.gsim.coeffs_table import CoeffsTable
 from openquake.hazardlib.gsim.backbone import (
-    adjustment_options, dump_gsim_toml, fix_toml, generate_compute,
-    get_central_key, _normalize_option)
+    adjustment_options, generate_compute, get_central_key)
+from openquake.hazardlib.gsim.serialization import (
+    dump_gsim_toml, fix_toml, _normalize_option)
 
 
 ADMITTED_STR_PARAMETERS = ['DEFINED_FOR_TECTONIC_REGION_TYPE',

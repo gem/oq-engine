@@ -37,9 +37,9 @@ from openquake.hazardlib import imt, gsim, pmf, site, tom
 from openquake.hazardlib.codes import SOURCE_CODES
 from openquake.hazardlib.scalerel import (
     SCALEREL as SCALEREL, mag_scale_rel as mag_scale_rel)
-from openquake.hazardlib.gsim.backbone import dump_gsim_toml
+from openquake.hazardlib.gsim.serialization import dump_gsim_toml, fix_toml
 from openquake.hazardlib.gsim.base import (
-    MetaGSIM, registry, gsim_aliases, fix_toml)
+    MetaGSIM, registry, gsim_aliases)
 from openquake.hazardlib.calc.filters import (  # noqa
     IntegrationDistance, floatdict
 )

@@ -261,6 +261,12 @@ backbone
 .. automodule:: openquake.hazardlib.gsim.backbone
     :members:
 
+serialization
+-------------
+
+.. automodule:: openquake.hazardlib.gsim.serialization
+    :members:
+
 bahrampouri_2021_Arias_Intensity
 ----------------------------------------------------
 
