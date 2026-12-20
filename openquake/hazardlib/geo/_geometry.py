@@ -1526,15 +1526,3 @@ def get_resampled_coordinates(lons, lats):
 
     # NB: we cut off the last point because it repeats the first one
     return numpy.array(resampled_lons[:-1]), numpy.array(resampled_lats[:-1])
-
-
-# Keep the original module paths for pickle and qualified names.
-Point.__module__ = "openquake.hazardlib.geo.point"
-Polygon.__module__ = "openquake.hazardlib.geo.polygon"
-get_resampled_coordinates.__module__ = Polygon.__module__
-for _symbol in (Mesh, RectangularMesh, reduce1d, reduce2d, sqrt,
-                _weighted_angle_terms, _azimuth_terms, calc_inclination,
-                calc_azimuth, mean_inclination_azimuth, _rect_jb_distances,
-                _cross):
-    _symbol.__module__ = "openquake.hazardlib.geo.mesh"
-del _symbol
