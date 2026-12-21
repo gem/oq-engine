@@ -32,7 +32,8 @@ from openquake.hazardlib.geo import geodetic
 from openquake.hazardlib.geo import utils as geo_utils
 from openquake.hazardlib.geo.mesh_utils import (
     _rect_jb_distances, calc_azimuth, calc_inclination, cell_dimensions,
-    mean_inclination_azimuth, reduce1d, reduce2d, triangulate)
+    joyner_boore_prefilter, mean_inclination_azimuth, reduce1d, reduce2d,
+    triangulate)
 
 
 class Point(object):
@@ -613,40 +614,8 @@ class Mesh(object):
             lies inside the polygon enveloping the projection of the mesh
             or on one of its edges.
         """
-        # we perform a hybrid calculation (geodetic mesh-to-mesh distance
-        # and distance on the projection plane for close points). first,
-        # we find the closest geodetic distance for each point of target
-        # mesh to this one. in general that distance is greater than
-        # the exact distance to enclosing polygon of this mesh and it
-        # depends on mesh spacing. but the difference can be neglected
-        # if calculated geodetic distance is over some threshold.
-        # get the highest slice from the 3D mesh
-        distances = geodetic.min_geodetic_distance(
+        distances, idxs = joyner_boore_prefilter(
             (self.lons, self.lats), (mesh.lons, mesh.lats))
-        # here we find the points for which calculated mesh-to-mesh
-        # distance is below a threshold. this threshold is arbitrary:
-        # lower values increase the maximum possible error, higher
-        # values reduce the efficiency of that filtering. the maximum
-        # error is equal to the maximum difference between a distance
-        # from site to two adjacent points of the mesh and distance
-        # from site to the line connecting them. thus the error is
-        # a function of distance threshold and mesh spacing. the error
-        # is maximum when the site lies on a perpendicular to the line
-        # connecting points of the mesh and that passes the middle
-        # point between them. the error then can be calculated as
-        # ``err = trsh - d = trsh - \sqrt(trsh^2 - (ms/2)^2)``, where
-        # ``trsh`` and ``d`` are distance to mesh points (the one
-        # we found on the previous step) and distance to the line
-        # connecting them (the actual distance) and ``ms`` is mesh
-        # spacing. the threshold of 40 km gives maximum error of 314
-        # meters for meshes with spacing of 10 km and 5.36 km for
-        # meshes with spacing of 40 km. if mesh spacing is over
-        # ``(trsh / \sqrt(2)) * 2`` then points lying in the middle
-        # of mesh cells (that is inside the polygon) will be filtered
-        # out by the threshold and have positive distance instead of 0.
-        # so for threshold of 40 km mesh spacing should not be more
-        # than 56 km (typical values are 5 to 10 km).
-        idxs = (distances < 40).nonzero()[0]  # indices on the first dimension
         if not len(idxs):
             # no point is close enough, return distances as they are
             return distances
