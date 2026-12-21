@@ -19,7 +19,9 @@
 """Numerical helpers for mesh geometry."""
 
 import numpy
+from scipy.spatial.distance import cdist
 
+from openquake.baselib.general import gen_slices
 from openquake.hazardlib.geo import geodetic
 from openquake.hazardlib.geo import utils as geo_utils
 
@@ -169,6 +171,25 @@ def mean_inclination_azimuth(xi, yi, xa, ya, on_surface):
         inclination = 180 - inclination
         azimuth += 180
     return inclination, azimuth % 360
+
+
+def min_cartesian_distances(source_xyz, target_xyz):
+    """Return the minimum Cartesian distance for each target point."""
+    # Slice targets to bound the size of each pairwise distance matrix.
+    distances = []
+    for slc in gen_slices(0, len(target_xyz), 10_000):
+        distances.append(cdist(source_xyz, target_xyz[slc]).min(axis=0))
+    return numpy.concatenate(distances)
+
+
+def closest_point_indices(source_xyz, target_xyz):
+    """Return the index of the closest source point for each target point."""
+    return cdist(source_xyz, target_xyz).argmin(axis=0)
+
+
+def geodetic_distance_matrix(lons, lats):
+    """Return pairwise geodetic distances for one-dimensional coordinates."""
+    return geodetic.geodetic_distance(lons[:, None], lats[:, None], lons, lats)
 
 
 def joyner_boore_prefilter(source_coords, target_coords):

@@ -24,15 +24,15 @@ import numpy
 import shapely.geometry
 import shapely.ops
 import shapely.wkt
-from scipy.spatial.distance import cdist
 from alpha_shapes import Alpha_Shaper
 
-from openquake.baselib.general import cached_property, gen_slices
+from openquake.baselib.general import cached_property
 from openquake.hazardlib.geo import geodetic
 from openquake.hazardlib.geo import utils as geo_utils
 from openquake.hazardlib.geo.mesh_utils import (
     _rect_jb_distances, calc_azimuth, calc_inclination, cell_dimensions,
-    joyner_boore_prefilter, mean_inclination_azimuth, reduce1d, reduce2d,
+    closest_point_indices, geodetic_distance_matrix, joyner_boore_prefilter,
+    mean_inclination_azimuth, min_cartesian_distances, reduce1d, reduce2d,
     triangulate)
 
 
@@ -524,12 +524,7 @@ class Mesh(object):
         this mesh to each point of the target mesh and returns the lowest found
         for each.
         """
-        # mesh.xyz has shape (N, 3); we split in slices to avoid running out of memory
-        # in the large array of shape len(self)*N
-        dists = []
-        for slc in gen_slices(0, len(mesh), 10_000):
-            dists.append(cdist(self.xyz, mesh.xyz[slc]).min(axis=0))
-        return numpy.concatenate(dists)
+        return min_cartesian_distances(self.xyz, mesh.xyz)
 
     def get_closest_points(self, mesh):
         """
@@ -539,7 +534,7 @@ class Mesh(object):
             :class:`Mesh` object of the same shape as `mesh` with closest
             points from this one at respective indices.
         """
-        min_idx = cdist(self.xyz, mesh.xyz).argmin(axis=0)  # lose shape
+        min_idx = closest_point_indices(self.xyz, mesh.xyz)
         if hasattr(mesh, 'shape'):
             min_idx = min_idx.reshape(mesh.shape)
         lons = self.lons.take(min_idx)
@@ -570,12 +565,7 @@ class Mesh(object):
         Uses :func:`openquake.hazardlib.geo.geodetic.geodetic_distance`.
         """
         assert self.lons.ndim == 1
-        distances = geodetic.geodetic_distance(
-            self.lons.reshape(self.lons.shape + (1, )),
-            self.lats.reshape(self.lats.shape + (1, )),
-            self.lons,
-            self.lats)
-        return distances
+        return geodetic_distance_matrix(self.lons, self.lats)
 
     def _get_proj_convex_hull(self):
         """
