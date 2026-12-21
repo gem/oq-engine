@@ -30,7 +30,7 @@ from alpha_shapes import Alpha_Shaper
 from openquake.baselib.general import cached_property, gen_slices
 from openquake.hazardlib.geo import geodetic
 from openquake.hazardlib.geo import utils as geo_utils
-from openquake.hazardlib.geo._mesh_utils import (
+from openquake.hazardlib.geo.mesh_utils import (
     calc_azimuth, calc_inclination, mean_inclination_azimuth,
     reduce1d, reduce2d)
 

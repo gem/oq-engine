@@ -29,7 +29,7 @@ from openquake.hazardlib.geo._geometry import (
     Mesh as Mesh,
     RectangularMesh as RectangularMesh,
 )
-from openquake.hazardlib.geo._mesh_utils import (
+from openquake.hazardlib.geo.mesh_utils import (
     reduce1d as reduce1d,
     reduce2d as reduce2d,
     sqrt as sqrt,
