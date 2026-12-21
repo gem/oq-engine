@@ -18,7 +18,11 @@
 
 """Numerical helpers for mesh geometry."""
 
+import warnings
+
 import numpy
+import shapely.geometry
+import shapely.ops
 from scipy.spatial.distance import cdist
 
 from openquake.baselib.general import gen_slices
@@ -329,3 +333,61 @@ def cell_dimensions(points, along_azimuth, updip, diag):
                   / cell_area)
 
     return cell_center, cell_length, cell_width, cell_area
+
+
+def projected_convex_hull(lons, lats):
+    """Return the projection and convex hull of mesh coordinates."""
+    # create a projection centered in the center of points collection
+    proj = geo_utils.OrthographicProjection.from_(
+        lons.flatten(), lats.flatten())
+
+    # project all the points and create a shapely multipoint object.
+    # need to copy an array because otherwise shapely misinterprets it
+    coords = proj(lons.flatten(), lats.flatten()).T
+    multipoint = shapely.geometry.MultiPoint(coords)
+    # create a 2d polygon from a convex hull around that multipoint
+    return proj, multipoint.convex_hull
+
+
+def projected_enclosing_polygon(lons, lats, tolerance):
+    """Return the projection and buffered outline of mesh stripes."""
+    if len(lons.shape) == 1:  # 1D mesh
+        lons = lons.reshape(len(lons), 1)
+        lats = lats.reshape(len(lats), 1)
+    else:  # 2D mesh
+        lons = lons.T
+        lats = lats.T
+    proj = geo_utils.OrthographicProjection.from_(lons, lats)
+    mesh2d = proj(lons, lats).T
+    lines = iter(mesh2d)
+    # we iterate over horizontal stripes, keeping the "previous"
+    # line of points. we keep it reversed, such that together
+    # with the current line they define the sequence of points
+    # around the stripe.
+    prev_line = next(lines)[::-1]
+    polygons = []
+    for i, line in enumerate(lines):
+        coords = numpy.concatenate((prev_line, line, prev_line[0:1]))
+        # create the shapely polygon object from the stripe
+        # coordinates and simplify it (remove redundant points,
+        # if there are any lying on the straight line).
+        stripe = shapely.geometry.LineString(coords).simplify(
+            tolerance)
+        # ignore RuntimeWarning: divide by zero in .buffer
+        # since it is raised by shapely and there is nothing we can do
+        # see https://github.com/gem/oq-engine/issues/10009
+        with warnings.catch_warnings():
+            warnings.filterwarnings('ignore', category=RuntimeWarning)
+            stripe = stripe.buffer(tolerance, 2)
+        polygons.append(shapely.geometry.Polygon(stripe.exterior))
+        prev_line = line[::-1]
+
+    # ignore RuntimeWarning: divide by zero encountered in unary_union
+    # since it is raised by shapely and there is nothing we can do
+    # see https://github.com/gem/oq-engine/issues/10009
+    with warnings.catch_warnings():
+        warnings.filterwarnings('ignore', category=RuntimeWarning)
+        polygon = shapely.ops.unary_union(polygons).simplify(
+            tolerance)
+    # debug_plot(polygons)
+    return proj, polygon
