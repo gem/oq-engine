@@ -281,10 +281,4 @@ def _circular_imports(root):
 
 def test_circular_imports():
     actual = _circular_imports(Path(REPO))
-    baseline = Path(__file__).with_name('circular_imports.txt')
-    known = set(baseline.read_text(encoding='utf-8').splitlines())
-    new = actual - known
-    assert not new, 'New circular imports:\n' + '\n'.join(sorted(new))
-    stale = known - actual
-    assert not stale, 'Remove fixed imports from the baseline:\n' + '\n'.join(
-        sorted(stale))
+    assert not actual, 'Circular imports:\n' + '\n'.join(sorted(actual))
