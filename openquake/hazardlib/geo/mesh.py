@@ -24,6 +24,12 @@ its subclass :class:`RectangularMesh`.
 from openquake.hazardlib.geo import utils as geo_utils
 from openquake.hazardlib.geo._geometry import (
     F32 as F32,
+    _rect_jb_distances as _rect_jb_distances,
+    _cross as _cross,
+    Mesh as Mesh,
+    RectangularMesh as RectangularMesh,
+)
+from openquake.hazardlib.geo._mesh_utils import (
     reduce1d as reduce1d,
     reduce2d as reduce2d,
     sqrt as sqrt,
@@ -32,10 +38,6 @@ from openquake.hazardlib.geo._geometry import (
     calc_inclination as calc_inclination,
     calc_azimuth as calc_azimuth,
     mean_inclination_azimuth as mean_inclination_azimuth,
-    _rect_jb_distances as _rect_jb_distances,
-    _cross as _cross,
-    Mesh as Mesh,
-    RectangularMesh as RectangularMesh,
 )
 
 
