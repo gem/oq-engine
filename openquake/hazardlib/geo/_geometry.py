@@ -31,8 +31,8 @@ from openquake.baselib.general import cached_property, gen_slices
 from openquake.hazardlib.geo import geodetic
 from openquake.hazardlib.geo import utils as geo_utils
 from openquake.hazardlib.geo.mesh_utils import (
-    calc_azimuth, calc_inclination, mean_inclination_azimuth,
-    reduce1d, reduce2d)
+    _rect_jb_distances, calc_azimuth, calc_inclination, cell_dimensions,
+    mean_inclination_azimuth, reduce1d, reduce2d, triangulate)
 
 
 class Point(object):
@@ -335,62 +335,6 @@ class Point(object):
 
 
 F32 = numpy.float32
-
-
-# Joyner-Boore distances of the points (xx, yy) from a 2D mesh of projected
-# points `grid` of shape (R, C, 2); the distance is zero for the points
-# inside a cell of the mesh (split in two triangles) and otherwise it is
-# the distance from the closest edge of the cells, reduced by the tolerance,
-# consistently with the buffered polygon of _get_proj_enclosing_polygon
-def _rect_jb_distances(grid, xx, yy, tol):
-    pts = numpy.stack([xx, yy], axis=-1)[:, None]  # shape (N, 1, 2)
-    p00, p01 = grid[:-1, :-1].reshape(-1, 2), grid[:-1, 1:].reshape(-1, 2)
-    p11, p10 = grid[1:, 1:].reshape(-1, 2), grid[1:, :-1].reshape(-1, 2)
-    triangles = [(p00, p01, p11), (p00, p11, p10)]
-    areas = numpy.array([_cross(v1 - v0, v2 - v0) for v0, v1, v2 in triangles])
-    if (areas > 1E-12).all() or (areas < -1E-12).all():
-        # all the cells have the same orientation, so the projected mesh
-        # is not folded and the closest point of the projection to an
-        # outside point is on the perimeter of the mesh
-        a = numpy.concatenate([grid[0, :-1], grid[-1, :-1],
-                               grid[:-1, 0], grid[:-1, -1]])
-        b = numpy.concatenate([grid[0, 1:], grid[-1, 1:],
-                               grid[1:, 0], grid[1:, -1]])
-    else:  # degenerate or folded mesh, consider all the edges
-        a = numpy.concatenate([grid[:, :-1].reshape(-1, 2),
-                               grid[:-1, :].reshape(-1, 2)])
-        b = numpy.concatenate([grid[:, 1:].reshape(-1, 2),
-                               grid[1:, :].reshape(-1, 2)])
-    ab = b - a
-    ab2 = (ab * ab).sum(axis=-1)
-    ap = pts - a  # shape (N, E, 2)
-    t = numpy.clip((ap * ab).sum(axis=-1) / numpy.where(ab2, ab2, 1), 0, 1)
-    dist = numpy.linalg.norm(ap - t[..., None] * ab, axis=-1).min(axis=1)
-
-    # only the points in the bounding box of the mesh can be inside a cell
-    lo, hi = grid.reshape(-1, 2).min(axis=0), grid.reshape(-1, 2).max(axis=0)
-    inbox = ((pts[:, 0] >= lo) & (pts[:, 0] <= hi)).all(axis=1)
-    if not inbox.any():
-        return numpy.maximum(dist - tol, 0)
-    pts = pts[inbox]
-    inside = numpy.zeros(len(pts), bool)
-    for (v0, v1, v2), area in zip(triangles, areas):
-        # discard the degenerate triangles, to avoid false positives
-        # with the points aligned with them
-        ok = numpy.abs(area) > 1E-12
-        v0, v1, v2 = v0[ok], v1[ok], v2[ok]
-        c0 = _cross(v1 - v0, pts - v0)
-        c1 = _cross(v2 - v1, pts - v1)
-        c2 = _cross(v0 - v2, pts - v2)
-        inside |= (((c0 >= 0) & (c1 >= 0) & (c2 >= 0)) |
-                   ((c0 <= 0) & (c1 <= 0) & (c2 <= 0))).any(axis=1)
-    dist[numpy.where(inbox)[0][inside]] = 0
-    return numpy.maximum(dist - tol, 0)
-
-
-# z-component of the cross product of 2D vectors
-def _cross(u, v):
-    return u[..., 0] * v[..., 1] - u[..., 1] * v[..., 0]
 
 
 class Mesh(object):
@@ -1005,34 +949,7 @@ class RectangularMesh(Mesh):
             #. width (size along column of points) in km,
             #. area in square km.
         """
-        points, along_azimuth, updip, diag = self.triangulate()
-        top = along_azimuth[:-1]
-        left = updip[:, :-1]
-        tl_area = geo_utils.triangle_area(top, left, diag)
-        top_length = numpy.sqrt(numpy.sum(top * top, axis=-1))
-        left_length = numpy.sqrt(numpy.sum(left * left, axis=-1))
-
-        bottom = along_azimuth[1:]
-        right = updip[:, 1:]
-        br_area = geo_utils.triangle_area(bottom, right, diag)
-        bottom_length = numpy.sqrt(numpy.sum(bottom * bottom, axis=-1))
-        right_length = numpy.sqrt(numpy.sum(right * right, axis=-1))
-
-        cell_area = tl_area + br_area
-
-        tl_center = (points[:-1, :-1] + points[:-1, 1:] + points[1:, :-1]) / 3
-        br_center = (points[:-1, 1:] + points[1:, :-1] + points[1:, 1:]) / 3
-
-        cell_center = ((tl_center * tl_area.reshape(tl_area.shape + (1, ))
-                        + br_center * br_area.reshape(br_area.shape + (1, )))
-                       / cell_area.reshape(cell_area.shape + (1, )))
-
-        cell_length = ((top_length * tl_area + bottom_length * br_area)
-                       / cell_area)
-        cell_width = ((left_length * tl_area + right_length * br_area)
-                      / cell_area)
-
-        return cell_center, cell_length, cell_width, cell_area
+        return cell_dimensions(*self.triangulate())
 
     def triangulate(self):
         """
@@ -1054,17 +971,7 @@ class RectangularMesh(Mesh):
             So the last three arrays of vectors allow to construct triangles
             covering the whole mesh.
         """
-        points = geo_utils.spherical_to_cartesian(self.lons, self.lats,
-                                                  self.depths)
-        # triangulate the mesh by defining vectors of triangles edges:
-        # →
-        along_azimuth = points[:, 1:] - points[:, :-1]
-        # ↑
-        updip = points[:-1] - points[1:]
-        # ↗
-        diag = points[:-1, 1:] - points[1:, :-1]
-
-        return points, along_azimuth, updip, diag
+        return triangulate(self.lons, self.lats, self.depths)
 
     def get_mean_width(self):
         """
