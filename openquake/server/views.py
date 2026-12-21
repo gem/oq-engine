@@ -61,7 +61,7 @@ from openquake.calculators import base, views
 from openquake.calculators.export import (
     export, AGGRISK_FIELD_DESCRIPTION, AGGRISK_FIELD_EXPLANATION,
     EXPOSED_VALUE_EXPLANATION, REPORTED_VALUE_EXPLANATION,
-    EXPOSURE_FIELD_DESCRIPTION)
+    DAMAGE_STATE_EXPLANATION, EXPOSURE_FIELD_DESCRIPTION)
 from openquake.calculators.export.risk import export_job_archive
 from openquake.calculators.extract import extract as _extract
 from openquake.risklib.scientific import TIME_EVENTS, TIME_LOSSES
@@ -2406,6 +2406,10 @@ def extract_html_table(request, calc_id, name):
                 AGGRISK_FIELD_DESCRIPTION[key], explanation)
             for key, explanation in REPORTED_VALUE_EXPLANATION.items()
         ) + '</ul>'
+        damage_states = '<ul>' + ''.join(
+            '<li><strong>%s:</strong> %s.</li>' % (state, explanation)
+            for state, explanation in DAMAGE_STATE_EXPLANATION.items()
+        ) + '</ul>'
         additional_explanations = {
             'value': (
                 'The exposed value depends on the impact metric. Below we '
@@ -2415,6 +2419,8 @@ def extract_html_table(request, calc_id, name):
         }
         explanations = {
             'Loss types': loss_types,
+            # the loss types refer to the damage states
+            'Damage states': damage_states,
             **additional_explanations,
         }
         field_explanations = [

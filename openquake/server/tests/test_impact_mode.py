@@ -303,6 +303,12 @@ class ImpactModeTestCase(django.test.TransactionTestCase):
         self.assertEqual(list(ret), ['column_descriptions', 'exposure_by_mmi'])
         ret = self.get('%s/download_aggrisk' % job_id)
         ret = self.get('%s/extract_html_table/aggrisk_tags' % job_id)
+        # the definitions of the summary table explain the damage states
+        ret = self.get('%s/extract_html_table/aggrisk_tags' % job_id,
+                       summarize=1)
+        content = self.get_response_content(ret).decode('utf8')
+        self.assertIn('<strong>Damage states:</strong>', content)
+        self.assertIn('<strong>Complete:</strong> Heavy structural', content)
         ret = self.get('%s/extract_html_table/mmi_tags' % job_id)
         for secondary_peril in ['liquefaction', 'landslide']:
             ret = self.get(
