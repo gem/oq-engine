@@ -27,11 +27,8 @@ import numpy
 import h5py
 
 from openquake.baselib import hdf5, performance, general
-from openquake.commonlib import dbapi, get_datadir
-from openquake.commonlib.db.dispatch import dbcmd
-
-CALC_REGEX = r'(calc|cache)_(\d+)\.hdf5'
-
+from openquake.commonlib import get_datadir, logs
+from openquake.commonlib.db.dispatch import dbcmd, get_job
 
 def extract_calc_id_datadir(filename):
     """
@@ -53,7 +50,7 @@ def extract_calc_id_datadir(filename):
     """
     filename = os.path.abspath(filename)
     datadir = os.path.dirname(filename)
-    mo = re.match(CALC_REGEX, os.path.basename(filename))
+    mo = re.match(logs.CALC_REGEX, os.path.basename(filename))
     if mo is None:
         raise ValueError('Cannot extract calc_id from %s' % filename)
     calc_id = int(mo.group(2))
@@ -65,9 +62,7 @@ def _read(calc_id, datadir, mode, haz_id=None):
     ppath = None
     if isinstance(calc_id, int):
         # look in the db
-        job = dbcmd('get_job', calc_id)
-        if job is None:
-            raise dbapi.NotFound(f'{calc_id=} missing in the database')
+        job = get_job(calc_id)
         path = job.ds_calc_dir + '.hdf5'
         hc_id = job.hazard_calculation_id
         if not hc_id and haz_id:
@@ -141,6 +136,25 @@ def new(calc_id, oqparam, datadir=None, mode=None):
     return dstore
 
 
+def create_job_dstore(description='custom calculation', parent=(), ini=None):
+    """
+    :returns: <DataStore> and <LogContext> associated to the calculation
+
+    The datastore can be used in a `with` block, which closes it on exit.
+    """
+    if ini is not None:
+        dic = ini
+    else:
+        dic = dict(description=description, calculation_mode='custom')
+    log = logs.init(dic)
+    oqparam = log.get_oqparam(validate=False)
+    dstore = new(log.calc_id, oqparam, mode='w')
+    dstore.parent = parent
+    if parent:
+        dstore._export_dir = get_oq(parent).export_dir
+    return log, dstore
+
+
 def get_oq(hdf5):
     """
     Extract 'oqparam' from the HDF5 file. It if is a datagroup, get the first
@@ -175,7 +189,6 @@ class DataStore(collections.abc.MutableMapping):
 
     Here is a minimal example of usage:
 
-    >>> from openquake.commonlib.logs import create_job_dstore
     >>> log, dstore = create_job_dstore()
     >>> with dstore, log:
     ...     dstore['example'] = 42

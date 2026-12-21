@@ -102,3 +102,11 @@ def dbcmd(action, *args):
     if not use_server():
         return getattr(db_actions, action)(dbapi.db, *args)
     return _db_api(action, *args)
+
+
+def get_job(calc_id):
+    """Return the database job for a calculation ID."""
+    job = dbcmd('get_job', calc_id)
+    if job is None:
+        raise dbapi.NotFound(f'{calc_id=} missing in the database')
+    return job

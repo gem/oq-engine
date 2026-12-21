@@ -20,7 +20,7 @@ import logging
 from unittest.mock import patch
 import numpy
 from openquake.baselib import sap, performance
-from openquake.commonlib import datastore, logs
+from openquake.commonlib import datastore
 from openquake.calculators.getters import sig_eps_dt
 from openquake.calculators.base import save_version_checksum
 from openquake.commonlib.gmf_io import create_gmf_data
@@ -45,7 +45,7 @@ def main(calc_id: int, rup_id: str):
     logging.info('model = %s', rups[0]['model'].decode('ascii'))
 
     sites = parent['sitecol']
-    job, dstore = logs.create_job_dstore(f'GMFs for {rup_id=}', parent)
+    job, dstore = datastore.create_job_dstore(f'GMFs for {rup_id=}', parent)
     
     prim_imts = oq.get_primary_imtls()
     create_gmf_data(dstore, prim_imts, oq.sec_imts)

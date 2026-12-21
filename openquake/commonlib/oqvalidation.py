@@ -54,7 +54,7 @@ from openquake.sep import classes
 from openquake.sep.classes import SecondaryPeril
 from openquake.risklib import asset, scientific
 from openquake.risklib.riskmodels import get_risk_files
-from openquake.commonlib import datastore
+from openquake.commonlib.db.dispatch import get_job
 
 RENAMED_SEPS = {
     'NewmarkDisplacement': "Jibson2007BLandslides",
@@ -1885,8 +1885,9 @@ class OqParam(valid.ParamSet):
         """
         if self.hazard_calculation_id and isinstance(
                 self.hazard_calculation_id, int):
-            with datastore.read(self.hazard_calculation_id) as ds:
-                self._parent = ds['oqparam']
+            job = get_job(self.hazard_calculation_id)
+            with hdf5.File(job.ds_calc_dir + '.hdf5', 'r') as h5:
+                self._parent = h5['oqparam']
             if not self.total_losses:
                 self.total_losses = self._parent.total_losses
         else:

@@ -26,7 +26,7 @@ from openquake.baselib import hdf5, sap, general, performance
 from openquake.baselib.parallel import Starmap
 from openquake.baselib.writers import text_table
 from openquake.hazardlib.geo.utils import hex6
-from openquake.commonlib.logs import create_job_dstore
+from openquake.commonlib.datastore import create_job_dstore
 from openquake.risklib.asset import _get_exposure, Exposure
 from openquake.qa_tests_data import mosaic
 

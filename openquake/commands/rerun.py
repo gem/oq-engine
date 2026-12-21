@@ -19,7 +19,7 @@
 import sys
 import traceback
 from pdb import post_mortem
-from openquake.commonlib import datastore, logs
+from openquake.commonlib import datastore
 from openquake.calculators import base
 
 
@@ -30,7 +30,7 @@ def main(calc_id: int, calculation_mode=None, pdb=False):
         oq.calculation_mode = calculation_mode
     oq.hazard_calculation_id = calc_id
     oq._amplifier = None
-    log, dstore = logs.create_job_dstore(oq.description, parent)
+    log, dstore = datastore.create_job_dstore(oq.description, parent)
     with dstore, log:
         calc = base.calculators(oq, log.calc_id)
         calc.sitecol = parent['sitecol']

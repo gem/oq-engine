@@ -29,7 +29,7 @@ from openquake.hazardlib import nrml, gsim_lt, site
 from openquake.hazardlib.countries import country2code, REGIONS
 from openquake.risklib.riskmodels import CompositeRiskModel, RiskFuncList
 from openquake.risklib.asset import _get_exposure
-from openquake.commonlib.logs import create_job_dstore
+from openquake.commonlib.datastore import create_job_dstore
 from openquake.commonlib.oqvalidation import OqParam
 from openquake.commonlib import expo_to_hdf5, readinput
 from openquake.commonlib.model_provenance import store_model_provenance

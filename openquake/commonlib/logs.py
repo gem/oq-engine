@@ -27,8 +27,7 @@ import traceback
 from pdb import post_mortem
 from datetime import datetime, timezone
 from openquake.baselib import parallel, use_server
-from openquake.commonlib import datastore, get_datadir, readinput
-from openquake.commonlib.datastore import CALC_REGEX
+from openquake.commonlib import get_datadir, readinput
 from openquake.commonlib.db.dispatch import (
     dbcmd as dbcmd, WORKER_ACTIONS as WORKER_ACTIONS)
 
@@ -38,6 +37,7 @@ LEVELS = {'debug': logging.DEBUG,
           'warn': logging.WARNING,
           'error': logging.ERROR,
           'critical': logging.CRITICAL}
+CALC_REGEX = r'(calc|cache)_(\d+)\.hdf5'
 root = logging.root
 
 
@@ -278,22 +278,3 @@ def init(job_ini, dummy=None, log_level='info', log_file=None,
         job_ini = readinput.get_params(job_ini)
     return LogContext(job_ini, log_level, log_file, user_name, hc_id,
                       host, pdb)
-
-
-def create_job_dstore(description='custom calculation', parent=(), ini=None):
-    """
-    :returns: <DataStore> and <LogContext> associated to the calculation
-
-    The datastore can be used in a `with` block, which closes it on exit.
-    """
-    if ini is not None:
-        dic = ini
-    else:
-        dic = dict(description=description, calculation_mode='custom')
-    log = init(dic)
-    oqparam = log.get_oqparam(validate=False)
-    dstore = datastore.new(log.calc_id, oqparam, mode='w')
-    dstore.parent = parent
-    if parent:
-        dstore._export_dir = datastore.get_oq(parent).export_dir
-    return log, dstore
