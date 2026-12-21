@@ -22,9 +22,10 @@ import functools
 import sys
 from io import BytesIO
 from pathlib import Path
+from xml.sax.saxutils import escape
 from PIL import Image as PILImage
 from openquake import baselib
-from openquake.baselib.general import humanize_number
+from openquake.baselib.general import humanize_number, decode
 from openquake.calculators.country_impact_report_utils import (
     EventContext, ReportOptions, LOSS_METADATA, _read_countries_info,
     _read_world_cities, build_classifiers, load_admin_boundaries,
@@ -39,6 +40,9 @@ from openquake.hazardlib.calc.filters import upper_maxdist
 
 COUNTRY_PROFILES_BASE_URL = "https://github.com/gem/risk-profiles/tree/master"
 REPORT_DPI = 30 if any('pytest' in arg for arg in sys.argv) else 300
+# font of the symbols missing in NotoSans, like "≤" in the intervals of the
+# map legends; it is the font used by matplotlib to draw those legends
+SYMBOL_FONT = "DejaVuSans"
 
 
 def _fig_to_png(fig):
@@ -48,6 +52,23 @@ def _fig_to_png(fig):
     fig.savefig(buf, format="png", dpi=REPORT_DPI, bbox_inches="tight")
     plt.close(fig)
     return buf.getvalue()
+
+
+def _symbol_font_path():
+    # Return the path of the DejaVu Sans font distributed with matplotlib
+    import matplotlib
+    return (Path(matplotlib.get_data_path()) / "fonts" / "ttf" /
+            "DejaVuSans.ttf")
+
+
+def _interval_markup(interval):
+    # Return the markup of an interval of the map legend, like "≤ 1", to be
+    # written after a region name: NotoSans is used, so that the intervals
+    # look the same whatever the font of the region name, except for "≤",
+    # which is missing in NotoSans and is written with the symbol font
+    text = escape(interval).replace(
+        "≤", f'<font name="{SYMBOL_FONT}">≤</font>')
+    return f'<font name="NotoSans">({text})</font>'
 
 
 def _humanize_summary_value(value):
@@ -95,6 +116,7 @@ def _register_fonts(fonts_dir):
             italic=f"{family}-Italic",
             boldItalic=f"{family}-Bold",
         )
+    pdfmetrics.registerFont(TTFont(SYMBOL_FONT, str(_symbol_font_path())))
 
 
 class CountryImpactReportBuilder:
@@ -408,13 +430,14 @@ class CountryImpactReportBuilder:
             country_points, admin_boundaries, tags_agg_losses)
         aggloss_df = aggloss_df.rename(columns={k: v["label"]
                                        for k, v in LOSS_METADATA.items()})
-        save_most_affected_regions(aggloss_df, self.dstore, self.iso3)
+        # UserDefined adds a final bin if values exceed the last bound.
+        classifiers = build_classifiers(aggloss_df, breaks=[1, 10, 100, 1000])
+        save_most_affected_regions(
+            aggloss_df, self.dstore, self.iso3,
+            classifiers[LOSS_METADATA["occupants"]["label"]])
         self.x_limits, self.y_limits = self._compute_viewport_from_boundaries(
             aggloss_df)
         self.cities = self._get_cities_in_viewport()
-
-        # UserDefined adds a final bin if values exceed the last bound.
-        classifiers = build_classifiers(aggloss_df, breaks=[1, 10, 100, 1000])
         images = {}
         for meta in LOSS_METADATA.values():
             label = meta["label"]
@@ -645,9 +668,10 @@ class CountryImpactReportBuilder:
         return summary_table
 
     def _build_left_bundle(self, summary_table, body_left_style, title_style):
-        most_affected = self.dstore[
-            f"impact/{self.iso3}/most_affected_regions"
-        ]
+        most_affected = decode(self.dstore[
+            f"impact/{self.iso3}/most_affected_regions"][()])
+        intervals = decode(self.dstore[
+            f"impact/{self.iso3}/most_affected_intervals"][()])
         left_bundle = [
             self.Paragraph(
                 f"Summary of impact for {self.country_name}:",
@@ -674,11 +698,14 @@ class CountryImpactReportBuilder:
             self.Paragraph("Regions with highest number of fatalities:",
                            title_style),
             self.ListFlowable(
-                [self.ListItem(self.Paragraph(region_name, self.ParagraphStyle(
-                    "region",
-                    parent=body_left_style,
-                    fontName=self._select_font(region_name),
-                ))) for region_name in most_affected],
+                [self.ListItem(self.Paragraph(
+                    f'{escape(region_name)} {_interval_markup(interval)}',
+                    self.ParagraphStyle(
+                        "region",
+                        parent=body_left_style,
+                        fontName=self._select_font(region_name),
+                    )))
+                 for region_name, interval in zip(most_affected, intervals)],
                 bulletType="bullet",
                 leftIndent=15,
             ),
