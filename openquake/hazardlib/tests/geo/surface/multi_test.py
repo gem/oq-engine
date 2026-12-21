@@ -18,8 +18,16 @@
 import os
 import pathlib
 import unittest
+from types import SimpleNamespace
+
 import numpy
 import matplotlib.pyplot as plt
+from openquake.hazardlib.contexts import ContextMaker, simple_cmaker
+from openquake.hazardlib.gsim.campbell_bozorgnia_2014 import (
+    CampbellBozorgnia2014)
+from openquake.hazardlib.site import Site, SiteCollection
+from openquake.hazardlib.source.multi_fault import (
+    MultiFaultSource, save_and_split)
 from openquake.hazardlib.geo import Point, Line
 from openquake.hazardlib.geo.mesh import Mesh
 from openquake.hazardlib.geo.geodetic import geodetic_distance
@@ -325,7 +333,7 @@ def _plotting(surf, dst, mlons, mlats, lons=[], lats=[], label=''):
     return ax
 
 
-def test_secparams_zbot_ignores_nan_padding():
+def test_secparams_zbot_ignores_nan_padding(tmp_path):
     # profiles reaching 15, 12, 9 and 6 km: the mesh is padded with NaNs
     profiles = [Line([Point(lon, 0., 0.), Point(lon, lat, depth)])
                 for lon, lat, depth in [(0., .001, 15.), (.1, .01, 12.),
@@ -335,6 +343,11 @@ def test_secparams_zbot_ignores_nan_padding():
     assert numpy.isnan(sfc.mesh.depths).any()
     [zbot] = build_secparams([sfc])['zbot']
     numpy.testing.assert_allclose(zbot, numpy.nanmax(sfc.mesh.depths),
+                                  rtol=1e-6)
+    # the same for a rupture with that surface alone, as seen by the GSIMs
+    # (zbot is used by CampbellBozorgnia2014 to estimate the width)
+    rup = SimpleNamespace(surface=sfc)
+    numpy.testing.assert_allclose(ContextMaker._get_zbot(rup, None), zbot,
                                   rtol=1e-6)
     # a rupture with a second, larger and deeper section: the bottom of the
     # rupture is the mean of the bottoms of the sections weighted by area
@@ -348,3 +361,16 @@ def test_secparams_zbot_ignores_nan_padding():
                             build_secparams([sfc, other]))['zbot']
     numpy.testing.assert_allclose(zbot, areas @ bottoms / areas.sum(),
                                   rtol=1e-6)
+
+    # Pass the same two sections through the PSHA context maker.
+    src = MultiFaultSource('1', 'test', 'Active Shallow Crust',
+                           [numpy.array([0, 1])], [[.9, .1]], [6.8], [-90.])
+    _, params = save_and_split([src], {0: sfc, 1: other},
+                               str(tmp_path / 'multi.hdf5'))
+    src.set_msparams(params)
+    site = Site(Point(.1, .02), vs30=760., z2pt5=1.)
+    gsim = CampbellBozorgnia2014(estimate_width=True)
+    cm = simple_cmaker([gsim], ['PGA'])
+    [ctx] = cm.get_ctxs(src, SiteCollection([site]))
+    aac(ctx.zbot, areas @ bottoms / areas.sum(), rtol=1e-6)
+    assert numpy.isfinite(cm.get_mean_stds([ctx])).all()

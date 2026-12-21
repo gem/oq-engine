@@ -249,8 +249,10 @@ def to_surface(pairs):
             trace = geo.Line([geo.Point(*p) for p in coords])
             surface = geo.SimpleFaultSurface.from_fault_data(
                 trace, usd, lsd, dip, spacing)
-            # the declared lower seismogenic depth, as in the source
-            # converter, for the PFD calculator
+            # the declared dip and lower seismogenic depth, as in the source
+            # converter (the dip is used by all GSIMs, the depth only by
+            # the PFD calculator)
+            surface.original_dip = float(dip)
             surface.original_zbot = float(lsd)
             surfaces.append(surface)
         elif tag == 'complexFaultGeometry':

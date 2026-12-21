@@ -582,20 +582,49 @@ class DisplacementTestCase(CalculatorTestCase):
 
     def test_case_10_pinned_geometry_warning(self):
         # The branch pins only the dip of A. The warning names the branch,
-        # model and value and respects the scope of the override.
+        # model and value and respects the scope of the override: A gets
+        # the probability for a dip of 75 degrees and its own depth, B the
+        # same rates as with the same scoped tree without the pin
         pfd = 'pfd_logic_tree_mammarella.xml'
         pin = ('MSR = 0', 'MSR = 0\n          dip_mu = 75.0')
-        scope = ('branchSetID="bs_psr"',
-                 'branchSetID="bs_psr" applyToSources="A"')
-        job = self.case_10_copy({'pinned.xml': (pfd, [scope, pin])})
-        for lt, expected in [('pinned.xml', 1), (pfd, 0)]:
+        # Keep an independent, unpinned Mammarella branch for B.
+        with open(os.path.join(os.path.dirname(case_10.__file__), pfd),
+                  encoding='utf-8') as f:
+            tree = f.read()
+        end = '</logicTreeBranchSet>'
+        start = tree.index('<logicTreeBranchSet')
+        block = tree[start:tree.index(end) + len(end)]
+        key = 'branchSetID="bs_psr"'
+        a = block.replace(key, key + ' applyToSources="A"')
+        a = a.replace('"PSR"', '"PSR_A"')
+        b = block.replace(key, 'branchSetID="bs_b" applyToSources="B"')
+        job = self.case_10_copy({
+            'pinned.xml': (pfd, [(block, a.replace(*pin) + b)]),
+            'scoped.xml': (pfd, [(block, a + b)])})
+        self.run_calc(job, 'job.ini')
+        psr1 = self.by_src()
+        rates = {}
+        for lt, expected in [('pinned.xml', 1), ('scoped.xml', 0)]:
             with self.assertLogs(level='WARNING') as cm:
                 self.run_calc(job, 'job.ini', pfd_logic_tree_file=lt)
+            rates[lt] = self.by_src()
             found = [msg for msg in cm.output
                      if 'Mammarella2024PrimarySR' in msg and 'dip_mu' in msg]
             self.assertEqual(len(found), expected, cm.output)
             if expected:
-                self.assertIn('PSR', found[0])
+                self.assertIn('PSR_A', found[0])
                 self.assertIn('dip_mu=75.0', found[0])
                 self.assertIn('on matching sources', found[0])
                 self.assertNotIn('depth', found[0])
+        model = Mammarella2024PrimarySR(**MAMMARELLA)
+        numpy.testing.assert_allclose(
+            rates['pinned.xml'][0] / psr1[0],
+            [model.get_prob(6.0, dip_mu=75., Zs_mu=12.)] * 5, rtol=1e-5)
+        numpy.testing.assert_allclose(
+            rates['scoped.xml'][0] / psr1[0],
+            [model.get_prob(6.0, dip_mu=60., Zs_mu=12.)] * 5, rtol=1e-5)
+        numpy.testing.assert_array_equal(
+            rates['pinned.xml'][1], rates['scoped.xml'][1])
+        numpy.testing.assert_allclose(
+            rates['scoped.xml'][1] / psr1[1],
+            [model.get_prob(6.5, dip_mu=35., Zs_mu=20.)] * 5, rtol=1e-5)

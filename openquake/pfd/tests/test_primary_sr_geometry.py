@@ -107,6 +107,16 @@ def test_a_pinned_depth_wins_and_is_reported(name):
         direct(6.5, 60., 9.), rtol=1E-12)
 
 
+def test_zs_mu_wins_over_seismothickness():
+    # both depth aliases pinned: the model takes Zs_mu
+    ad = adapter(seismothickness=9., Zs_mu=14.)
+    assert ad.pinned_geometry_params() == {
+        'seismothickness': 9., 'Zs_mu': 14.}
+    np.testing.assert_allclose(
+        ad.compute_primary_sr(Ctx(6.5, 60., 20.), RED),
+        direct(6.5, 60., 14.), rtol=1E-12)
+
+
 def test_a_pinned_dip_wins_and_is_reported():
     ad = adapter(dip_mu=75.)
     assert ad.pinned_geometry_params() == {'dip_mu': 75.}

@@ -26,6 +26,7 @@ from openquake.hazardlib.calc.displacement import (
     location_weight, calc_rupture_contribution, calc_rates,
     collapse_downdip, explicit_ruptures, get_lower_depth, SurfaceRuptures,
     FLOATING_CODES)
+from openquake.hazardlib.contexts import ContextMaker
 from openquake.hazardlib.geo import Line, Point
 from openquake.hazardlib.geo.surface.kite_fault import KiteSurface
 from openquake.hazardlib.lt import to_surface
@@ -479,6 +480,12 @@ def test_lower_depth_of_geometry_uncertainties():
     surface = to_surface([simple])
     assert np.nanmax(surface.mesh.depths) > 10.
     assert get_lower_depth(SimpleNamespace(surface=surface)) == 9.
+    # and the declared dip, not the one of the mesh, as the converter
+    assert abs(surface.get_dip() - 60.) > 1e-4
+    assert surface.original_dip == 60.
+    # Conventional GSIMs use the mesh bottom, even with a declared depth.
+    rup = SimpleNamespace(surface=surface)
+    assert ContextMaker._get_zbot(rup, None) == np.nanmax(surface.mesh.depths)
     surface = to_surface([simple, complex_])
     assert get_lower_depth(SimpleNamespace(surface=surface)) == 17.
 

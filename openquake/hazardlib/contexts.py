@@ -1191,7 +1191,8 @@ class ContextMaker(object):
         elif rup.surface and hasattr(rup, 'surfaces'):
             return rup.surface.zbot
         elif rup.surface:
-            return rup.surface.mesh.depths.max()
+            # NB: the mesh of an irregular kite surface is padded with NaNs
+            return numpy.nanmax(rup.surface.mesh.depths)
         else:
             return rup.hypocenter.depth
 
