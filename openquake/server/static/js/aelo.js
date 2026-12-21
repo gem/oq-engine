@@ -17,6 +17,21 @@
 window.initAeloForm = function() {
     // NOTE: avoiding to call it DEFAULT_SITE_CLASS to avoid confusion with the 'default' one
     const PRESELECTED_SITE_CLASS = 'BC';
+    let submitting = false;
+
+    // Check enabled required fields. For predefined site classes,
+    // Vs30 is supplied automatically, so its disabled input is ignored.
+    function update_submit_button() {
+        const asce_version = $('#asce_version').val();
+        const site_class = $('#site_class').val();
+        const site_classes = window.AELO.site_classes[asce_version];
+        const inputs_complete = $('#aelo_run_form [required]:enabled')
+            .get().every(input => input.value.trim() !== '');
+        const disabled = submitting || !site_classes ||
+            !site_classes[site_class] || !inputs_complete;
+        $('#submit_aelo_calc').prop('disabled', disabled);
+        return !disabled;
+    }
 
     var vs30_original_placeholder = $('input#vs30').attr('placeholder');
     $('select#site_class').on('change', function() {
@@ -45,15 +60,23 @@ window.initAeloForm = function() {
         const asce_version = $(this).val();
         const site_class_select = $('select#site_class');
         const input_vs30 = $('input#vs30');
+        const loading_error = window.AELO.site_classes_error;
 
         site_class_select.empty();
+        $('#aelo_site_classes_status').text(loading_error);
 
-        if (!asce_version) {
-            // If no ASCE version is selected, lock the dropdowns back down
+        if (!asce_version || !window.AELO.site_classes[asce_version]) {
+            // Lock the dropdowns until a version and its classes are ready.
+            let placeholder = '-- 2. Select ASCE standards first --';
+            if (loading_error) {
+                placeholder = '-- Site classes unavailable --';
+            } else if (asce_version) {
+                placeholder = '-- Loading site classes... --';
+            }
             site_class_select.prop('disabled', true);
             site_class_select.append($('<option>', {
                 value: '',
-                text: '-- 2. Select ASCE standards first --',
+                text: placeholder,
                 selected: true,
                 disabled: true
             }));
@@ -105,18 +128,31 @@ window.initAeloForm = function() {
     });
 
     $("#aelo_run_form").submit(function (event) {
+        event.preventDefault();
+        const site_class = $('select#site_class').val();
+        const asce_version = $("#asce_version").val();
+        const site_classes = window.AELO.site_classes[asce_version];
+        // Disabled required fields do not prevent submission while loading.
+        if (!site_classes || !site_classes[site_class]) {
+            $('#aelo_site_classes_status').text(
+                window.AELO.site_classes_error ||
+                'Site classes are still loading. Please wait.');
+            return;
+        }
+        if (!update_submit_button()) {
+            return;
+        }
+        submitting = true;
+        update_submit_button();
         $('.submit_aelo_calc_waiting').show();
-        $('#submit_aelo_calc').prop('disabled', true);
         $('.submit_aelo_calc_waiting').html(
             '<img src="' + gem_static_url + 'img/spinner.gif" ' +
             'class="loading-spinner" /> Processing...');
-        const site_class = $('select#site_class').val();
-        const asce_version = $("#asce_version").val();
         var vs30;
         if (site_class === 'custom') {
             vs30 = $("input#vs30").val();
         } else {
-            vs30 = window.AELO.site_classes[asce_version][site_class]['vs30'];
+            vs30 = site_classes[site_class]['vs30'];
             if (Array.isArray(vs30)) { // the default site class has 3 Vs30 values
                 vs30 = vs30.join(' ');
             } else {
@@ -157,13 +193,17 @@ window.initAeloForm = function() {
                 'AELO request failed (HTTP ' + data.status + ').';
             diaerror.show_text(false, "Error", err_msg);
         }).always(function () {
-            $('#submit_aelo_calc').prop('disabled', false);
+            submitting = false;
+            update_submit_button();
             $('.submit_aelo_calc_waiting').hide();
         });
-        event.preventDefault();
     });
 
     $("#aelo_run_form input").click(function() {
         $(this).css("background-color", "white");
     });
+    $('#aelo_run_form').on('input change', 'input, select', function() {
+        update_submit_button();
+    });
+    update_submit_button();
 }

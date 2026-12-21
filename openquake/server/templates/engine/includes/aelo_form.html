@@ -17,9 +17,18 @@
                 </thead>
                 <tbody>
                   <tr>
-                    <td><input class="aelo-input" type="text" id="lat" name="lat" placeholder="{{ aelo_form_placeholders.lat }}"/></td>
-                    <td><input class="aelo-input" type="text" id="lon" name="lon" placeholder="{{ aelo_form_placeholders.lon }}"/></td>
-                    <td><input class="aelo-input aelo-input-site_name" type="text" id="site_name" name="site_name" placeholder="{{ aelo_form_placeholders.site_name }}"/></td>
+                    <td><input class="aelo-input" type="text"
+                      id="lat" name="lat"
+                      placeholder="{{ aelo_form_placeholders.lat }}" required/>
+                    </td>
+                    <td><input class="aelo-input" type="text"
+                      id="lon" name="lon"
+                      placeholder="{{ aelo_form_placeholders.lon }}" required/>
+                    </td>
+                    <td><input class="aelo-input aelo-input-site_name"
+                      type="text" id="site_name" name="site_name"
+                      placeholder="{{ aelo_form_placeholders.site_name }}"
+                      required/></td>
                   </tr>
                 </tbody>
               </table>
@@ -50,7 +59,9 @@
                   </tr>
                 </tbody>
               </table>
-              <button id="submit_aelo_calc" type="submit" class="btn">Submit</button>
+              <div id="aelo_site_classes_status" role="status"></div>
+              <button id="submit_aelo_calc" type="submit" class="btn" disabled>
+                Submit</button>
               <!-- <input type="submit"> -->
               <br/>
               <span class="submit_aelo_calc_waiting"></span>
