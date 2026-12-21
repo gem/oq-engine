@@ -33,7 +33,8 @@ from openquake.calculators.extract import extract, _get_data
 from openquake.calculators.country_impact_report_utils import (
     EventContext, ReportOptions, LOSS_METADATA, get_configured_path,
     get_fatalities_loss_type, points_to_gdf)
-from openquake.hazardlib.shakemap.parsers import format_event_time
+from openquake.hazardlib.shakemap.parsers import (
+    format_event_time, title_with_mag)
 from openquake.commonlib import logs, datastore
 from openquake.commonlib.readinput import get_close_countries, get_rupture
 
@@ -180,11 +181,15 @@ def _get_losses_df(dstore, oqparam):
     return pd.DataFrame(dic), metric
 
 
+# the name of the event displays the magnitude used in the calculation,
+# rounded to one decimal, also for the calculations performed before
+# the title was built with it (see title_with_mag)
 def _get_event_name(rupdic):
     try:
-        return rupdic['description']
+        name = rupdic['description']
     except KeyError:
-        return rupdic['title']
+        name = rupdic['title']
+    return title_with_mag(name, rupdic['mag'])
 
 
 def _get_shakemap_version(rupdic):
