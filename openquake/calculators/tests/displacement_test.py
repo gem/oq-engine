@@ -628,3 +628,74 @@ class DisplacementTestCase(CalculatorTestCase):
         numpy.testing.assert_allclose(
             rates['scoped.xml'][1] / psr1[1],
             [model.get_prob(6.5, dip_mu=35., Zs_mu=20.)] * 5, rtol=1e-5)
+
+    def test_case_10_mammarella_complex(self):
+        # Same trace as A, with the bottom edge descending from 15 to 17 km.
+        job = self.case_10_copy({})
+        path = os.path.join(job, 'source_model.xml')
+        with open(path, encoding='utf-8') as f:
+            xml = f.read()
+        xml = xml.replace('simpleFaultSource', 'complexFaultSource', 2)
+        top = '10.0 45.0 0.0 10.0 45.2158372 0.0'
+        bot = '10.13 45.0 15.0 10.13 45.2158372 17.0'
+        edge = ('<fault{0}Edge><gml:LineString><gml:posList>{1}</gml:posList>'
+                '</gml:LineString></fault{0}Edge>')
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(xml.split('<simpleFaultGeometry>', 1)[0] +
+                    '<complexFaultGeometry>' + edge.format('Top', top) +
+                    edge.format('Bottom', bot) + '</complexFaultGeometry>' +
+                    xml.split('</simpleFaultGeometry>', 1)[1])
+        for tree in ('pfd_logic_tree.xml', 'pfd_logic_tree_mammarella.xml'):
+            self.run_calc(job, 'job.ini', pfd_logic_tree_file=tree,
+                          complex_fault_mesh_spacing='2.0')
+            if tree == 'pfd_logic_tree.xml':
+                unit = self.by_src()[0]
+        [cm] = self.calc.csm.get_cmakers()
+        a = next(s for s in self.calc.csm.get_sources() if s.source_id == 'A')
+        [ctx] = _surface_ctxs(a, cm, self.calc.sitecol, .01)
+        numpy.testing.assert_array_equal(ctx.zbot, 17.)
+        p = Mammarella2024PrimarySR(**MAMMARELLA).get_prob(
+            6., dip_mu=ctx.dip[0], Zs_mu=17.)
+        self.assertTrue((unit > 0).all())
+        numpy.testing.assert_allclose(self.by_src()[0] / unit, p, rtol=1e-5)
+
+    def test_case_4_mammarella(self):
+        # Isolate the two-section rupture. Taper the first section.
+        job = self.case_4_job()
+        path = os.path.join(job, 'sections.xml')
+        with open(path, encoding='utf-8') as f:
+            xml = f.read().replace('45.5 10.0', '45.15 15.0', 1)
+            xml = xml.replace('45.5 10.0', '45.06 6.0', 1)
+        middle = ('<profile><gml:LineString><gml:posList>'
+                  '10.25 45.0 0.0 10.25 45.12 12.0'
+                  '</gml:posList></gml:LineString></profile>')
+        xml = xml.replace('</profile>', '</profile>' + middle, 1)
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(xml.replace('45.5 10.0', '45.15 20.0'))
+        with hdf5.File(os.path.join(job, 'ssm.hdf5'), 'r+') as f:
+            group = f['1']
+            for name in list(group):
+                value = group[name][1:2]  # Mw 6, sections 0 and 1
+                del group[name]
+                group[name] = value
+        for tree in ('pfd_logic_tree.xml', 'pfd_logic_tree_mammarella.xml'):
+            shutil.copy(os.path.join(os.path.dirname(case_10.__file__), tree),
+                        job)
+            self.run_calc(job, 'job.ini', investigation_time='50',
+                          pfd_logic_tree_file=tree)
+            rates = self.calc.datastore['mean_rates_by_src'][0, 0, :, 0]
+            if tree == 'pfd_logic_tree.xml':
+                unit = rates
+        [src] = self.calc.csm.get_sources()
+        [cm] = self.calc.csm.get_cmakers()
+        [ctx] = _surface_ctxs(src, cm, self.calc.sitecol, .01)
+        sections = src.get_sections()
+        self.assertTrue(numpy.isnan(sections[0].mesh.depths).any())
+        areas = numpy.array([s.get_area() for s in sections])
+        depths = [numpy.nanmax(s.mesh.depths) for s in sections]
+        numpy.testing.assert_allclose(
+            ctx.zbot, areas @ depths / areas.sum(), rtol=1e-6)
+        p = Mammarella2024PrimarySR(**MAMMARELLA).get_prob(
+            6., dip_mu=ctx.dip[0], Zs_mu=ctx.zbot[0])
+        self.assertTrue((unit > 0).all())
+        numpy.testing.assert_allclose(rates / unit, p, rtol=1e-5)
