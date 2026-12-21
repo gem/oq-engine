@@ -25,7 +25,7 @@ import getpass
 import numpy
 from openquake.baselib import performance, general, config
 from openquake.hazardlib import valid
-from openquake.commonlib import logs, readinput, datastore
+from openquake.commonlib import datastore, logs, readinput
 from openquake.hazardlib.calc.mean_rates import (
     get_rmap, get_gweights, calc_mean_rates)
 from openquake.hazardlib.source_reader import (

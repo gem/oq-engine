@@ -50,10 +50,30 @@ from openquake.hazardlib.correlation_models.registry import (
 from openquake.hazardlib import valid, InvalidFile, site, imc_conversion
 from openquake.hazardlib.gsim_lt import GsimLogicTree, ImtWeight
 from openquake.hazardlib.pfd_lt import PFDLogicTree
+from openquake.sep import classes
 from openquake.sep.classes import SecondaryPeril
 from openquake.risklib import asset, scientific
 from openquake.risklib.riskmodels import get_risk_files
-from openquake.commonlib import datastore
+from openquake.commonlib.db.dispatch import get_job
+
+RENAMED_SEPS = {
+    'NewmarkDisplacement': "Jibson2007BLandslides",
+    'GrantEtAl2016RockSlopeFailure': "Jibson2007ALandslides"}
+
+def secondary_perils(value: str):
+    """
+    >>> secondary_perils("Jibson2007ALandslides, AllstadtEtAl2022Liquefaction")
+    ['Jibson2007ALandslides', 'AllstadtEtAl2022Liquefaction']
+    """
+    clsnames = valid.namelist(value)
+    out = []
+    for name in clsnames:
+        if name in RENAMED_SEPS:
+            raise ValueError(
+                f'{name} has been replaced with {RENAMED_SEPS[name]}')
+        out.append(getattr(classes, name).__name__)
+    return out
+
 
 CORRELATION_STRATEGIES = (
     'cholesky_decomposition', 'circulant_embedding')
@@ -1372,7 +1392,7 @@ class OqParam(valid.ParamSet):
         valid.Choice('early_weights', 'late_weights',
                      'early_latin', 'late_latin'), 'early_weights')
     mea_tau_phi = valid.Param(valid.boolean, False)
-    secondary_perils = valid.Param(valid.secondary_perils, [])
+    secondary_perils = valid.Param(secondary_perils, [])
     sec_peril_params = valid.Param(valid.list_of_dict, [])
     ses_per_logic_tree_path = valid.Param(
         valid.compose(valid.nonzero, valid.positiveint), 1)
@@ -1865,8 +1885,9 @@ class OqParam(valid.ParamSet):
         """
         if self.hazard_calculation_id and isinstance(
                 self.hazard_calculation_id, int):
-            with datastore.read(self.hazard_calculation_id) as ds:
-                self._parent = ds['oqparam']
+            job = get_job(self.hazard_calculation_id)
+            with hdf5.File(job.ds_calc_dir + '.hdf5', 'r') as h5:
+                self._parent = h5['oqparam']
             if not self.total_losses:
                 self.total_losses = self._parent.total_losses
         else:

@@ -26,6 +26,8 @@ import inspect
 import importlib
 import unittest
 from contextlib import redirect_stdout
+from importlib.util import resolve_name
+from pathlib import Path
 import pytest
 from openquake import qa_tests_data
 from openquake.calculators import tests
@@ -210,4 +212,73 @@ def test_README(name):
         raise RuntimeError(f'Undocumented {set(test_cases) - set(cases)}')
     for c, tc in zip(cases, test_cases, strict=True):
         assert c == tc
-    
+
+# Include function-local imports so deferring an import cannot hide a cycle.
+def _imports(node):
+    if isinstance(node, (ast.Import, ast.ImportFrom)):
+        yield node
+    elif isinstance(node, ast.If) and ast.unparse(node.test) in {
+            'TYPE_CHECKING', 'typing.TYPE_CHECKING',
+            "__name__ == '__main__'", "'__main__' == __name__"}:
+        for child in node.orelse:
+            yield from _imports(child)
+    else:
+        for child in ast.iter_child_nodes(node):
+            yield from _imports(child)
+
+
+def _import_targets(node, package, modules):
+    if isinstance(node, ast.Import):
+        yield from (alias.name for alias in node.names)
+        return
+    base = node.module or ''
+    if node.level:
+        base = resolve_name('.' * node.level + base, package)
+    for alias in node.names:
+        child = f'{base}.{alias.name}'
+        yield child if child in modules else base
+
+
+def _reachable_imports(graph, module):
+    pending = list(graph[module])
+    reached = set()
+    while pending:
+        target = pending.pop()
+        if target not in reached:
+            reached.add(target)
+            pending.extend(graph[target] - reached)
+    return reached
+
+
+def _circular_imports(root):
+    files = {}
+    for cwd, dirs, names in _walk(root / 'openquake'):
+        dirs[:] = [d for d in dirs if d not in {
+            '__pycache__', 'test', 'tests', 'qa_tests_data'}]
+        for name in names:
+            if name.endswith('.py'):
+                path = Path(cwd) / name
+                parts = path.relative_to(root).with_suffix('').parts
+                module = '.'.join(parts).removesuffix('.__init__')
+                files[module] = path
+
+    graph = {}
+    for module, path in files.items():
+        package = (module if path.name == '__init__.py'
+                   else module.rpartition('.')[0])
+        tree = ast.parse(path.read_bytes(), filename=str(path))
+        graph[module] = {
+            target for node in _imports(tree)
+            for target in _import_targets(node, package, files)
+            if target in files and target != module}
+
+    return {'{} -> {}'.format(source.removeprefix('openquake.'),
+                              target.removeprefix('openquake.'))
+            for target in graph
+            for source in _reachable_imports(graph, target)
+            if target in graph[source]}
+
+
+def test_circular_imports():
+    actual = _circular_imports(Path(REPO))
+    assert not actual, 'Circular imports:\n' + '\n'.join(sorted(actual))

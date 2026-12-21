@@ -33,12 +33,12 @@ from urllib.parse import quote_plus, unquote_plus
 import toml
 import numpy
 
-from openquake.baselib import config, hdf5
+from openquake.baselib import config, hdf5, InvalidFile
 from openquake.baselib.general import decode
 from openquake.baselib.node import Node as N, context
 from openquake.baselib.general import (
     duplicated, BASE183, group_array, AccumDict)
-from openquake.hazardlib import valid, nrml, pmf, lt, InvalidFile
+from openquake.hazardlib import valid, nrml, pmf, lt
 from openquake.hazardlib.lt import fix_bytes
 from openquake.hazardlib.gsim.mgmpe.avg_poe_gmpe import AvgPoeGMPE
 from openquake.hazardlib.gsim.backbone import dump_gsim_toml

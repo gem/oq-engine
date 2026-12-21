@@ -24,7 +24,9 @@ import abc
 import numpy
 import math
 from openquake.hazardlib.geo.mesh import Mesh, RectangularMesh
-from openquake.hazardlib.geo import geodetic, utils, Point, Line
+from openquake.hazardlib.geo import geodetic, utils
+from openquake.hazardlib.geo.line import Line
+from openquake.hazardlib.geo.point import Point
 
 TWO16 = 2**16
 F32 = numpy.float32

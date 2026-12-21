@@ -21,10 +21,10 @@ import logging
 from dataclasses import dataclass
 import numpy
 
-from openquake.baselib import hdf5
+from openquake.baselib import hdf5, InvalidFile
 from openquake.baselib.general import groupby
 from openquake.baselib.node import context, striptag, Node, node_to_dict
-from openquake.hazardlib import geo, mfd, pmf, source, tom, valid, InvalidFile
+from openquake.hazardlib import geo, mfd, pmf, source, tom, valid
 from openquake.hazardlib.tom import PoissonTOM
 from openquake.hazardlib.source_group import SourceGroup
 from openquake.hazardlib.aspect_ratio import (

@@ -74,8 +74,8 @@ from openquake.hazardlib.countries import country2code, MODELS, ALIASES
 from openquake.pfd.gsim import get_pfd_gsim_lt
 from openquake.risklib import asset, riskmodels, scientific, reinsurance
 from openquake.risklib.riskmodels import get_risk_functions
-from openquake.commonlib import logs
 from openquake.commonlib import oqvalidation
+from openquake.commonlib.db.dispatch import dbcmd
 from openquake.qa_tests_data import mosaic
 
 F32 = numpy.float32
@@ -2262,7 +2262,7 @@ def jobs_from_inis(inis):
     try:
         for ini in inis:
             checksum = get_checksum32(get_oqparam(ini))
-            jids.append(logs.dbcmd('get_job_id_from_checksum', checksum))
+            jids.append(dbcmd('get_job_id_from_checksum', checksum))
     except Exception:
         return {'success': [], 'error': traceback.format_exc()}
     return {'success': jids, 'error': ''}

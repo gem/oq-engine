@@ -26,9 +26,9 @@ import operator
 import logging
 import numpy
 
-from openquake.baselib import parallel, performance, general, hdf5
+from openquake.baselib import parallel, performance, general, hdf5, InvalidFile
 from openquake.hazardlib import (
-    geo, nrml, source, sourceconverter, valid, InvalidFile, calc)
+    geo, nrml, source, sourceconverter, valid, calc)
 from openquake.hazardlib.source_group import (
     CompositeSourceModel, SourceGroup, get_unique)
 from openquake.hazardlib.source.multi_fault import save_and_split

@@ -34,7 +34,7 @@ from openquake.hazardlib.lt import LogicTreeError
 from openquake.hazardlib.calc.filters import MINMAG, MAXMAG
 from openquake.hazardlib.source.rupture import BaseRupture
 from openquake.risklib import asset
-from openquake.commonlib import readinput, datastore
+from openquake.commonlib import datastore, readinput
 from openquake.commonlib.readinput import (
     get_close_mosaic_models, get_close_countries, get_country_or_model)
 from openquake.qa_tests_data.logictree import (
