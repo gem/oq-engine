@@ -26,8 +26,10 @@ from openquake.hazardlib.calc.displacement import (
     location_weight, calc_rupture_contribution, calc_rates,
     collapse_downdip, explicit_ruptures, get_lower_depth, SurfaceRuptures,
     FLOATING_CODES)
+from openquake.hazardlib import nrml
+from openquake.hazardlib.calc.filters import split_source
 from openquake.hazardlib.contexts import ContextMaker
-from openquake.hazardlib.geo import Line, Point
+from openquake.hazardlib.geo import Line, Point, geodetic
 from openquake.hazardlib.geo.surface.kite_fault import KiteSurface
 from openquake.hazardlib.lt import to_surface
 from openquake.hazardlib.mfd import EvenlyDiscretizedMFD
@@ -35,6 +37,8 @@ from openquake.hazardlib.scalerel import WC1994
 from openquake.hazardlib.source import (
     ComplexFaultSource, KiteFaultSource, SimpleFaultSource)
 from openquake.hazardlib.source.complex_fault import whole_fault_mesh
+from openquake.hazardlib.sourceconverter import SourceConverter
+from openquake.hazardlib.sourcewriter import write_source_model
 from openquake.hazardlib.tom import PoissonTOM
 
 
@@ -429,6 +433,76 @@ def _padded_kite(depths=(15., 12., 9., 6.)):
                       Point(10. + .05 * i, 45. - depth / 111.2, depth)])
                 for i, depth in enumerate(depths)]
     return KiteSurface.from_profiles(profiles, 2., 2.)
+
+
+@pytest.mark.parametrize('mesh', [2., 4.])
+def test_kite_fault_keeps_its_simple_geometry(mesh, tmp_path):
+    # a kite fault built from a simple fault keeps its geometry: its
+    # profiles are columns of a simple fault mesh, whose bottom misses the
+    # lower seismogenic depth of 12 km (12.2 km at 2 km, 10.5 km at 4 km)
+    kite = KiteFaultSource.from_simple_fault(
+        _simple_fault(mesh, mags=(6.05, 6.55)))
+    bottom = max(np.nanmax(pro.coo[:, 2]) for pro in kite.profiles)
+    assert abs(bottom - 12.) > .2
+    assert get_lower_depth(kite) == 12.
+    rups = list(SurfaceRuptures(kite, 0.01).iter_ruptures())
+    assert rups
+    for rup in rups:
+        assert rup.surface.original_dip == 60.
+    # and the source writer writes it, not the profiles sampled from it
+    fname = str(tmp_path / 'kite.xml')
+    write_source_model(fname, [kite])
+    [[back]] = nrml.to_python(
+        fname, SourceConverter(1., mesh, width_of_mfd_bin=.1))
+    assert back.simple_geometry['lower_seismogenic_depth'] == 12.
+    assert back.simple_geometry['dip'] == 60.
+    np.testing.assert_allclose(
+        np.concatenate([pro.coo for pro in back.profiles]),
+        np.concatenate([pro.coo for pro in kite.profiles]))
+
+
+@pytest.mark.parametrize('depth', [0., 3., 5.])
+def test_kite_writer_trace_depth(tmp_path, depth):
+    # a trace below the surface cannot be written as a simpleFaultGeometry
+    # (it would move the fault by 5.2 km at 3 km): the profiles are written
+    sf = _simple_fault(2., usd=5., lsd=15., dip=30., mags=(6.05, 6.55))
+    sf.fault_trace = Line([Point(1., 0., depth), Point(1.7, 0., depth)])
+    src = KiteFaultSource.from_simple_fault(sf)
+    fname = str(tmp_path / 'kite.xml')
+    write_source_model(fname, [src])
+    [[back]] = nrml.to_python(
+        fname, SourceConverter(1., 2., width_of_mfd_bin=.1))
+    a, b = src.profiles[0][0], back.profiles[0][0]
+    # the profile writer rounds the coordinates to 4 decimals
+    assert geodetic.geodetic_distance(a.x, a.y, b.x, b.y) < .01
+    assert b.depth == 5.
+    if depth == 0.:
+        assert back.simple_geometry['upper_seismogenic_depth'] == 5.
+    else:
+        assert back.simple_geometry is None
+
+
+def test_kite_simple_geometry_bent_trace_and_steps(tmp_path):
+    # the whole declaration survives the round trip, with the floating
+    # steps, and is kept by the sources split by magnitude
+    sf = _simple_fault(2., usd=5., lsd=15., dip=30., mags=(6.05, 6.55))
+    sf.fault_trace = Line([Point(1., -.2), Point(1.4, 0.), Point(1.7, 0.)])
+    src = KiteFaultSource.from_simple_fault(sf, .5, .75)
+    fname = str(tmp_path / 'kite.xml')
+    write_source_model(fname, [src])
+    conv = SourceConverter(1., 2., width_of_mfd_bin=.1,
+                           floating_x_step=.5, floating_y_step=.75)
+    [[back]] = nrml.to_python(fname, conv)
+    assert back.simple_geometry['upper_seismogenic_depth'] == 5.
+    np.testing.assert_array_equal(back.simple_geometry['fault_trace'].coo,
+                                  sf.fault_trace.coo)
+    assert (back.floating_x_step, back.floating_y_step) == (.5, .75)
+    assert src.count_ruptures() == back.count_ruptures() > 0
+    parts = split_source(back)
+    assert len(parts) == 2
+    for part in parts:
+        assert part.simple_geometry['lower_seismogenic_depth'] == 15.
+        assert part.simple_geometry['dip'] == 30.
 
 
 def test_explicit_ruptures_by_declared_bottom():

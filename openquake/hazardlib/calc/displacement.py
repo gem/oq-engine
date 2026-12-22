@@ -180,6 +180,9 @@ def get_lower_depth(src, ruptures=()):
     depth = getattr(src, 'lower_seismogenic_depth', None)
     if depth is not None:  # simple fault
         return float(depth)
+    geom = getattr(src, 'simple_geometry', None)
+    if geom:  # kite fault declared with a simple geometry
+        return float(geom['lower_seismogenic_depth'])
     edges = getattr(src, 'edges', None)
     if edges:  # complex fault
         return float(max(point.depth for edge in edges for point in edge))
@@ -280,11 +283,15 @@ class SurfaceRuptures(_SourceView):
                 'position along strike is unknown' % self.src.source_id)
         self.lower_depth = get_lower_depth(self.src, allrups)
         rups, self.blind = collapse_downdip(allrups, self.depth_tolerance_km)
-        # use the declared dip of a simple fault, not the one recomputed
-        # from the mesh, as for the characteristic faults
-        if self.src.code == SIMPLE_FAULT:
+        # use the declared dip, not the one recomputed from the mesh, as for
+        # the characteristic faults: simple faults and kite faults declared
+        # with a simple geometry
+        geom = getattr(self.src, 'simple_geometry', None)
+        dip = (self.src.dip if self.src.code == SIMPLE_FAULT
+               else geom['dip'] if geom else None)
+        if dip is not None:
             for rup in rups:
-                rup.surface.original_dip = float(self.src.dip)
+                rup.surface.original_dip = float(dip)
         return iter(rups)
 
 
