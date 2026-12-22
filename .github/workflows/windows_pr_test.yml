@@ -56,11 +56,10 @@ jobs:
           BRANCH: ${{ steps.extract_branch.outputs.branch }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          echo "${Env:environment}"
-          Write-Host "Event Name: ${{ github.event_name }}"
-          Write-Host "Branch: $($Env:BRANCH)"
-          Write-Host "Github Reference: $Env:GITHUB_REF"
-          Write-Host "Head Reference: $env:GITHUB_HEAD_REF"
+          echo "Event Name: ${{ github.event_name }}"
+          echo "Branch: $($Env:BRANCH)"
+          echo "Github Reference: $Env:GITHUB_REF"
+          echo "Head Reference: $env:GITHUB_HEAD_REF"
           python -m pip install pip --upgrade
 
           if ("${{ github.event_name }}" -ne "workflow_dispatch")
@@ -68,7 +67,7 @@ jobs:
             set PIP_DEFAULT_TIMEOUT=100
           }
 
-          Write-Host "python install.py --opt-deps test devel"
+          echo "python install.py --opt-deps test devel"
           python install.py --opt-deps test devel
 
       - name: Test importing pyproj and hazardlib in both orders, to check the pyproj wheel
@@ -87,19 +86,19 @@ jobs:
           Start-Job -ScriptBlock{& oq.exe webui start 127.0.0.1:8800 -s 2>&1 > "$env:LOCALAPPDATA/Temp/webui.log" }
           ping 127.0.0.1 -n 6 > null
           do {
-             Write-Host "waiting..."
+             echo "waiting..."
              sleep 2
           } until(Test-NetConnection 127.0.0.1 -Port 8800 | ? { $_.TcpTestSucceeded } )
           Get-Job
-          Write-Host "Test webui and tools Web pages"
+          echo "Test webui and tools Web pages"
           ping 127.0.0.1 -n 6 > null
-          Write-Host "curl.exe -I --fail -G http://127.0.0.1:8800/engine"
+          echo "curl.exe -I --fail -G http://127.0.0.1:8800/engine"
           curl.exe -I --fail -G http://127.0.0.1:8800/engine
           ping 127.0.0.1 -n 6 > null
-          Write-Host "curl.exe -X HEAD -I --fail http://127.0.0.1:8800/ipt/"
+          echo "curl.exe -X HEAD -I --fail http://127.0.0.1:8800/ipt/"
           curl.exe -X HEAD -I --fail http://127.0.0.1:8800/ipt/
           ping 127.0.0.1 -n 6 > null
-          Write-Host "curl.exe -X HEAD -I --fail http://127.0.0.1:8800/taxonomy/"
+          echo "curl.exe -X HEAD -I --fail http://127.0.0.1:8800/taxonomy/"
           curl.exe -X HEAD -I --fail http://127.0.0.1:8800/taxonomy/
           ping 127.0.0.1 -n 6 > null
       - name: Run tests for hazardlib, sep, commands, engine, risklib, commonlib and baselib to test installation
