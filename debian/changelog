@@ -1,3 +1,5 @@
+  * Correct GC2 distances for reversed bent fault traces.
+
   [Christopher Brooks]
   * Fixed ESHM20 BCHydro XVF taper validation to prevent silently
     ignored arguments and NaN predictions from invalid bounds;
