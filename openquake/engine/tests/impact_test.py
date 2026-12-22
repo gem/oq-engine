@@ -30,6 +30,8 @@ from openquake.calculators.views import text_table
 from openquake.calculators.checkers import check, assert_close
 from openquake.calculators.export import export
 from openquake.calculators.extract import extract
+from openquake.calculators.country_impact_report_builder import (
+    SYMBOL_FONT, _interval_markup, _symbol_font_path)
 from openquake.engine import impact
 
 cd = pathlib.Path(__file__).parent
@@ -248,3 +250,19 @@ def test_cli_correlation_models(kw, level, expected):
     assert user.level == level
     assert (post['within_event_correlation_model'],
             post['between_event_correlation_model']) == expected
+
+
+def test_report_interval_symbols():
+    # the intervals of the map legend written next to the regions with the
+    # highest number of fatalities in the country impact reports use
+    # NotoSans, which lacks "≤": it is written with the symbol font
+    assert _interval_markup('≤ 1') == (
+        f'<font name="NotoSans">(<font name="{SYMBOL_FONT}">≤</font> 1)'
+        '</font>')
+    assert _interval_markup('> 100') == (
+        '<font name="NotoSans">(&gt; 100)</font>')
+    # the symbol font, distributed with matplotlib, has the "≤"; reportlab
+    # is installed only with the requirements of the impact mode
+    ttfonts = pytest.importorskip('reportlab.pdfbase.ttfonts')
+    font = ttfonts.TTFont(SYMBOL_FONT, str(_symbol_font_path()))
+    assert ord('≤') in font.face.charToGlyph

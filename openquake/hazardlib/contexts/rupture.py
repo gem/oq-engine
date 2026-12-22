@@ -152,7 +152,8 @@ def _get_zbot(rup, msparam):
     elif rup.surface and hasattr(rup, 'surfaces'):
         return rup.surface.zbot
     elif rup.surface:
-        return rup.surface.mesh.depths.max()
+        # An irregular kite surface is padded with NaNs.
+        return numpy.nanmax(rup.surface.mesh.depths)
     else:
         return rup.hypocenter.depth
 

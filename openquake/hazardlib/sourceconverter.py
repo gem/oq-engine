@@ -305,12 +305,19 @@ class RuptureConverter(object):
                 self.rupture_mesh_spacing,
                 dip_spacing=(self.rupture_mesh_spacing
                              if self.dip_spacing == 'inferred' else None))
+            # keep the declared lower seismogenic depth for the PFD
+            # calculator: the bottom of the mesh is off by up to half the
+            # mesh spacing down dip
+            surface.original_zbot = float(~surface_node.lowerSeismoDepth)
         elif surface_node.tag.endswith('complexFaultGeometry'):
             if not self.complex_fault_mesh_spacing:
                 raise ValueError('complex_fault_mesh_spacing is not set!')
+            edges = self.geo_lines(surface_node)
             surface = geo.ComplexFaultSurface.from_fault_data(
-                self.geo_lines(surface_node),
-                self.complex_fault_mesh_spacing)
+                edges, self.complex_fault_mesh_spacing)
+            # and the deepest point of the declared bottom edge
+            surface.original_zbot = float(
+                max(point.depth for point in edges[-1]))
         elif surface_node.tag.endswith('griddedSurface'):
             with context(self.fname, surface_node):
                 coords = split_coords_3d(~surface_node.posList)

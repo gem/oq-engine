@@ -160,6 +160,30 @@ def test_import_legacy_gmfs(tmp_path):
         aae(df.PGA, [.1, .3, .4])
 
 
+def test_merge_gmfs_with_sparse_event_ids(tmp_path):
+    files = []
+    for i, eids in enumerate(([0, 4], [0, 2])):
+        path = str(tmp_path / f'relevant-{i}.hdf5')
+        files.append(path)
+        sites = site.SiteCollection.from_points([float(i)], [0.])
+        sites.ensure_custom_site_id(8)
+        with hdf5.File(path, 'w') as h5:
+            h5['sitecol'] = sites
+            h5.create_df(
+                'gmf_data', [('sid', numpy.zeros(2, 'u4')),
+                             ('eid', numpy.array(eids, 'u4')),
+                             ('PGA', numpy.array([.1, .2], 'f4'))],
+                num_events=2, imts='PGA', effective_time=0,
+                investigation_time=0)
+    ini = os.path.join(os.path.dirname(case_33.__file__), 'job1.ini')
+    oq = readinput.get_oqparam(ini)
+    oq.inputs['gmfs'] = files
+    with hdf5.File(str(tmp_path / 'merged.hdf5'), 'w') as h5:
+        gmf_io.import_gmfs_hdf5(h5, oq)
+        aae(h5['gmf_data/eid'][:], [0, 1, 2, 3])
+        aae(h5['events']['id'], [0, 1, 2, 3])
+
+
 class ScenarioTestCase(CalculatorTestCase):
 
     def frequencies(self, case, fst_value, snd_value):

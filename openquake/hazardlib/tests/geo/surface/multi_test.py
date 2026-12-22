@@ -18,13 +18,23 @@
 import os
 import pathlib
 import unittest
+from types import SimpleNamespace
+
 import numpy
 import matplotlib.pyplot as plt
+from openquake.hazardlib.contexts import simple_cmaker
+from openquake.hazardlib.contexts.rupture import _get_zbot
+from openquake.hazardlib.gsim.campbell_bozorgnia_2014 import (
+    CampbellBozorgnia2014)
+from openquake.hazardlib.site import Site, SiteCollection
+from openquake.hazardlib.source.multi_fault import (
+    MultiFaultSource, save_and_split)
 from openquake.hazardlib.geo import Point, Line
 from openquake.hazardlib.geo.mesh import Mesh
 from openquake.hazardlib.geo.geodetic import geodetic_distance
 from openquake.hazardlib.geo.surface.kite_fault import KiteSurface
-from openquake.hazardlib.geo.surface.multi import MultiSurface
+from openquake.hazardlib.geo.surface.multi import (
+    MultiSurface, build_secparams, build_msparams)
 from openquake.hazardlib.tests.geo.line_test import get_mesh, plot_pattern
 from openquake.hazardlib.tests.geo.surface.kite_fault_test import plot_mesh_2d
 
@@ -322,3 +332,46 @@ def _plotting(surf, dst, mlons, mlats, lons=[], lats=[], label=''):
         ax.plot(coo[0, 0], coo[0, 1], 'g', marker="$s$", ms=5)
         ax.plot(coo[-1, 0], coo[-1, 1], 'r', marker="$e$", mfc='none', ms=8)
     return ax
+
+
+def test_secparams_zbot_ignores_nan_padding(tmp_path):
+    # profiles reaching 15, 12, 9 and 6 km: the mesh is padded with NaNs
+    profiles = [Line([Point(lon, 0., 0.), Point(lon, lat, depth)])
+                for lon, lat, depth in [(0., .001, 15.), (.1, .01, 12.),
+                                        (.2, .02, 9.), (.3, .03, 6.)]]
+    sfc = KiteSurface.from_profiles(profiles, 2.5, 2.5, idl=False,
+                                    align=False)
+    assert numpy.isnan(sfc.mesh.depths).any()
+    [zbot] = build_secparams([sfc])['zbot']
+    numpy.testing.assert_allclose(zbot, numpy.nanmax(sfc.mesh.depths),
+                                  rtol=1e-6)
+    # the same for a rupture with that surface alone, as seen by the GSIMs
+    # (zbot is used by CampbellBozorgnia2014 to estimate the width)
+    rup = SimpleNamespace(surface=sfc)
+    numpy.testing.assert_allclose(_get_zbot(rup, None), zbot,
+                                  rtol=1e-6)
+    # a rupture with a second, larger and deeper section: the bottom of the
+    # rupture is the mean of the bottoms of the sections weighted by area
+    other = KiteSurface.from_profiles(
+        [Line([Point(lon, 0., 0.), Point(lon, .05, 20.)])
+         for lon in (.3, .4, .5, .6)], 2.5, 2.5, idl=False, align=False)
+    areas = numpy.array([sfc.get_area(), other.get_area()])
+    bottoms = [numpy.nanmax(sfc.mesh.depths), numpy.nanmax(other.mesh.depths)]
+    assert areas[1] > 1.5 * areas[0] and bottoms[1] > bottoms[0] + 5
+    [zbot] = build_msparams([numpy.array([0, 1])],
+                            build_secparams([sfc, other]))['zbot']
+    numpy.testing.assert_allclose(zbot, areas @ bottoms / areas.sum(),
+                                  rtol=1e-6)
+
+    # Pass the same two sections through the PSHA context maker.
+    src = MultiFaultSource('1', 'test', 'Active Shallow Crust',
+                           [numpy.array([0, 1])], [[.9, .1]], [6.8], [-90.])
+    _, params = save_and_split([src], {0: sfc, 1: other},
+                               str(tmp_path / 'multi.hdf5'))
+    src.set_msparams(params)
+    site = Site(Point(.1, .02), vs30=760., z2pt5=1.)
+    gsim = CampbellBozorgnia2014(estimate_width=True)
+    cm = simple_cmaker([gsim], ['PGA'])
+    [ctx] = cm.get_ctxs(src, SiteCollection([site]))
+    aac(ctx.zbot, areas @ bottoms / areas.sum(), rtol=1e-6)
+    assert numpy.isfinite(cm.get_mean_stds([ctx])).all()

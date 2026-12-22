@@ -925,12 +925,12 @@ def extract_exposure_by_lse(dstore, what):
     if secondary_peril not in peril_name2imt:
         raise ValueError(f'{secondary_peril} not in {list(peril_name2imt)}')
     peril_imt = peril_name2imt[secondary_peril]
+    # KeyError for the outputs missing in the calculation (the WebUI
+    # answers 404), ValueError above for an invalid request
     if peril_imt not in oq.sec_imts:
-        raise ValueError(f'{peril_imt} not in sec_imts')
-    peril_ds_key = f'exposure_by_{secondary_peril}_lse'
-    if peril_ds_key not in dstore:
-        raise ValueError('{peril_ds_key} not found in the datastore')
-    df = dstore.read_df(peril_ds_key)
+        raise KeyError(f'{peril_imt} not in sec_imts')
+    # read_df raises KeyError if the dataset is missing
+    df = dstore.read_df(f'exposure_by_{secondary_peril}_lse')
     if discard_empty:
         df = df[df['number'] > 0]
     return ensure_npy_serializable(df)

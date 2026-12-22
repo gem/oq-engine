@@ -185,7 +185,8 @@ def import_ruptures_hdf5(h5, fnames):
 
 
 # Keep all GMF rows at sites not covered by any earlier input file.
-def _import_gmf_rows(dstore, fname, conv, covered, event_offset):
+def _import_gmf_rows(dstore, fname, conv, covered, event_offset,
+                     num_events):
     logging.warning('Importing %s', fname)
     site_ids = pandas.Series(conv, dtype=numpy.int64)
     present = numpy.zeros_like(covered)
@@ -193,6 +194,15 @@ def _import_gmf_rows(dstore, fname, conv, covered, event_offset):
         imts = f['gmf_data'].attrs['imts'].split()
         size = len(f['gmf_data/sid'])
         logging.info('Reading %s rows from %s', format(size, '_'), fname)
+        # Relevant-GMF exports preserve original IDs but count only
+        # the exported events. Fit those IDs into this file's event range.
+        eids = f['gmf_data/eid']
+        sparse_ids = None
+        if any((eids[slc] >= num_events).any() for slc in
+               general.gen_slices(0, size, 10_000_000)):
+            sparse_ids = numpy.unique(eids[:])
+            if len(sparse_ids) > num_events:
+                raise ValueError(f'{fname}: more GMF event IDs than events')
         for slc in general.gen_slices(0, size, 10_000_000):
             df = f.read_df('gmf_data', slc=slc)
             sids = df.sid.map(site_ids).to_numpy(numpy.int64, na_value=-1)
@@ -202,6 +212,9 @@ def _import_gmf_rows(dstore, fname, conv, covered, event_offset):
             present[sids] = True
             df = df.loc[keep].copy()
             df['sid'] = sids.astype(U32)
+            if sparse_ids is not None:
+                df['eid'] = numpy.searchsorted(
+                    sparse_ids, df.eid.to_numpy()).astype(U32)
             df['eid'] += event_offset
             for col in df.columns:
                 # Columns were positional (gmv_0, gmv_1, ...) before v3.24.
@@ -271,7 +284,7 @@ def import_gmfs_hdf5(dstore, oq):
         covered = numpy.zeros(len(sites), bool)
         nE = 0
         for fname, conv, ne in zip(fnames, convs, num_events):
-            _import_gmf_rows(dstore, fname, conv, covered, nE)
+            _import_gmf_rows(dstore, fname, conv, covered, nE, ne)
             nE += ne
         oq.hazard_imtls = {imt: [0] for imt in oq.imtls}
 
@@ -283,7 +296,11 @@ def _store_events(E, n, dstore):
     rel = numpy.unique(dstore['gmf_data/eid'][:])
     e = len(rel)
     assert E >= e, (E, e)
-    events['id'] = numpy.concatenate([rel, numpy.arange(E-e) + rel.max() + 1])
+    if e and rel[-1] >= E:  # single-file import with legacy sparse IDs
+        events['id'] = numpy.concatenate(
+            [rel, numpy.arange(E - e) + rel[-1] + 1])
+    else:
+        events['id'] = numpy.arange(E, dtype=U32)
     logging.info('Storing %d events, %d relevant', E, e)
     dstore['events'] = events
     if n:
