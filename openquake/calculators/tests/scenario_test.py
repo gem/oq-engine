@@ -160,6 +160,26 @@ def test_import_legacy_gmfs(tmp_path):
         aae(df.PGA, [.1, .3, .4])
 
 
+@pytest.mark.parametrize(('imt', 'eid', 'error'), [
+    ('gmv_SA(0.3)', 1, 'needs PGA which is missing'),
+    ('gmv_PGA', 2, 'event IDs must be consecutive'),
+])
+def test_invalid_csv_gmfs(tmp_path, imt, eid, error):
+    path = tmp_path / 'gmfs.csv'
+    path.write_text(f'site_id,event_id,{imt}\n0,0,0.1\n0,{eid},0.2\n',
+                    encoding='utf-8')
+    ini = os.path.join(os.path.dirname(case_33.__file__), 'job1.ini')
+    oq = readinput.get_oqparam(ini)
+    oq.inputs['gmfs'] = [str(path)]
+    oq.hazard_imtls = {'PGA': [0.]}
+    sites = SiteCollection.from_points([0.], [0.])
+    with hdf5.File(str(tmp_path / 'gmfs.hdf5'), 'w') as h5:
+        with pytest.raises(ValueError, match=error):
+            gmf_io.import_gmfs_csv(h5, oq, sites)
+        assert 'events' not in h5
+        assert 'gmf_data' not in h5
+
+
 def test_merge_gmfs_with_sparse_event_ids(tmp_path):
     files = []
     for i, eids in enumerate(([0, 4], [0, 2])):
