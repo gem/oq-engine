@@ -350,9 +350,17 @@ def main(dstore, adm_level=1, threshold_deg=None):
     """
     Create impact reports while logging to both server and job logs.
     """
+    from_cli = isinstance(dstore, (str, int))
     dstore, calc_id = _open_dstore(dstore)
-    with logs.init(dict(job_id=calc_id)):
-        _generate_reports(dstore, int(adm_level), threshold_deg, calc_id)
+    args = dstore, int(adm_level), threshold_deg, calc_id
+    if from_cli:
+        with logs.init(dict(job_id=calc_id)):
+            _generate_reports(*args)
+    else:
+        # called by a running job, which has already configured the logging;
+        # NB: exiting from a nested LogContext would set the job status to
+        # "complete" before the outputs are exposed to the database
+        _generate_reports(*args)
 
 
 if __name__ == '__main__':
