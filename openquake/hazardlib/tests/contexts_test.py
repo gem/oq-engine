@@ -706,6 +706,33 @@ class CollapseCtxTestCase(unittest.TestCase):
                     out[par], [value, value + .0001])
                 numpy.testing.assert_allclose(out.occurrence_rate, [.04, .02])
 
+    def test_paired_clon_clat_uses_exact_keys(self):
+        # Rows 0-1 share origins (merge); row 2 differs in clon (same
+        # log-distance bin, must still stay distinct under exact
+        # grouping).
+        ctx = numpy.rec.fromarrays(
+            [[0] * 3, [6.5] * 3, [100.] * 3,
+             [-70.9, -70.9, -71.1], [-33.0] * 3,
+             [.01, .03, .01]],
+            names='sids,mag,rrup,clon,clat,occurrence_rate')
+        out = collapse_ctx(ctx, {'mag'}, {'clon_clat'}, .01)
+        self.assertEqual(len(out), 2)
+        [merged] = out[out.clon == -70.9]
+        numpy.testing.assert_allclose(merged.occurrence_rate, .04)
+
+    def test_individual_clon_clat_declaration_uses_exact_keys(self):
+        # GSIMs like Zhao2016 declare 'clon'/'clat' individually; exact
+        # grouping must keep -70.9 and -71.1 distinct at prec=.01.
+        ctx = numpy.rec.fromarrays(
+            [[0] * 3, [6.5] * 3, [100.] * 3,
+             [-70.9, -70.9, -71.1], [-33.0] * 3,
+             [.01, .03, .01]],
+            names='sids,mag,rrup,clon,clat,occurrence_rate')
+        out = collapse_ctx(ctx, {'mag'}, {'clon', 'clat'}, .01)
+        self.assertEqual(len(out), 2)
+        [merged] = out[out.clon == -70.9]
+        numpy.testing.assert_allclose(merged.occurrence_rate, .04)
+
     def test_rounded_angles(self):
         # Group by rounded angles while retaining original context values.
         for par, value in [('dip', 30.), ('strike', 120.), ('rake', -90.)]:

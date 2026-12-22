@@ -24,7 +24,6 @@ import shapely
 from openquake.baselib.general import RecordBuilder, getsizeof
 from openquake.hazardlib.calc.filters import get_distances, get_dparam
 from openquake.hazardlib.geo import multiline
-from openquake.hazardlib.geo.mesh import Mesh
 from openquake.hazardlib.tom import NegativeBinomialTOM
 
 # These coordinates were provided by M Gerstenberger (personal
@@ -93,12 +92,13 @@ def set_distances(ctx, rup, r_sites, param, dparam, mask, tu):
             numpy.testing.assert_allclose(ctx.rjb, rjb)
             '''
         elif param == 'clon_clat':
+            # Per-site closest section via argmin on cached rrups.
             coos = _get(rup.surface.surfaces, 'clon_clat', dparam, mask)
-            # shape (numsections, numsites, 3)
-            m = Mesh(coos[:, :, 0], coos[:, :, 1]).get_closest_points(r_sites)
-            # shape (numsites, 3)
-            ctx['clon'] = m.lons
-            ctx['clat'] = m.lats
+            rrups = _get(rup.surface.surfaces, 'rrup', dparam, mask)
+            idx = numpy.argmin(rrups, axis=0)
+            sites = numpy.arange(coos.shape[1])
+            ctx['clon'] = coos[idx, sites, 0]
+            ctx['clat'] = coos[idx, sites, 1]
         elif param in ('rtor', 'x_l'):
             # PFD metrics are not in msparam: use the surface methods, which
             # for a MultiSurface implement the 'segments' semantics
@@ -108,17 +108,22 @@ def set_distances(ctx, rup, r_sites, param, dparam, mask, tu):
 class SectionCache(dict):
     """Distances keyed by section index and parameter for one site grid."""
 
-    def __init__(self, src, sitecol, fewsites):
+    def __init__(self, src, sitecol, fewsites, needs_clon_clat=False):
         super().__init__()
         self.path = src.hdf5path
         self.fewsites = fewsites
+        # needs_clon_clat from cmaker.REQUIRES_DISTANCES; cached
+        # regardless of fewsites so GSIMs like Zhao2016 slab also work
+        # above the few-sites threshold.
+        self.needs_clon_clat = needs_clon_clat
         self.sids = sitecol.sids.copy()
         self.coords = (sitecol.lons.copy(), sitecol.lats.copy(),
                        sitecol.depths.copy())
 
-    def matches(self, src, sitecol, fewsites):
+    def matches(self, src, sitecol, fewsites, needs_clon_clat=False):
         # Site IDs can be reused for a different grid.
         return (self.path == src.hdf5path and self.fewsites == fewsites
+                and self.needs_clon_clat == needs_clon_clat
                 and numpy.array_equal(self.sids, sitecol.sids)
                 and numpy.array_equal(self.coords[0], sitecol.lons)
                 and numpy.array_equal(self.coords[1], sitecol.lats)
@@ -127,7 +132,7 @@ class SectionCache(dict):
     def build(self, src, sitecol):
         """Populate missing sections, publishing each complete set at once."""
         params = ('rrup', 'rjb', 'tuw')
-        if self.fewsites:
+        if self.fewsites or self.needs_clon_clat:
             params += ('clon_clat',)
         for sec in src.get_sections(src.get_unique_idxs()):
             if (sec.idx, 'rrup') not in self:

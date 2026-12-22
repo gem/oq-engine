@@ -215,6 +215,29 @@ class MultiSurface(BaseSurface):
         dists = [surf.get_min_distance(mesh) for surf in self.surfaces]
         return np.min(dists, axis=0)
 
+    def get_closest_points(self, mesh):
+        """
+        For each point in ``mesh`` pick the closest-point coordinates
+        from the surface element with the smallest minimum distance.
+        The inherited base-surface search uses the combined mesh which
+        for planar components contains corner points and can select a
+        corner rather than the true closest point. Preserves the
+        target mesh's shape.
+        """
+        dists = np.array(
+            [surf.get_min_distance(mesh).ravel() for surf in self.surfaces])
+        closest = [surf.get_closest_points(mesh) for surf in self.surfaces]
+        idx = np.argmin(dists, axis=0)
+        shape = getattr(mesh, 'shape', (len(mesh),))
+        sites = np.arange(idx.size)
+
+        def pick(attr):
+            coords = np.array(
+                [getattr(m, attr).ravel() for m in closest])
+            return coords[idx, sites].reshape(shape)
+
+        return Mesh(pick('lons'), pick('lats'), pick('depths'))
+
     def get_joyner_boore_distance(self, mesh):
         """
         For each point in mesh compute the Joyner-Boore distance to all the

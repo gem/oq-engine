@@ -538,7 +538,9 @@ class ContextMaker(object):
         start = 0
         for ctx in ctxs:
             if self.minimum_distance:
-                for name in self.REQUIRES_DISTANCES:
+                # Only scalar distance magnitudes carry a physical floor;
+                # see collapse.EXACT_DISTANCE_COLS for the excluded set.
+                for name in self.REQUIRES_DISTANCES - collapse.EXACT_DISTANCE_COLS:
                     array = ctx[name]
                     small_distances = array < self.minimum_distance
                     if small_distances.any():
@@ -583,6 +585,9 @@ class ContextMaker(object):
             rup, point='TC', toward_azimuth=toward_azimuth,
             direction=direction, hdist=hdist, step=step,
             req_site_params=self.REQUIRES_SITES_PARAMETERS)
+        # _init_sites adds clon/clat to the defaultdict when the GSIM
+        # needs them; recarray would otherwise raise.
+        self._init_sites(sitecol)
         ctxs = list(self.genctxs([rup], sitecol, src_id=0))
         return self.recarray(ctxs)
 
@@ -706,13 +711,15 @@ class ContextMaker(object):
         """
         self._init_sites(sitecol)
         if step == 1 and getattr(src, 'code', None) == b'F':
+            needs_clon_clat = bool(
+                self.REQUIRES_DISTANCES & point.CLOSEST_KEYS)
             with self.sec_mon:
                 cache = self.dparam
                 if cache is None or not cache.matches(
-                        src, sitecol, self.fewsites):
+                        src, sitecol, self.fewsites, needs_clon_clat):
                     # A shallow copy may still use the previous grid.
                     cache = rupture_contexts.SectionCache(
-                        src, sitecol, self.fewsites)
+                        src, sitecol, self.fewsites, needs_clon_clat)
                 cache.build(src, sitecol)
                 self.dparam = cache
                 self.source_mb += getsizeof(src) / TWO20

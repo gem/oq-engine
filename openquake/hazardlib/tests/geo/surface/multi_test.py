@@ -215,6 +215,29 @@ class MultiSurfaceTestCase(unittest.TestCase):
                     [0., 0.]]
         numpy.testing.assert_almost_equal(expected, cpoints.array, decimal=7)
 
+    def test_get_closest_point_rectangular_mesh(self):
+        # Mesh.get_closest_points preserves the target mesh's shape.
+        spc = 2.0
+        pro1 = Line([Point(-70.60549, 17.61792, 0.00),
+                     Point(-70.39787, 17.68783, 7.00)])
+        pro2 = Line([Point(-70.71057, 17.90037, 0.00),
+                     Point(-70.50262, 17.97028, 7.00)])
+        pro3 = Line([Point(-70.33020, 17.48492, 0.00),
+                     Point(-70.23051, 17.67200, 7.00)])
+        pro4 = Line([Point(-70.60549, 17.61792, 0.00),
+                     Point(-70.50573, 17.80500, 7.00)])
+        msurf = MultiSurface([
+            KiteSurface.from_profiles([pro1, pro2], spc, spc),
+            KiteSurface.from_profiles([pro3, pro4], spc, spc)])
+        mesh = Mesh(
+            numpy.array([[-70.71, -70.60, -70.30],
+                         [-70.50, -70.40, -70.25]]),
+            numpy.array([[17.90, 17.62, 17.48],
+                         [17.80, 17.70, 17.60]]))
+        cpoints = msurf.get_closest_points(mesh)
+        for arr in (cpoints.lons, cpoints.lats, cpoints.depths):
+            self.assertEqual(arr.shape, (2, 3))
+
     def test_get_closest_point_v2(self):
 
         # this test is for two sites and two surfaces. the two sites are on

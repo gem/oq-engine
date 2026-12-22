@@ -154,6 +154,54 @@ class MultiFaultTestCase(unittest.TestCase):
         aac(ctx.clon, [10.35, 10., 10.35, 10.7, 10., 10., 10.])
         aac(ctx.clat, 45.)
 
+    def test_clon_clat_cached_for_many_sites(self):
+        # A GMM requiring clon_clat on a sitecol above max_sites_disagg
+        # must still have ctx.clon / clat populated: SectionCache caches
+        # clon_clat regardless of fewsites.
+        src = MultiFaultSource("01", "test", "Subduction IntraSlab",
+                               self.rup_idxs, self.pmfs, self.mags,
+                               self.rakes)
+        src.sections = self.sections.values()
+        fname = general.gettemp(suffix='.hdf5')
+        save_and_split([src], self.sections, fname)
+        [src] = load(fname)
+        src.set_msparams(build_secparams(src.get_sections()), ry0=True)
+        # 11 sites > default max_sites_disagg of 10 so fewsites is False
+        sitecol = SiteCollection.from_points(
+            numpy.linspace(10.0, 11.0, 11),
+            numpy.full(11, 45.0))
+        sitecol._set('vs30', 760.)
+        cmaker = contexts.simple_cmaker(
+            [valid.gsim('ZhaoEtAl2016SSlabPErg')], ['PGA'])
+        ctx = cmaker.from_srcs([src], sitecol)
+        for attr in ('clon', 'clat'):
+            self.assertTrue(numpy.all(numpy.isfinite(getattr(ctx, attr))))
+
+    def test_clon_clat_per_site_argmin_selects_nearest_section(self):
+        # On a multi-section rupture spanning sections 0 and 2, two
+        # sites placed either side must resolve to different sections
+        # via the per-site argmin over cached rrups.
+        src = MultiFaultSource("01", "test", "Subduction IntraSlab",
+                               self.rup_idxs, self.pmfs, self.mags,
+                               self.rakes)
+        src.sections = self.sections.values()
+        fname = general.gettemp(suffix='.hdf5')
+        save_and_split([src], self.sections, fname)
+        [src] = load(fname)
+        src.set_msparams(build_secparams(src.get_sections()), ry0=True)
+        sitecol = SiteCollection.from_points([10.0, 10.7], [45.0, 45.0])
+        sitecol._set('vs30', 760.)
+        cmaker = contexts.simple_cmaker(
+            [valid.gsim('ZhaoEtAl2016SSlabPErg')], ['PGA'])
+        ctx = cmaker.from_srcs([src], sitecol)
+        # rup_idxs index 5 is sections [0, 2]; one row per site.
+        rows = ctx[ctx.rup_id == 5]
+        self.assertEqual(sorted(rows.sids.tolist()), [0, 1])
+        site0 = rows[rows.sids == 0][0]
+        site1 = rows[rows.sids == 1][0]
+        # Site 0 (west) picks section 0; site 1 (east) picks section 2.
+        self.assertLess(site0.clon, site1.clon)
+
     def test_occur_rates(self):
         # the probabilities of zero occurrences refer to the investigation
         # time T: the annual rates are -log(P0) / T, so that the PoissonTOM

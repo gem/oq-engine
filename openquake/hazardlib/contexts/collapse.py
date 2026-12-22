@@ -21,6 +21,21 @@
 import numpy
 
 
+# Paired distance names expand to their component ctx columns.
+_PAIRED_DISTANCE_COLS = {
+    'clon_clat': ('clon', 'clat'),
+    'rx_ry0': ('rx', 'ry0'),
+}
+
+# Coordinate-like fields: grouped exactly (not log-binned) so rows with
+# different origins stay distinct and coordinates are never averaged.
+# These are also skipped by minimum_distance clipping, which is only
+# meaningful for scalar distance magnitudes (rrup, rjb, rhypo, repi):
+# clipping angular lon/lat or signed rx / ry0 would silently corrupt
+# the GMM's hanging-wall / on-strike branches.
+EXACT_DISTANCE_COLS = frozenset({'clon', 'clat', 'rx', 'ry0'})
+
+
 def collapse_ctx(ctx, rparams, dparams, prec):
     """
     Merge rows for the same site with matching rupture parameters and
@@ -58,8 +73,21 @@ def collapse_ctx(ctx, rparams, dparams, prec):
     if len(ctx) < 2 or not numpy.isfinite(ctx.occurrence_rate).all():
         return ctx  # nothing to collapse or nonpoissonian ruptures
     names = set(ctx.dtype.names)
-    dparams = sorted((set(dparams) | {'rrup'}) & names)
+    dparam_set = set(dparams) | {'rrup'}
+    exact_cols = set()
+    for pair, cols in _PAIRED_DISTANCE_COLS.items():
+        if pair in dparam_set:
+            dparam_set.discard(pair)
+            exact_cols |= set(cols)
+    # Catch coordinates declared individually (e.g. Zhao2016 slab).
+    for col in EXACT_DISTANCE_COLS & dparam_set:
+        dparam_set.discard(col)
+        exact_cols.add(col)
+    dparams = sorted(dparam_set & names)
+    exact_dparams = sorted(exact_cols & names)
     cols = _rup_key_cols(ctx, rparams)  # sids and rounded rupture params
+    for par in exact_dparams:
+        cols.append(_key_col(ctx[par], par))
     for par in dparams:
         d = ctx[par]
         logd = numpy.sign(d) * numpy.log1p(numpy.abs(d))
