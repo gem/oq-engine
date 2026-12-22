@@ -1,3 +1,5 @@
+  * Prevent event ID collisions when merging sparse HDF5 GMFs.
+
   [Christopher Brooks]
   * Fixed ESHM20 BCHydro XVF taper validation to prevent silently
     ignored arguments and NaN predictions from invalid bounds;
