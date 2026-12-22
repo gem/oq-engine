@@ -539,8 +539,8 @@ class ContextMaker(object):
         for ctx in ctxs:
             if self.minimum_distance:
                 # Only scalar distance magnitudes carry a physical floor;
-                # see collapse.EXACT_DISTANCE_COLS for the excluded set.
-                for name in self.REQUIRES_DISTANCES - collapse.EXACT_DISTANCE_COLS:
+                # see collapse.UNCLIPPED_DISTANCE_COLS for the excluded set.
+                for name in self.REQUIRES_DISTANCES - collapse.UNCLIPPED_DISTANCE_COLS:
                     array = ctx[name]
                     small_distances = array < self.minimum_distance
                     if small_distances.any():

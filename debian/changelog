@@ -1,7 +1,8 @@
   [Christopher Brooks]
-  * Context collapsing now keeps rows with different closest-point or
-    hanging-wall coordinates distinct, instead of merging them under
-    log-binning.
+  * Context collapsing now keeps rows with different closest-point
+    coordinates (clon, clat) distinct, instead of merging them under
+    log-binning; rx and ry0 continue to use log-binning (which already
+    preserves sign) for collapse efficiency.
   * minimum_distance no longer clips coordinate-like fields (clon,
     clat, rx, ry0), fixing footwall sites being treated as hanging-wall
     under GSIMs that declare rx.

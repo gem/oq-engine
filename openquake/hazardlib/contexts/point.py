@@ -21,7 +21,7 @@
 import numpy
 
 from openquake.baselib.general import RecordBuilder
-from .collapse import collapse_ctx, EXACT_DISTANCE_COLS
+from .collapse import collapse_ctx, UNCLIPPED_DISTANCE_COLS
 from openquake.hazardlib.geo.mesh import Mesh
 from openquake.hazardlib.geo.surface.planar import (
     project, project_back, get_distances_planar)
@@ -185,8 +185,8 @@ def _get_ctx_planar(cmaker, builder, mag, mrate, magi, planar, sites,
     for par in cmaker.REQUIRES_DISTANCES - {'rrup'} - closest_keys:
         zeroctx[par] = get_distances_planar(planar, sites, par)
     # Skip coordinate-like fields so minimum_distance only floors scalar
-    # distance magnitudes (see collapse.EXACT_DISTANCE_COLS).
-    for par in cmaker.REQUIRES_DISTANCES - closest_keys - EXACT_DISTANCE_COLS:
+    # distance magnitudes (see collapse.UNCLIPPED_DISTANCE_COLS).
+    for par in cmaker.REQUIRES_DISTANCES - closest_keys - UNCLIPPED_DISTANCE_COLS:
         dst = zeroctx[par]
         if cmaker.minimum_distance:
             dst[dst < cmaker.minimum_distance] = cmaker.minimum_distance
