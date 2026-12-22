@@ -1,4 +1,5 @@
   * Prevent event ID collisions when merging sparse HDF5 GMFs.
+  * Correct GC2 distances for reversed bent fault traces.
 
   [Christopher Brooks]
   * Fixed ESHM20 BCHydro XVF taper validation to prevent silently
