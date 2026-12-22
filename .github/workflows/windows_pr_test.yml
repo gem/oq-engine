@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       git-ref:
-        description: Target Branch (if different than "Use workflow from")
+        description: Target Branch - if different than workflow branch.
         default:
         required: false
   pull_request:
@@ -31,9 +31,13 @@ jobs:
         shell: bash
         run: |
           if [ "${{ github.event.inputs.git-ref }}" ]; then
+              echo "wflow_branch=${GITHUB_HEAD_REF:-${GITHUB_REF#refs/heads/}}"
+              echo "wflow_branch=${GITHUB_HEAD_REF:-${GITHUB_REF#refs/heads/}}" >> $GITHUB_OUTPUT
               echo "branch=${{ github.event.inputs.git-ref }}"
               echo "branch=${{ github.event.inputs.git-ref }}" >> $GITHUB_OUTPUT
           else
+              echo "wflow_branch=${GITHUB_HEAD_REF:-${GITHUB_REF#refs/heads/}}"
+              echo "wflow_branch=${GITHUB_HEAD_REF:-${GITHUB_REF#refs/heads/}}" >> $GITHUB_OUTPUT
               echo "branch=${GITHUB_HEAD_REF:-${GITHUB_REF#refs/heads/}}"
               echo "branch=${GITHUB_HEAD_REF:-${GITHUB_REF#refs/heads/}}" >> $GITHUB_OUTPUT
           fi
@@ -53,13 +57,17 @@ jobs:
       # You can test your matrix by printing the current Python version
       - name: Install OQ
         env:
+          WFLOW_BRANCH: ${{ steps.extract_branch.outputs.wflow_branch }}
           BRANCH: ${{ steps.extract_branch.outputs.branch }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           echo "Event Name: ${{ github.event_name }}"
+          echo "Workflow Branch: $($Env:WFLOW_BRANCH)"
           echo "Branch: $($Env:BRANCH)"
           echo "Github Reference: $Env:GITHUB_REF"
           echo "Head Reference: $env:GITHUB_HEAD_REF"
+          Write-Host  "Current branch: " -NoNewline
+          git branch --show-current
           python -m pip install pip --upgrade
 
           if ("${{ github.event_name }}" -ne "workflow_dispatch")
