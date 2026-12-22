@@ -68,11 +68,11 @@ def import_gmfs_csv(dstore, oqparam, sitecol):
     # strip prefix `gmv_` from the column name
     imts = [name[4:] if name.startswith('gmv_') else name
             for name in names if name not in ('sid', 'eid')]
-    oqparam.hazard_imtls = {imt: [0] for imt in imts}
-    missing = set(oqparam.imtls) - set(imts)
+    missing = sorted(set(oqparam.imtls) - set(imts))
     if missing:
         raise ValueError('The calculation needs %s which is missing from %s' %
                          (', '.join(missing), fname))
+    oqparam.hazard_imtls = {imt: [0] for imt in imts}
     arr = numpy.zeros(len(array), oqparam.gmf_data_dt())
     for name in names:
         lname = longname(name, arr.dtype.names)
@@ -89,8 +89,10 @@ def import_gmfs_csv(dstore, oqparam, sitecol):
     if n != len(array):
         raise ValueError('Duplicated site_id, event_id in %s' % fname)
     eids = numpy.unique(array['eid'])
-    if eids[0] != 0:
+    if len(eids) and eids[0] != 0:
         raise ValueError('The event_id must start from zero in %s' % fname)
+    if len(eids) and eids[-1] != len(eids) - 1:
+        raise ValueError('The event IDs must be consecutive in %s' % fname)
     data = arr[numpy.isin(arr['sid'], complete.sids)]
     if not len(data):
         raise ValueError('No GMFs in %s match the site collection' % fname)
