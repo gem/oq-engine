@@ -1238,187 +1238,81 @@ class GridAdjustedGMPEJointPosteriorTest(unittest.TestCase):
         self.assertIn("rows", str(cm.exception))
 
 
-class ShortPeriodBoundsTest(unittest.TestCase):
-    """Config validation, helper behaviour, and end-to-end compute for
-    the ``short_period_floor`` and ``short_period_cap`` arguments of
-    :class:`GridAdjustedGMPE`.
+class ShortPeriodShapeTest(unittest.TestCase):
+    """
+    short_period_shape kwarg: rewrites the final mean inside the
+    anchor window so every IMT inherits the backbone shape plus the
+    summed adjustment at the lower anchor.
     """
 
-    def _make(self, floor='', cap=''):
+    def _make(self, shape=''):
         return GridAdjustedGMPE(
             gmpe_name=BASE_GSIM, grid_hdf5_file=GRID_HDF5,
-            short_period_floor=floor, short_period_cap=cap)
+            short_period_shape=shape)
 
     def test_disabled_and_enabled_configs(self):
-        self.assertEqual(self._make('').short_period_floor,
-                         ('off', '', 0.0))
-        for form in (('PGA', 0.1), ['PGA', 0.1]):
-            self.assertEqual(self._make(form).short_period_floor,
-                             ('anchor', 'PGA', 0.1))
+        self.assertEqual(self._make('').short_period_shape, ('', ''))
+        for form in (('PGA', 'SA(0.1)'), ['PGA', 'SA(0.1)']):
+            self.assertEqual(self._make(form).short_period_shape,
+                             ('PGA', 'SA(0.1)'))
 
-    def test_wrong_shape_rejected(self):
-        # Tuple form: must be two items of the right types
-        for bad in (('PGA',), ('PGA', 0.1, 'extra')):
-            with self.assertRaisesRegex(ValueError, "must be '' or"):
-                self._make(bad)
-        # Scalar / string / dict forms: caught by the floor parser
-        for bad in ('PGA', {'anchor': 'PGA'}):
-            with self.assertRaisesRegex(ValueError, "short_period_floor"):
+    def test_bad_input_rejected(self):
+        # Wrong shape, wrong types, booleans, dicts: all raise with a
+        # short_period_shape-mentioning message.
+        for bad in (('PGA',), 0.1, 'PGA', True, {'anchor': 'PGA'}):
+            with self.assertRaisesRegex(ValueError, "short_period_shape"):
                 self._make(bad)
 
-    def test_nonpositive_max_T_rejected(self):
-        for bad in (0.0, -0.1):
-            with self.assertRaisesRegex(ValueError, "max_T must be positive"):
-                self._make(('PGA', bad))
-
-    def test_anchor_period_above_max_T_rejected(self):
-        with self.assertRaisesRegex(ValueError, "above max_T"):
-            self._make(('SA(0.2)', 0.1))
-
-    def test_helper_floors_only_short_periods(self):
-        imts = [PGA(), SA(0.05), SA(0.2)]
-        mean = np.array([[0.5, 0.5],
-                         [0.3, 0.6],   # SA(0.05) below PGA on site 0
-                         [0.1, 0.2]])  # SA(0.2) below PGA but outside window
-        mod._apply_short_period_bound(mean, imts, ('PGA', 0.1),
-                                       np.maximum, "short_period_floor")
-        aae(mean[0], [0.5, 0.5])          # PGA unchanged
-        aae(mean[1], [0.5, 0.6])          # SA(0.05) floored up on site 0
-        aae(mean[2], [0.1, 0.2])          # SA(0.2) unchanged
-
-    def test_helper_caps_only_short_periods(self):
-        imts = [SA(0.01), SA(0.05), SA(0.1), SA(0.2)]
-        mean = np.array([[0.9, 0.5],   # SA(0.01) above SA(0.1) on site 0
-                         [0.3, 0.8],   # SA(0.05) below SA(0.1) on site 0
-                         [0.6, 0.6],   # anchor
-                         [0.9, 0.9]])  # SA(0.2) above SA(0.1) but outside window
-        mod._apply_short_period_bound(mean, imts, ('SA(0.1)', 0.1),
-                                       np.minimum, "short_period_cap")
-        aae(mean[0], [0.6, 0.5])          # SA(0.01) capped on site 0
-        aae(mean[1], [0.3, 0.6])          # SA(0.05) capped on site 1
-        aae(mean[2], [0.6, 0.6])          # anchor unchanged
-        aae(mean[3], [0.9, 0.9])          # SA(0.2) unchanged
-
-    def test_helper_raises_when_anchor_absent(self):
-        with self.assertRaisesRegex(ValueError, "PGA.*not in"):
-            mod._apply_short_period_bound(
-                np.zeros((2, 1)), [SA(0.05), SA(0.2)], ('PGA', 0.1),
-                np.maximum, "short_period_floor")
-
-    def test_end_to_end_bounds_short_periods_only(self):
-        # With max_T spanning every IMT, each short-period cell must
-        # come back at or above the matching PGA cell. The on-mean must
-        # equal max(off-mean, off-PGA) element-wise.
-        imts = IMTS
-        base = valid.gsim(BASE_GSIM)
-        off = self._make('')
-        floored = self._make(floor=('PGA', 10.0))
-        capped = self._make(cap=('SA(1.0)', 10.0))
-        cmaker = simple_cmaker([base, off, floored, capped], imts)
-        ctx = cmaker.new_ctx(len(LATS))
-        for k, v in dict(mag=6.0, rake=0.0, hypo_depth=10.0, vs30=760.0,
-                         rrup=np.array([10.0, 20.0, 30.0, 50.0]),
-                         rjb=np.array([10.0, 20.0, 30.0, 50.0]),
-                         lat=LATS, lon=LONS,
-                         hypo_lat=0.0, hypo_lon=0.0).items():
-            setattr(ctx, k, v)
-        out = cmaker.get_mean_stds([ctx])
-        mean_off, mean_floored, mean_capped = out[0, 1], out[0, 2], out[0, 3]
-        cap_idx = imts.index("SA(1.0)")
-        for m in range(len(imts)):
-            if m != 0:
-                aae(np.maximum(mean_off[m], mean_off[0]), mean_floored[m])
-            if m != cap_idx:
-                aae(np.minimum(mean_off[m], mean_off[cap_idx]),
-                    mean_capped[m])
-
-
-class ShortPeriodFloorMonotoneTest(unittest.TestCase):
-    """
-    Monotone-mode floor driven by a bare ``float`` passed to
-    ``short_period_floor``. Validates both the parsed config and the
-    running-max helper's behaviour.
-    """
-
-    def _make(self, floor=''):
-        return GridAdjustedGMPE(
-            gmpe_name=BASE_GSIM, grid_hdf5_file=GRID_HDF5,
-            short_period_floor=floor)
-
-    def test_disabled_and_enabled_configs(self):
-        self.assertEqual(self._make('').short_period_floor,
-                         ('off', '', 0.0))
-        self.assertEqual(self._make(0.1).short_period_floor,
-                         ('monotone', '', 0.1))
-        self.assertEqual(self._make(1).short_period_floor,
-                         ('monotone', '', 1.0))
-
-    def test_nonpositive_rejected(self):
-        for bad in (0.0, -0.1):
-            with self.assertRaisesRegex(ValueError, "positive, finite"):
+    def test_lower_not_below_upper_rejected(self):
+        for bad in (('SA(0.1)', 'PGA'), ('SA(0.1)', 'SA(0.1)')):
+            with self.assertRaisesRegex(ValueError, "below the upper"):
                 self._make(bad)
 
-    def test_bool_rejected(self):
-        # bool is int-like in Python; must be rejected explicitly so
-        # ``True`` is never silently read as ``max_T = 1.0``.
-        for bad in (True, False):
-            with self.assertRaisesRegex(ValueError, "cannot be a bool"):
-                self._make(bad)
-
-    def test_nonfinite_rejected(self):
-        # NaN / inf are blocked by the GSIM literal validator long
-        # before the constructor runs, so test the parser directly.
-        for bad in (float('nan'), float('inf')):
-            with self.assertRaisesRegex(ValueError, "positive, finite"):
-                mod._parse_short_period_floor(bad)
-
-    def test_unknown_types_rejected(self):
-        for bad in ('0.1', {'anchor': 'PGA'}):
-            with self.assertRaisesRegex(ValueError, "short_period_floor"):
-                self._make(bad)
-
-    def test_helper_running_max_over_short_periods(self):
-        # PGA sits at T=0 in the ordering. Values below the running max
-        # get lifted up to the preceding period's value; values above
-        # pass through and raise the running max for the next period.
-        imts = [PGA(), SA(0.01), SA(0.05), SA(0.1), SA(0.2)]
-        mean = np.array([[0.4, 0.5],      # PGA
-                         [0.3, 0.6],      # SA(0.01) dips on site 0
-                         [0.5, 0.4],      # SA(0.05) dips on site 1
-                         [0.45, 0.65],    # SA(0.1) dips on site 0
-                         [0.1, 0.1]])     # SA(0.2) outside window
-        mod._apply_short_period_monotone(mean, imts, 0.1)
-        aae(mean[0], [0.4, 0.5])          # PGA unchanged
-        aae(mean[1], [0.4, 0.6])          # SA(0.01) lifted on site 0
-        aae(mean[2], [0.5, 0.6])          # SA(0.05) lifted on site 1
-        aae(mean[3], [0.5, 0.65])         # SA(0.1) lifted on site 0
-        aae(mean[4], [0.1, 0.1])          # SA(0.2) unchanged
+    def test_helper_rewrites_window(self):
+        # IMTs span below, at, and above the anchor window. The lower
+        # anchor stays, IMTs inside the window are rewritten, and the
+        # out-of-window IMT is untouched.
+        imts = [PGA(), SA(0.01), SA(0.1), SA(0.5)]
+        backbone = np.array([[-1.0, -0.8],
+                             [-0.9, -0.7],
+                             [-0.3, -0.2],
+                             [-1.5, -1.5]])
+        total_adj = np.array([[+0.5, +0.4],
+                              [-0.2, -0.1],
+                              [-0.1, +0.0],
+                              [+0.1, +0.1]])
+        mean = backbone + total_adj
+        expected = mean.copy()
+        # SA(0.01), SA(0.1) -> backbone[T] + total_adj[PGA].
+        expected[1] = backbone[1] + total_adj[0]
+        expected[2] = backbone[2] + total_adj[0]
+        mod._apply_short_period_shape(
+            mean, imts, total_adj, ('PGA', 'SA(0.1)'))
+        aae(mean, expected)
 
     def test_helper_noop_disabled(self):
-        imts = [PGA(), SA(0.01), SA(0.1)]
-        mean = np.array([[0.5, 0.5], [0.3, 0.3], [0.8, 0.8]])
+        imts = [PGA(), SA(0.1)]
+        mean = np.array([[0.5, 0.5], [0.3, 0.3]])
         before = mean.copy()
-        mod._apply_short_period_monotone(mean, imts, 0.0)
+        mod._apply_short_period_shape(
+            mean, imts, np.zeros_like(mean), ('', ''))
         aae(mean, before)
 
-    def test_helper_noop_single_eligible(self):
-        imts = [PGA(), SA(0.5)]
-        mean = np.array([[0.5, 0.5], [0.1, 0.1]])
-        before = mean.copy()
-        mod._apply_short_period_monotone(mean, imts, 0.1)
-        aae(mean, before)
+    def test_helper_raises_when_anchor_absent(self):
+        with self.assertRaisesRegex(ValueError, "not in imts"):
+            mod._apply_short_period_shape(
+                np.zeros((2, 1)), [SA(0.05), SA(0.2)],
+                np.zeros((2, 1)), ('PGA', 'SA(0.1)'))
 
-    def test_end_to_end_monotone_short_periods_only(self):
-        # With max_T spanning every IMT, the summed mean must be
-        # non-decreasing across periods.
+    def test_end_to_end_inherits_backbone_shape(self):
+        # With a window spanning every IMT, every non-lower IMT must
+        # end up at backbone[T] + (shaped[PGA] - backbone[PGA]).
         imts = IMTS
-        periods = [SA(s[3:-1]).period if s.startswith("SA(") else 0.0
-                   for s in imts]
         base = valid.gsim(BASE_GSIM)
         off = GridAdjustedGMPE(
             gmpe_name=BASE_GSIM, grid_hdf5_file=GRID_HDF5)
-        monotone = self._make(floor=10.0)
-        cmaker = simple_cmaker([base, off, monotone], imts)
+        shaped = self._make(shape=('PGA', 'SA(1.0)'))
+        cmaker = simple_cmaker([base, off, shaped], imts)
         ctx = cmaker.new_ctx(len(LATS))
         for k, v in dict(mag=6.0, rake=0.0, hypo_depth=10.0, vs30=760.0,
                          rrup=np.array([10.0, 20.0, 30.0, 50.0]),
@@ -1427,11 +1321,13 @@ class ShortPeriodFloorMonotoneTest(unittest.TestCase):
                          hypo_lat=0.0, hypo_lon=0.0).items():
             setattr(ctx, k, v)
         out = cmaker.get_mean_stds([ctx])
-        mean_off, mean_mono = out[0, 1], out[0, 2]
-        order = sorted(range(len(imts)), key=lambda m: periods[m])
-        running = mean_off[order[0]]
-        for m in order:
-            expected = np.maximum(mean_off[m], running)
-            aae(mean_mono[m], expected)
-            running = expected
+        mean_backbone, mean_off, mean_shaped = (
+            out[0, 0], out[0, 1], out[0, 2])
+        pga_idx = imts.index("PGA")
+        # Lower anchor keeps the off (no-shape) adjusted mean.
+        aae(mean_shaped[pga_idx], mean_off[pga_idx])
+        delta_pga = mean_off[pga_idx] - mean_backbone[pga_idx]
+        for m in range(len(imts)):
+            if m != pga_idx:
+                aae(mean_shaped[m], mean_backbone[m] + delta_pga)
 

@@ -762,98 +762,57 @@ def compute_central(gsim, ctx: np.recarray, imts, mean_stds):
     return adj
 
 
-def _parse_short_period_bound(option, name):
+def _parse_short_period_shape(option):
     """
-    Parse a ``short_period_cap``-style option into ``(anchor_imt, max_T)``.
-    ``''`` or ``None`` returns ``('', 0.0)`` (disabled).
+    Parse ``short_period_shape`` into a ``(lower_imt, upper_imt)`` pair.
+    ``''`` or ``None`` returns ``('', '')`` (disabled). Both entries
+    must parse as IMTs and the lower period must be strictly below the
+    upper one.
     """
     if option == '' or option is None:
-        return '', 0.0
-    if (isinstance(option, bool)
-            or not isinstance(option, (tuple, list))
+        return '', ''
+    if (isinstance(option, bool) or not isinstance(option, (tuple, list))
             or len(option) != 2):
         raise ValueError(
-            f"{name} must be '' or an (anchor_imt, max_T) pair, got "
-            f"{option!r}.")
-    anchor_imt_str, max_T = str(option[0]), float(option[1])
-    if max_T <= 0:
-        raise ValueError(f"{name} max_T must be positive, got {max_T}.")
-    anchor_T = imt_module.from_string(anchor_imt_str).period
-    if anchor_T > max_T:
+            "short_period_shape must be '' or a (lower_imt, upper_imt) "
+            f"pair; got {option!r}.")
+    lower_str, upper_str = str(option[0]), str(option[1])
+    lower_T = imt_module.from_string(lower_str).period
+    upper_T = imt_module.from_string(upper_str).period
+    if lower_T >= upper_T:
         raise ValueError(
-            f"{name} anchor {anchor_imt_str!r} has period {anchor_T} s "
-            f"above max_T {max_T} s.")
-    return anchor_imt_str, max_T
+            f"short_period_shape lower anchor {lower_str!r} must have "
+            f"period below the upper anchor {upper_str!r}.")
+    return lower_str, upper_str
 
 
-def _parse_short_period_floor(option):
+def _apply_short_period_shape(mean, imts, total_adj, shape):
     """
-    Parse ``short_period_floor`` into ``(mode, anchor_imt, max_T)`` with
-    ``mode`` one of ``'off'``, ``'anchor'`` or ``'monotone'``. Accepts
-    ``''`` (disabled), a positive float ``max_T`` (monotone over
-    ``T <= max_T``), or an ``(anchor_imt, max_T)`` pair (floor against
-    ``anchor_imt``). Bool, bare strings, dicts, NaN and ``inf`` raise so
-    typos can't silently disable the floor.
+    Rewrite the summed mean at every IMT between the two anchor IMTs so
+    the predicted spectrum inherits the backbone shape. Each eligible
+    IMT becomes ``backbone[T] + total_adj[lower_anchor]``; the lower
+    anchor itself is untouched, the upper anchor is reshaped like any
+    IMT in the window. ``('', '')`` disables.
     """
-    if option == '' or option is None:
-        return 'off', '', 0.0
-    if isinstance(option, bool):
-        raise ValueError(
-            f"short_period_floor cannot be a bool; got {option!r}.")
-    if isinstance(option, (int, float)):
-        max_T = float(option)
-        if not np.isfinite(max_T) or max_T <= 0:
-            raise ValueError(
-                "short_period_floor max_T must be a positive, finite "
-                f"float; got {option!r}.")
-        return 'monotone', '', max_T
-    if isinstance(option, (tuple, list)):
-        anchor, max_T = _parse_short_period_bound(
-            option, 'short_period_floor')
-        return ('off', '', 0.0) if not anchor else ('anchor', anchor, max_T)
-    raise ValueError(
-        "short_period_floor must be '', a positive float, or an "
-        f"(anchor_imt, max_T) pair; got {option!r}.")
-
-
-def _apply_short_period_bound(mean, imts, bound, combine, name):
-    """
-    Combine the anchor IMT's mean with every IMT at or below ``max_T``
-    using ``combine`` (``np.maximum`` for a floor, ``np.minimum`` for a
-    cap). Acts on the summed mean; adjustments stay untouched. ``bound``
-    is the parsed ``(anchor_imt, max_T)`` pair; ``('', 0.0)`` disables.
-    """
-    anchor_imt_str, max_T = bound
-    if not anchor_imt_str:
+    lower_str, upper_str = shape
+    if not lower_str:
         return
-    anchor_index = next(
-        (m for m, imt in enumerate(imts) if imt.string == anchor_imt_str),
-        None)
-    if anchor_index is None:
-        raise ValueError(f"{name} anchor {anchor_imt_str!r} not in imts.")
-    anchor_mean = mean[anchor_index]
+    lower_idx = next(
+        (m for m, imt in enumerate(imts) if imt.string == lower_str), None)
+    upper_idx = next(
+        (m for m, imt in enumerate(imts) if imt.string == upper_str), None)
+    missing = (lower_str if lower_idx is None
+               else upper_str if upper_idx is None else '')
+    if missing:
+        raise ValueError(
+            f"short_period_shape anchor {missing!r} not in imts.")
+    lower_T = imts[lower_idx].period
+    upper_T = imts[upper_idx].period
+    lower_delta = total_adj[lower_idx]
     for m, imt in enumerate(imts):
-        if m != anchor_index and imt.period <= max_T:
-            combine(mean[m], anchor_mean, out=mean[m])
-
-
-def _apply_short_period_monotone(mean, imts, max_T):
-    """
-    Lift each short-period mean to the running maximum of the
-    shorter-period means so the spectrum does not dip across periods
-    at or below ``max_T``. Acts on the summed mean; adjustments stay
-    untouched. ``max_T <= 0`` disables.
-    """
-    if max_T <= 0:
-        return
-    eligible = [m for m, imt in enumerate(imts) if imt.period <= max_T]
-    if len(eligible) < 2:
-        return
-    order = sorted(eligible, key=lambda m: imts[m].period)
-    running = mean[order[0]].copy()
-    for m in order[1:]:
-        np.maximum(mean[m], running, out=mean[m])
-        running = mean[m]
+        if m != lower_idx and lower_T <= imt.period <= upper_T:
+            # backbone[m] = mean[m] - total_adj[m], then add lower_delta.
+            mean[m] += lower_delta - total_adj[m]
 
 
 def _check_epsilons_known(epsilons, known_terms):
@@ -914,7 +873,7 @@ def _check_sigma_adjustment_compat(res_terms, supported_std_dev_types):
 def apply_epsilons(gsim, ctx, imts, mean_stds, adj, epsilons, path_cap):
     """
     Add this branch's eps * mean_se shift to the central mean, then
-    optionally floor the short-period mean against an anchor IMT.
+    optionally reshape the short-period mean to inherit the backbone.
 
     :param gsim: GridAdjustedGMPE instance
     :param ctx: the context
@@ -923,12 +882,15 @@ def apply_epsilons(gsim, ctx, imts, mean_stds, adj, epsilons, path_cap):
     :param mean_stds: mean, sig, tau and phi arrays of shape (M, N)
     """
     mean = mean_stds[0]
-    # The option is '' when the caller omits it
     epsilons = epsilons or {}
-    # Rows without mean data hold zeros, so they contribute nothing to the
-    # central mean. For path terms with path_cap set, clip the per-branch
-    # total (central + eps*SE) so no single LT realisation's path
-    # contribution can exceed the physical bound
+    # Track the total adjustment (central + eps*SE, with any path clip
+    # applied) per IMT so the short-period shape op can recover the
+    # backbone as mean - total_adj.
+    total_adj = np.zeros_like(mean)
+    # Rows without mean data hold zeros, so they contribute nothing to
+    # the central mean. For path terms with path_cap set, clip the
+    # per-branch total (central + eps*SE) so no single LT realisation's
+    # path contribution can exceed the physical bound.
     for term, (mean_adj, se_adj, no_se) in adj.items():
         eps = epsilons.get(term, 0.0)
         if eps != 0.0 and no_se.any():
@@ -940,22 +902,16 @@ def apply_epsilons(gsim, ctx, imts, mean_stds, adj, epsilons, path_cap):
         cfg = gsim.grid_data["res_terms"][term]
         if cfg["location"] == "path" and path_cap:
             # mean_adj was already added uncapped in compute_central;
-            # replace it with the capped (central + eps*SE) total
+            # replace it with the capped (central + eps*SE) total.
             shift = np.clip(mean_adj + shift,
                             -path_cap, path_cap) - mean_adj
         mean += shift
+        total_adj += mean_adj + shift
 
-    # Short-period floor / cap on the full predicted mean (backbone PSA
-    # + every res_terms adjustment summed), after all shifts. Not a
-    # per-adjustment clip: adjustments themselves are untouched.
-    floor_mode, floor_anchor, floor_max_T = gsim.short_period_floor
-    if floor_mode == 'anchor':
-        _apply_short_period_bound(mean, imts, (floor_anchor, floor_max_T),
-                                  np.maximum, "short_period_floor")
-    elif floor_mode == 'monotone':
-        _apply_short_period_monotone(mean, imts, floor_max_T)
-    _apply_short_period_bound(mean, imts, gsim.short_period_cap,
-                              np.minimum, "short_period_cap")
+    # Short-period backbone-shape projection on the full predicted
+    # mean. Rewrites adjusted PSA in the anchor window to backbone[T]
+    # plus the summed adjustment at the lower anchor.
+    _apply_short_period_shape(mean, imts, total_adj, gsim.short_period_shape)
 
 
 class GridAdjustedGMPE(GMPE):
@@ -1098,32 +1054,24 @@ class GridAdjustedGMPE(GMPE):
         would count the same uncertainty twice. Rejected at GSIM
         construction.
 
-    :param short_period_floor:
-        Lower bound on the final mean (backbone PSA plus every
-        ``res_terms`` adjustment summed) at short periods. Two modes
-        picked by the argument shape:
+    :param short_period_shape:
+        Preserve the backbone's shape on the final mean between two
+        anchor IMTs. Given ``(lower_imt, upper_imt)``, every IMT with
+        period in ``[T_lower, T_upper]`` is rewritten to
+        ``backbone[T] + total_adj[lower_imt]``, where ``total_adj`` is
+        the summed ``res_terms`` adjustment at that IMT (central plus
+        any epsilon shift). The lower anchor keeps its summed
+        adjustment and sets the offset; the upper anchor is reshaped
+        like any other IMT in the window. Discards per-period
+        adjustments inside the window in favour of the backbone shape
+        anchored at a single IMT.
 
-        - ``(anchor_imt, max_T)``: floor every IMT with
-          ``T <= max_T`` at ``mean[anchor_imt]``. For example,
-          ``("PGA", 0.1)`` stops any SA at ``T <= 0.1 s`` from
-          dropping below PGA.
-        - positive ``float`` ``max_T``: running max of the
-          shorter-period means over every IMT with ``T <= max_T``.
-          Prevents dips when adjustments wiggle between PGA and the
-          peak. For example, ``0.1`` covers PGA, SA(0.01), ..., SA(0.1).
+        Example: ``short_period_shape=("PGA", "SA(0.1)")`` forces
+        adjusted PSA at ``T in [0, 0.1 s]`` to match the backbone's
+        PGA-to-SA(0.1) ratios, shifted by the PGA adjustment.
 
-        ``''`` disables.
-
-    :param short_period_cap:
-        Upper bound on the final mean (same summed definition as the
-        floor). ``(anchor_imt, max_T)`` caps every IMT with
-        ``T <= max_T`` at ``mean[anchor_imt]``. For example,
-        ``("SA(0.1)", 0.1)`` stops any SA at ``T <= 0.1 s`` from
-        exceeding SA(0.1); combined with a PGA floor, short-period PSA
-        is pinned to the PGA-SA(0.1) plateau. ``''`` disables.
-
-    Floor and cap act on the summed total; they do NOT clip each
-    ``res_terms`` adjustment in isolation.
+        ``''`` disables. Acts on the summed total only; individual
+        ``res_terms`` adjustments are untouched in the HDF5.
 
     :param gmpe_options:
         Additional keyword arguments accepted by the model selected by
@@ -1148,8 +1096,7 @@ class GridAdjustedGMPE(GMPE):
 
     def __init__(self, gmpe_name, grid_hdf5_file, epsilons='',
                  path_cap='', realization_index='',
-                 short_period_floor='', short_period_cap='',
-                 **gmpe_options):
+                 short_period_shape='', **gmpe_options):
 
         # Instantiate the underlying GMM
         self.gmpe = registry[gmpe_name](**gmpe_options)
@@ -1175,11 +1122,9 @@ class GridAdjustedGMPE(GMPE):
                 f"got {path_cap!r}.")
         self.path_cap = path_cap
 
-        # Short-period floor / cap on the final mean (see class docstring).
-        self.short_period_floor = _parse_short_period_floor(
-            short_period_floor)
-        self.short_period_cap = _parse_short_period_bound(
-            short_period_cap, "short_period_cap")
+        # Short-period backbone-shape projection (see class docstring).
+        self.short_period_shape = _parse_short_period_shape(
+            short_period_shape)
 
         # Per-term epsilons for epistemic SE shift (default 0.0 = central)
         _check_epsilons_known(epsilons, self.grid_data["res_terms"])

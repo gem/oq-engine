@@ -3,14 +3,12 @@
     epicentral default in GridAdjustedGMPE. The convention is picked
     from the path_ray_origin attribute of the HDF5 grid file. When
     set, the cell lengths sum to Rrup rather than Repi.
-  * Added short_period_floor and short_period_cap kwargs to
-    GridAdjustedGMPE, bounding the final summed mean at every IMT
-    with period at or below max_T. short_period_cap takes an
-    (anchor_imt, max_T) pair. short_period_floor accepts either an
-    (anchor_imt, max_T) pair (single-anchor floor) or a positive
-    float max_T (monotone mode: lift each IMT to the running max of
-    the shorter-period means, preventing short-period dips in the
-    summed mean).
+  * Added short_period_shape kwarg to GridAdjustedGMPE. Given a
+    (lower_imt, upper_imt) pair, every IMT with period in the window
+    is rewritten to backbone[T] plus the summed adjustment at the
+    lower anchor, so adjusted short-period PSA inherits the backbone
+    shape. Acts on the summed mean; individual res_terms adjustments
+    are untouched.
 
   [Michele Simionato]
   * Faster classical calculations with the Atkinson and Boore (2006),
