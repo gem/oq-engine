@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       git-ref:
-        description: Target Branch - if different than workflow branch.
+        description: Target Branch (if different than workflow branch).
         default:
         required: false
   schedule:
