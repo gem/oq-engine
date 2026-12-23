@@ -26,11 +26,26 @@ from openquake.hazardlib import const
 from openquake.hazardlib.gsim.base import CoeffsTable
 from openquake.hazardlib.gsim.base import GMPE, registry
 from openquake.hazardlib.gsim.atkinson_boore_2006 import (
-    _get_site_amplification_non_linear, _get_site_amplification_linear)
+    _get_site_amplification_non_linear, _get_site_amplification_linear,
+    get_vs30_terms, get_non_linear_factor)
 from openquake.baselib.general import CallableDict
 
 
 BA08_AB06 = CallableDict()
+
+
+def _get_vs30_terms(vs30):
+    # Fixing vs30 for hard rock to 1999 m/s. Beyond this threshold the
+    # motion will not be deamplified further
+    return get_vs30_terms(np.where(vs30 >= 2000, 1999., vs30))
+
+
+def _get_log_amp(C, vs30_terms, logpga):
+    # The site term of Boore and Atkinson (2008) is used for all sites;
+    # its nonlinear part vanishes for vs30 >= 760
+    lnv, w1, w2 = vs30_terms
+    return C['blin'] * lnv + (
+        C['b1'] * w1 + C['b2'] * w2) * get_non_linear_factor(logpga)
 
 
 @BA08_AB06.add("base")
@@ -53,9 +68,6 @@ def BA08_AB06_base(kind, C, C2, vs30, imt, pgar):
         amplification factor.
     """
     vs30, pgar = np.broadcast_arrays(np.atleast_1d(vs30), np.atleast_1d(pgar))
-    # Fixing vs30 for hard rock to 1999 m/s. Beyond this threshold the
-    # motion will not be deamplified further
-    vs = np.where(vs30 >= 2000, 1999., vs30)
     """
     # This is the original implementation - Since this code is
     # experimental we keep it for possible further developments
@@ -65,11 +77,7 @@ def BA08_AB06_base(kind, C, C2, vs30, imt, pgar):
                              np.log10([760.0, 2000.0]),
                              np.log10([1.0, C2['c']])))
     """
-    # The site term of Boore and Atkinson (2008) is used for all sites;
-    # its nonlinear part vanishes for vs30 >= 760
-    nl = _get_site_amplification_non_linear(vs, pgar, C)
-    lin = _get_site_amplification_linear(vs, C)
-    return np.exp(nl + lin)
+    return np.exp(_get_log_amp(C, _get_vs30_terms(vs30), np.log(pgar)))
 
 
 @BA08_AB06.add("linear")
@@ -167,9 +175,19 @@ class NRCan15SiteTerm(GMPE):
         for spec of input and result values.
         """
         # compute mean and standard deviations on rock
-        ctx_rock = copy.copy(ctx)
-        ctx_rock.vs30 = np.full_like(ctx.vs30, 760.)
+        if 'vs30' in self.gmpe.REQUIRES_SITES_PARAMETERS:
+            ctx_rock = copy.copy(ctx)
+            ctx_rock.vs30 = np.full_like(ctx.vs30, 760.)
+        else:  # avoid an expensive copy
+            ctx_rock = ctx
         self.gmpe.compute(ctx_rock, imts, mean, sig, tau, phi)
+        if self.kind == 'base':
+            # work with the logarithms, without calling BA08_AB06
+            vs30_terms = _get_vs30_terms(ctx.vs30)
+            for m, imt in enumerate(imts):
+                mean[m] += _get_log_amp(
+                    self.COEFFS_BA08[imt], vs30_terms, mean[m])
+            return
         for m, imt in enumerate(imts):
             C = self.COEFFS_BA08[imt]
             C2 = self.COEFFS_AB06r[imt]

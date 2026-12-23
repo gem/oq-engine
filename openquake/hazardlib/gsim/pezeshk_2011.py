@@ -30,7 +30,7 @@ from openquake.hazardlib.imt import PGA, SA
 LOG10 = np.log(10.0)
 
 
-def _compute_attenuation(ctx, imt, C):
+def _compute_attenuation(mag, distance, C):
     """
     Compute the second term of the equation described on p. 1866:
 
@@ -38,49 +38,49 @@ def _compute_attenuation(ctx, imt, C):
     [(c4 + c5 * M) * max{ min{ log10(R/70.), log10(140./70.) }, 0.}] +
     [(c8 + c9 * M) * max{ log10(R/140.), 0}] "
     """
-    distance = np.sqrt(ctx.rrup ** 2.0 + C['c11'] ** 2.0)
-    first = np.minimum(np.log10(distance), np.log10(70.))
-    second = np.clip(np.log10(distance / 70.), 0., np.log10(140. / 70.))
-    third = np.maximum(np.log10(distance / 140.), 0.)
-    return ((C['c4'] + C['c5'] * ctx.mag) * first +
-            (C['c6'] + C['c7'] * ctx.mag) * second +
-            (C['c8'] + C['c9'] * ctx.mag) * third)
+    logd = np.log10(distance)
+    first = np.minimum(logd, np.log10(70.))
+    second = np.clip(logd - np.log10(70.), 0., np.log10(140. / 70.))
+    third = np.maximum(logd - np.log10(140.), 0.)
+    return ((C['c4'] + C['c5'] * mag) * first +
+            (C['c6'] + C['c7'] * mag) * second +
+            (C['c8'] + C['c9'] * mag) * third)
 
 
-def _compute_distance(ctx, imt, C):
+def _compute_distance(distance, C):
     """
     Compute the third term of the equation described on p. 1866:
 
     " c10 * R "
     """
-    return (C['c10'] * np.sqrt(ctx.rrup ** 2.0 + C['c11'] ** 2.0))
+    return C['c10'] * distance
 
 
-def _compute_magnitude(ctx, C):
+def _compute_magnitude(mag, C):
     """
     Compute the first term of the equation described on p. 1866:
 
     "c1 + (c2 * M) + (c3 * M**2) "
     """
-    return C['c1'] + C['c2'] * ctx.mag + C['c3'] * (ctx.mag ** 2)
+    return C['c1'] + C['c2'] * mag + C['c3'] * (mag ** 2)
 
 
-def _compute_standard_dev(ctx, imt, C):
+def _compute_standard_dev(mag, C):
     """
     Compute the the standard deviation in terms of magnitude
     described on p. 1866, eq. 6
     """
-    sigma_below = (C['c12'] * ctx.mag) + C['c13']
-    sigma_above = (-0.00695 * ctx.mag) + C['c14']
-    return np.where(ctx.mag <= 7.0, sigma_below, sigma_above)
+    sigma_below = (C['c12'] * mag) + C['c13']
+    sigma_above = (-0.00695 * mag) + C['c14']
+    return np.where(mag <= 7.0, sigma_below, sigma_above)
 
 
-def _get_stddev(C, ctx, imt):
+def _get_stddev(C, mag):
     """
     Return standard deviations as defined in eq. 6 and 7, pag. 1866,
     based on table 2, p. 1865.
     """
-    sigma_mean = _compute_standard_dev(ctx, imt, C)
+    sigma_mean = _compute_standard_dev(mag, C)
     return np.sqrt(sigma_mean ** 2 + C['SigmaReg'] ** 2)
 
 
@@ -129,13 +129,16 @@ class PezeshkEtAl2011(GMPE):
         <.base.GroundShakingIntensityModel.compute>`
         for spec of input and result values.
         """
+        mag = np.array(ctx.mag)  # contiguous copy
+        rrup2 = ctx.rrup ** 2.0
         for m, imt in enumerate(imts):
             C = self.COEFFS[imt]
-            imean = (_compute_magnitude(ctx, C) +
-                     _compute_attenuation(ctx, imt, C) +
-                     _compute_distance(ctx, imt, C))
+            distance = np.sqrt(rrup2 + C['c11'] ** 2.0)
+            imean = (_compute_magnitude(mag, C) +
+                     _compute_attenuation(mag, distance, C) +
+                     _compute_distance(distance, C))
             mean[m] = imean * LOG10
-            sig[m] = _get_stddev(C, ctx, imt) * LOG10
+            sig[m] = _get_stddev(C, mag) * LOG10
 
     #: Equation coefficients, described in Table 2 on pp. 1865
     COEFFS = CoeffsTable(sa_damping=5, table="""\

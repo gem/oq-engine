@@ -61,6 +61,21 @@ def _convert_magnitudeMw(kind, mag):
     return mag
 
 
+def _gen_means(self, ctx, imts):
+    # Yield pairs (coefficients, mean), one for each IMT
+    mag = _convert_magnitude(self.kind, np.array(ctx.mag))
+    dmag2 = (mag - 6) ** 2
+    rjb = np.array(ctx.rjb)
+    logs = {}  # c4 -> log(rjb + exp(c4)); many IMTs have the same c4
+    for imt in imts:
+        C = self.COEFFS[imt]
+        c4 = float(C['c4'])
+        if c4 not in logs:
+            logs[c4] = np.log(rjb + np.exp(c4))
+        yield C, (C['c1'] + C['c2'] * mag + C['c10'] * dmag2 +
+                  (C['c6'] + C['c7'] * mag) * logs[c4])
+
+
 class SilvaEtAl2002MblgAB1987NSHMP2008(GMPE):
     """
     Implements GMPE developed by Walter Silva, Nick Gregor and Robert Darragh
@@ -114,13 +129,9 @@ class SilvaEtAl2002MblgAB1987NSHMP2008(GMPE):
         <.base.GroundShakingIntensityModel.compute>`
         for spec of input and result values.
         """
-        for m, imt in enumerate(imts):
-            C = self.COEFFS[imt]
-            mag = _convert_magnitude(self.kind, ctx.mag)
-            mean[m] = (
-                C['c1'] + C['c2'] * mag + C['c10'] * (mag - 6) ** 2 +
-                (C['c6'] + C['c7'] * mag) * np.log(ctx.rjb + np.exp(C['c4'])))
-            mean[m] = clip_mean(imt, mean[m])
+        for m, (C, imean) in enumerate(_gen_means(self, ctx, imts)):
+            mean[m] = imean
+            mean[m] = clip_mean(imts[m], mean[m])
             sig[m] = C['sigma']
 
     #: Coefficient table obtained from coefficient arrays (c1, c2, c4, c6,
@@ -169,12 +180,8 @@ class SilvaEtAl2002DoubleCornerSaturation(SilvaEtAl2002MwNSHMP2008):
     kind = "Mw"
 
     def compute(self, ctx: np.recarray, imts, mean, sig, tau, phi):
-        for m, imt in enumerate(imts):
-            C = self.COEFFS[imt]
-            mag = _convert_magnitude(self.kind, ctx.mag)
-            mean[m] = (
-                C['c1'] + C['c2'] * mag + C['c10'] * (mag - 6) ** 2 +
-                (C['c6'] + C['c7'] * mag) * np.log(ctx.rjb + np.exp(C['c4'])))
+        for m, (C, imean) in enumerate(_gen_means(self, ctx, imts)):
+            mean[m] = imean
             sig[m] = C['sigma']
 
     COEFFS = CoeffsTable(sa_damping=5, table="""\

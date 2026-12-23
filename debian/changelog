@@ -1,3 +1,8 @@
+  [Michele Simionato]
+  * Faster classical calculations with the Atkinson and Boore (2006),
+    Pezeshk et al. (2011) and Silva et al. (2002) GMPEs and with
+    NRCan15SiteTerm: the distance and site terms are computed once for
+    all the intensity measure types, with the same results
   * Fixed the impact jobs producing country reports, which were marked as
     complete before their outputs were available.
   * Reject CSV GMFs with missing required IMTs or gaps in event IDs.
