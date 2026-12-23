@@ -5,6 +5,21 @@
   * Correct GC2 distances for reversed bent fault traces.
 
   [Christopher Brooks]
+  * Context collapsing now keeps rows with different closest-point
+    coordinates (clon, clat) distinct, instead of merging them under
+    log-binning; rx and ry0 continue to use log-binning (which already
+    preserves sign) for collapse efficiency.
+  * minimum_distance no longer clips coordinate-like fields (clon,
+    clat, rx, ry0), fixing footwall sites being treated as hanging-wall
+    under GSIMs that declare rx.
+  * Faster multifault contexts: closest-point selection now runs in
+    O(S*N) via argmin on cached rrups, and clon_clat is cached whenever
+    a GSIM needs it so Zhao2016 slab works above the few-sites
+    threshold.
+  * MultiSurface.get_closest_points picks per-site from the closest
+    sub-surface, avoiding snaps to a planar corner.
+  * ContextMaker.from_planar no longer raises when a GSIM declares
+    closest-point fields.
   * Fixed ESHM20 BCHydro XVF taper validation to prevent silently
     ignored arguments and NaN predictions from invalid bounds;
     corrected parameter documentation and added regression tests.

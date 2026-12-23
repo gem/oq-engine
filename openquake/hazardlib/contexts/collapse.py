@@ -21,6 +21,24 @@
 import numpy
 
 
+# Paired distance names expand to their component ctx columns.
+_PAIRED_DISTANCE_COLS = {
+    'clon_clat': ('clon', 'clat'),
+    'rx_ry0': ('rx', 'ry0'),
+}
+
+# True coordinates (angular lon/lat): grouped exactly so rays at
+# different origins stay distinct.
+EXACT_DISTANCE_COLS = frozenset({'clon', 'clat'})
+
+# Fields skipped by minimum_distance clipping. The floor is only
+# meaningful for scalar distance magnitudes (rrup, rjb, rhypo, repi);
+# clipping angular lon/lat or the signed rx / ry0 would silently
+# corrupt the GMM's hanging-wall / on-strike branches. Log-binning on
+# rx / ry0 in collapse_ctx already preserves sign, so they stay there.
+UNCLIPPED_DISTANCE_COLS = frozenset({'clon', 'clat', 'rx', 'ry0'})
+
+
 def collapse_ctx(ctx, rparams, dparams, prec):
     """
     Merge rows for the same site with matching rupture parameters and
@@ -58,8 +76,27 @@ def collapse_ctx(ctx, rparams, dparams, prec):
     if len(ctx) < 2 or not numpy.isfinite(ctx.occurrence_rate).all():
         return ctx  # nothing to collapse or nonpoissonian ruptures
     names = set(ctx.dtype.names)
-    dparams = sorted((set(dparams) | {'rrup'}) & names)
+    dparam_set = set(dparams) | {'rrup'}
+    exact_cols = set()
+    # Expand paired names; angular coords go to exact grouping, signed
+    # distances (rx, ry0) stay with the log-binned dparams.
+    for pair, cols in _PAIRED_DISTANCE_COLS.items():
+        if pair in dparam_set:
+            dparam_set.discard(pair)
+            for col in cols:
+                if col in EXACT_DISTANCE_COLS:
+                    exact_cols.add(col)
+                else:
+                    dparam_set.add(col)
+    # Catch coordinates declared individually (e.g. Zhao2016 slab).
+    for col in EXACT_DISTANCE_COLS & dparam_set:
+        dparam_set.discard(col)
+        exact_cols.add(col)
+    dparams = sorted(dparam_set & names)
+    exact_dparams = sorted(exact_cols & names)
     cols = _rup_key_cols(ctx, rparams)  # sids and rounded rupture params
+    for par in exact_dparams:
+        cols.append(_key_col(ctx[par], par))
     for par in dparams:
         d = ctx[par]
         logd = numpy.sign(d) * numpy.log1p(numpy.abs(d))

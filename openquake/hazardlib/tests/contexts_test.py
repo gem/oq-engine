@@ -441,6 +441,32 @@ class PlanarDistancesTestCase(unittest.TestCase):
         mea, sig, tau, phi = cm.get_att_curves(s, msr, mag)
         aac(mea([100., 200.]), [[[-6.21035514, -7.8108702]]])  # shp (1, 1, 2)
 
+    def test_minimum_distance_preserves_signed_rx_point_source(self):
+        # Dipping point-source rupture: sites well west of the surface
+        # trace sit on the footwall (rx < 0). minimum_distance must not
+        # flip them to the hanging-wall side.
+        trt = TRT.ACTIVE_SHALLOW_CRUST
+        tom = PoissonTOM(1.)
+        # strike=0 (N-S trace), dip=45 east, rake=90 reverse
+        src = PointSource(
+            "ps", "pointsource", trt, ArbitraryMFD([6.0], [1.]),
+            2.5, WC1994(), 1.0, tom, 0.0, 20.0, Point(0.0, 0.0),
+            PMF([(1.0, NodalPlane(0., 45., 90.))]), PMF([(1.0, 7.5)]))
+        sites = SiteCollection([
+            Site(Point(lon, 0.0, 0.0), vs30=760, vs30measured=True,
+                 z1pt0=20, z2pt5=30)
+            for lon in (-0.2, -0.15, -0.1)])
+        cmaker = contexts.simple_cmaker(
+            [valid.gsim('ChiouYoungs2008')], ['PGA'],
+            minimum_distance=5.)
+        cmaker.tom = tom
+        [ctx] = cmaker.get_ctxs(src, sites)
+        # All three footwall sites keep rx < 0 rather than being
+        # clipped to +minimum_distance.
+        self.assertTrue(numpy.all(ctx.rx < 0))
+        # Scalar distance magnitudes still get floored.
+        self.assertTrue(numpy.all(ctx.rrup >= 5.))
+
     def test_clon_clat_planar(self):
         # point-source ctx has clon/clat filled when the GSIM asks for them,
         # otherwise the planar path would crash looking for a get_clon function
@@ -705,6 +731,33 @@ class CollapseCtxTestCase(unittest.TestCase):
                 numpy.testing.assert_array_equal(
                     out[par], [value, value + .0001])
                 numpy.testing.assert_allclose(out.occurrence_rate, [.04, .02])
+
+    def test_paired_clon_clat_uses_exact_keys(self):
+        # Rows 0-1 share origins (merge); row 2 differs in clon (same
+        # log-distance bin, must still stay distinct under exact
+        # grouping).
+        ctx = numpy.rec.fromarrays(
+            [[0] * 3, [6.5] * 3, [100.] * 3,
+             [-70.9, -70.9, -71.1], [-33.0] * 3,
+             [.01, .03, .01]],
+            names='sids,mag,rrup,clon,clat,occurrence_rate')
+        out = collapse_ctx(ctx, {'mag'}, {'clon_clat'}, .01)
+        self.assertEqual(len(out), 2)
+        [merged] = out[out.clon == -70.9]
+        numpy.testing.assert_allclose(merged.occurrence_rate, .04)
+
+    def test_individual_clon_clat_declaration_uses_exact_keys(self):
+        # GSIMs like Zhao2016 declare 'clon'/'clat' individually; exact
+        # grouping must keep -70.9 and -71.1 distinct at prec=.01.
+        ctx = numpy.rec.fromarrays(
+            [[0] * 3, [6.5] * 3, [100.] * 3,
+             [-70.9, -70.9, -71.1], [-33.0] * 3,
+             [.01, .03, .01]],
+            names='sids,mag,rrup,clon,clat,occurrence_rate')
+        out = collapse_ctx(ctx, {'mag'}, {'clon', 'clat'}, .01)
+        self.assertEqual(len(out), 2)
+        [merged] = out[out.clon == -70.9]
+        numpy.testing.assert_allclose(merged.occurrence_rate, .04)
 
     def test_rounded_angles(self):
         # Group by rounded angles while retaining original context values.
