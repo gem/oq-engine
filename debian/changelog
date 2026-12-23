@@ -1,3 +1,17 @@
+  [Christopher Brooks]
+  * Added closest-rupture-point ray origin as an alternative to the
+    epicentral default in GridAdjustedGMPE. The convention is picked
+    from the path_ray_origin attribute of the HDF5 grid file. When
+    set, the cell lengths sum to Rrup rather than Repi.
+  * Added short_period_floor and short_period_cap kwargs to
+    GridAdjustedGMPE, bounding the final summed mean at every IMT
+    with period at or below max_T. short_period_cap takes an
+    (anchor_imt, max_T) pair. short_period_floor accepts either an
+    (anchor_imt, max_T) pair (single-anchor floor) or a positive
+    float max_T (monotone mode: lift each IMT to the running max of
+    the shorter-period means, preventing short-period dips in the
+    summed mean).
+
   [Michele Simionato]
   * Faster classical calculations with the Atkinson and Boore (2006),
     Pezeshk et al. (2011) and Silva et al. (2002) GMPEs and with
