@@ -283,3 +283,42 @@ Cases 1 and 2 could include include more than one source typology, as in ``qa_te
 NB: ``disagg_by_src`` can be set to true only if the ``ps_grid_spacing`` approximation is disabled. The reason is that 
 the ``ps_grid_spacing`` approximation builds effective sources which are not in the original source model, thus breaking 
 the connection between the values of the matrix and the original sources.
+
+**Splitting multi-fault sources by fault (Kendra splitting)**
+
+A multi-fault source can contain the ruptures of many faults. By default it is a single source in 
+``mean_rates_by_src``, so one cannot tell which fault dominates the hazard. Since engine 3.24 it is possible to declare 
+the faults, by listing the section indexes belonging to each of them in a ``<faults>`` node, which must come before the 
+ruptures::
+
+  <multiFaultSource id="MF0" name="fault_0">
+    <faults>
+      <fault tag="A" indexes="1,2"/>
+      <fault tag="B" indexes="3"/>
+    </faults>
+    ...
+  </multiFaultSource>
+
+The engine then replaces the source ``MF0`` with one source per fault, called ``MF0@A`` and ``MF0@B``, both in the 
+``source_info`` dataset and in the ``mean_rates_by_src`` matrix. In the engine code base this is called 
+*Kendra splitting*, after Kendra Johnson. It happens only if all of these conditions hold:
+
+- the source has a ``<faults>`` node;
+- the job.ini contains ``disagg_by_src = true`` and ``use_rates = true`` (they are always true in displacement 
+  calculations);
+- there is a single site location (more vs30 values on the same location are accepted).
+
+Otherwise the ``<faults>`` node has no effect on the calculation.
+
+Each rupture is assigned to exactly one source, so that the contributions are not counted twice:
+
+- a rupture involving sections of more than one fault is assigned to the fault closest to the site;
+- the ruptures not involving any of the declared faults, if any, are collected in a source with the tag ``off_rupids`` 
+  (i.e. ``MF0@off_rupids``).
+
+Therefore the row ``MF0@A`` is not the contribution of all the ruptures breaking the fault A, but only of the ones not 
+already assigned to a closer fault. Moreover the assignment depends on the site, so the rows with the same name in 
+calculations for different sites can refer to different ruptures. The total hazard is not affected by the splitting.
+
+Unlike the numeric indices of the colon convention, the tags are not removed when saving ``mean_rates_by_src``, since 
+the goal is to see each fault separately. You can see an example in the test ``qa_tests_data/classical/case_75``.
