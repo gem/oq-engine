@@ -304,7 +304,7 @@ The engine then replaces the source ``MF0`` with one source per fault, called ``
 *Kendra splitting*, after Kendra Johnson. It happens only if all of these conditions hold:
 
 - the source has a ``<faults>`` node;
-- the job.ini contains ``disagg_by_src = true`` and ``use_rates = true`` (they are always true in displacement 
+- the job.ini contains ``disagg_by_src = true`` and ``use_rates = true`` (NB they are always true in displacement 
   calculations);
 - there is a single site location (more vs30 values on the same location are accepted).
 
