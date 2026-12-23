@@ -757,11 +757,12 @@ class DisplacementTestCase(CalculatorTestCase):
         numpy.testing.assert_allclose(rates, factor * ref, rtol=1e-4)
 
     def test_case_11(self):
-        # the same source "3" in two source-model files (rates 1 and 2,
-        # weights 0.75 and 0.25), so the engine renames the copies "3!b_a"
-        # and "3!b_b": the PFD branch sets with applyToSources="3" must
-        # apply to them, and the rates by source must be stored under "3"
-        # (before, P(SR) = 1 for both and mean_rates_by_src was 0)
+        # source "3" with two MFDs (rates 1 and 2, weights 0.75 and 0.25),
+        # given by an abMaxMagAbsolute branch set as "oq check_input
+        # --optimize" writes two source-model files with the same source:
+        # the PFD branch sets with applyToSources="3" apply to it, and the
+        # rates by source are stored under "3" (before, the uncertainty was
+        # ignored: 1 times case_1)
         self.run_calc(case_1.__file__, 'job.ini')
         ref = -numpy.log1p(-self.calc.datastore['hcurves-stats'][0, 0, 0])
         self.run_calc(case_11.__file__, 'job.ini')

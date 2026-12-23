@@ -24,7 +24,7 @@ import pytest
 
 from openquake.baselib.node import Node
 from openquake.hazardlib import lt, logictree
-from openquake.hazardlib.pfd_lt import PFDLogicTree
+from openquake.hazardlib.pfd_lt import PFDLogicTree, source_basename
 from openquake.hazardlib.lt import LogicTreeError
 
 
@@ -436,3 +436,12 @@ def test_empty_source_filter_rejected(tmp_path, ids):
         applyToSources=ids))
     with pytest.raises(LogicTreeError, match="empty applyToSources"):
         PFDLogicTree(path)
+
+
+def test_source_basename():
+    # the keys of mean_rates_by_src, as CompositeSourceModel.get_basenames:
+    # without the suffixes of fragments, split sources, variants and
+    # copies in several source-model files
+    for src_id in ("fault", "fault:17", "fault.3", "fault;1", "fault!b2",
+                   "fault:17!b2"):
+        assert source_basename(src_id) == "fault"
