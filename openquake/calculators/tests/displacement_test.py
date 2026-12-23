@@ -37,7 +37,7 @@ from openquake.pfd.primary_surf_rup.mammarella2024 import (
     Mammarella2024PrimarySR)
 from openquake.qa_tests_data.pfd import case_1, case_2, case_3, case_4
 from openquake.qa_tests_data.pfd import case_5, case_6, case_7, case_8
-from openquake.qa_tests_data.pfd import case_10
+from openquake.qa_tests_data.pfd import case_9, case_10, case_11
 
 MAMMARELLA = dict(MSR=0, HDD_str='AGG_N', style='normal', dip_sigma=5.,
                   t_d=2., Zs_sigma=2., t_z=2.)
@@ -723,3 +723,239 @@ class DisplacementTestCase(CalculatorTestCase):
             6., dip_mu=ctx.dip[0], Zs_mu=ctx.zbot[0])
         self.assertTrue((unit > 0).all())
         numpy.testing.assert_allclose(rates / unit, p, rtol=1e-5)
+
+    def copy_case(self, case, replacements):
+        # a copy of the case, with the replacements {file name: [(old, new)]}
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        dest = os.path.join(tmp, os.path.basename(os.path.dirname(
+            case.__file__)))
+        shutil.copytree(os.path.dirname(case.__file__), dest)
+        for fname, pairs in replacements.items():
+            path = os.path.join(dest, fname)
+            with open(path, encoding='utf-8') as f:
+                text = f.read()
+            for old, new in pairs:
+                self.assertIn(old, text)
+                text = text.replace(old, new)
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write(text)
+        return dest
+
+    def test_case_9(self):
+        # case_1 with twelve abGRAbsolute source-model branches of unequal
+        # weight: an a-value shift scales all the rates by 10**da, so the
+        # mean must be sum(w_k * 10**da_k) times the case_1 curve (before,
+        # the uncertainties were not applied: 27% lower)
+        self.run_calc(case_1.__file__, 'job.ini')
+        ref = -numpy.log1p(-self.calc.datastore['hcurves-stats'][0, 0, 0])
+        self.run_calc(case_9.__file__, 'job.ini')
+        rates = -numpy.log1p(-self.calc.datastore['hcurves-stats'][0, 0, 0])
+        weights = numpy.arange(1, 13) / 78.
+        shifts = 0.05 * (numpy.arange(1, 13) - 6)
+        factor = (weights * 10 ** shifts).sum()
+        numpy.testing.assert_allclose(rates, factor * ref, rtol=1e-4)
+
+    def test_case_11(self):
+        # the same source "3" in two source-model files (rates 1 and 2,
+        # weights 0.75 and 0.25), so the engine renames the copies "3!b_a"
+        # and "3!b_b": the PFD branch sets with applyToSources="3" must
+        # apply to them, and the rates by source must be stored under "3"
+        # (before, P(SR) = 1 for both and mean_rates_by_src was 0)
+        self.run_calc(case_1.__file__, 'job.ini')
+        ref = -numpy.log1p(-self.calc.datastore['hcurves-stats'][0, 0, 0])
+        self.run_calc(case_11.__file__, 'job.ini')
+        rates = -numpy.log1p(-self.calc.datastore['hcurves-stats'][0, 0, 0])
+        numpy.testing.assert_allclose(rates, 1.25 * ref, rtol=1e-5)
+        by_src = self.calc.datastore['mean_rates_by_src']
+        self.assertEqual(list(by_src.src_id), ['3'])
+        numpy.testing.assert_allclose(
+            by_src.array[0, 0, :, 0], rates, rtol=1e-5)
+
+    def test_case_10_colon_convention(self):
+        # by the colon convention of the engine the sources "fault:17" and
+        # "fault:18" are fragments of the source "fault", which is what the
+        # logic trees refer to: applyToSources="fault" applies to both. With
+        # P(SR) = 0.5, a branch set that did not apply would give 1
+        half = ('value = 1.0', 'value = 0.5')
+        self.run_calc(self.copy_case(case_10, {
+            'pfd_logic_tree.xml': [half]}), 'job.ini')
+        ref = self.calc.datastore['hcurves-stats'][:, 0]
+        rename = [('id="A"', 'id="fault:17"'), ('id="B"', 'id="fault:18"')]
+        bset = 'branchSetID="bs_psr"'
+        dest = self.copy_case(case_10, {
+            'source_model.xml': rename,
+            'pfd_logic_tree.xml': [
+                half, (bset, bset + ' applyToSources="fault"')]})
+        self.run_calc(dest, 'job.ini')
+        numpy.testing.assert_allclose(
+            self.calc.datastore['hcurves-stats'][:, 0], ref, rtol=1e-6)
+        # a fragment cannot be addressed on its own, as in the source model
+        # logic tree, and a source that does not exist is an error
+        for src_id, msg in [('fault:17', 'colon convention'),
+                            ('faultX', 'no such source')]:
+            dest = self.copy_case(case_10, {
+                'source_model.xml': rename,
+                'pfd_logic_tree.xml': [
+                    (bset, bset + ' applyToSources="%s"' % src_id)]})
+            with self.assertRaises(InvalidFile) as ctx:
+                self.run_calc(dest, 'job.ini')
+            self.assertIn(msg, str(ctx.exception))
+
+    def test_case_10_single_source_filters(self):
+        # a job restricted to source A (source_id) with a branch set for B:
+        # applyToSources names a source of the whole model, so B is valid,
+        # also in another file than A, and A gets the same curve as in the
+        # job with both sources, while a misspelled ID is still an error
+        bset = 'branchSetID="bs_psr"'
+        dest = self.copy_case(case_10, {
+            'pfd_logic_tree.xml': [(bset, bset + ' applyToSources="B"')],
+            'source_model_logic_tree.xml': [
+                ('>source_model.xml<', '>source_model.xml b.xml<')]})
+        fname = os.path.join(dest, 'source_model.xml')
+        with open(fname, encoding='utf-8') as f:
+            text = f.read()
+        i = text.index('<simpleFaultSource id="B"')
+        j = text.index('</sourceGroup>')
+        with open(fname, 'w', encoding='utf-8') as f:
+            f.write(text[:i] + text[j:])
+        with open(os.path.join(dest, 'b.xml'), 'w', encoding='utf-8') as f:
+            f.write(text[:text.index('<simpleFaultSource id="A"')] +
+                    text[i:])
+        self.run_calc(dest, 'job.ini')
+        both = self.calc.datastore['hcurves-stats'][0, 0]
+        self.run_calc(dest, 'job.ini', source_id='A')
+        numpy.testing.assert_allclose(
+            self.calc.datastore['hcurves-stats'][0, 0], both, rtol=1e-6)
+        bad = self.copy_case(case_10, {'pfd_logic_tree.xml': [
+            (bset, bset + ' applyToSources="Bx"')]})
+        with self.assertRaises(InvalidFile) as ctx:
+            self.run_calc(bad, 'job.ini', source_id='A')
+        self.assertIn('no such source', str(ctx.exception))
+
+    def test_case_10_two_groups(self):
+        # a non-parametric source and a parametric one in the same
+        # sourceGroup make two groups of the same tectonic region, with one
+        # context maker: both groups must get it (before, IndexError)
+        self.run_calc(case_10.__file__, 'job_kite.ini')
+        kite = self.by_src()
+        fname = os.path.join(os.path.dirname(case_10.__file__),
+                             'source_model_kite.xml')
+        with open(fname, encoding='utf-8') as f:
+            text = f.read()
+        fault_d = text[text.index('<kiteFaultSource id="D"'):
+                       text.index('</sourceGroup>')]
+        dest = self.copy_case(case_10, {'source_model_explicit.xml': [
+            ('</sourceGroup>', fault_d + '</sourceGroup>')]})
+        self.run_calc(dest, 'job_kite.ini', source_model_logic_tree_file=(
+            'source_model_logic_tree_explicit.xml'))
+        self.assertEqual(len(self.calc.csm.src_groups), 2)
+        numpy.testing.assert_allclose(self.by_src()[1], kite[1], rtol=1e-9)
+
+    def test_case_10_geometry_branch(self):
+        # the same geometry of the characteristic fault A, in the source
+        # model or by a characteristicFaultGeometryAbsolute branch, gives the
+        # same hazard with Mammarella et al. (2024): the branch is applied
+        # (before, it was ignored: +70% and +95% at 1 m) and keeps the
+        # declared bottom, dip and top trace
+        def line(points):
+            return ('<gml:LineString><gml:posList>%s</gml:posList>'
+                    '</gml:LineString>' % points)
+        simple = ('<simpleFaultGeometry>%s<dip>60.0</dip><upperSeismoDepth>'
+                  '0.0</upperSeismoDepth><lowerSeismoDepth>14.0'
+                  '</lowerSeismoDepth></simpleFaultGeometry>' %
+                  line('10.0 45.0 10.0 45.2158372'))
+        complex_ = (
+            '<complexFaultGeometry><faultTopEdge>%s</faultTopEdge>'
+            '<faultBottomEdge>%s</faultBottomEdge></complexFaultGeometry>' % (
+                line('10 45 0 10 45.1 0 10 45.2158372 0'),
+                line('10.09 45 12 10.09 45.1 15 10.09 45.2158372 13')))
+        fname = os.path.join(os.path.dirname(case_10.__file__),
+                             'source_model_char.xml')
+        with open(fname, encoding='utf-8') as f:
+            text = f.read()
+        end = '</simpleFaultGeometry>'
+        fault_a = text[text.index('<simpleFaultGeometry>'):
+                       text.index(end) + len(end)]
+        for geom in (simple, complex_):
+            tag = geom[1:geom.index('>')]
+            branch = (
+                '<logicTreeBranchSet branchSetID="bs_geom" uncertaintyType='
+                '"characteristicFaultGeometryAbsolute" applyToSources="A">'
+                '<logicTreeBranch branchID="b_g"><uncertaintyModel><surface>'
+                '%s</surface></uncertaintyModel><uncertaintyWeight>1.0'
+                '</uncertaintyWeight></logicTreeBranch></logicTreeBranchSet>'
+                '</logicTree>' % geom.replace(
+                    '<%s>' % tag, '<%s spacing="4">' % tag, 1))
+            rates = []
+            for job in (
+                    self.copy_case(case_10, {'source_model_char.xml': [
+                        (fault_a, geom)]}),
+                    self.copy_case(case_10, {
+                        'source_model_logic_tree_char.xml': [
+                            ('</logicTree>', branch)]})):
+                self.run_calc(
+                    job, 'job_char.ini', rupture_mesh_spacing='4',
+                    complex_fault_mesh_spacing='4',
+                    pfd_logic_tree_file='pfd_logic_tree_mammarella.xml')
+                rates.append(self.by_src()[0])
+            numpy.testing.assert_allclose(rates[1], rates[0], rtol=1e-6)
+
+    def test_case_10_source_ids_from_the_xml(self):
+        # applyToSources is checked against the source elements: the
+        # attributes of a source can come in any order, and a source in a
+        # comment is not a source (before, A was rejected with its name
+        # before its ID, and Ghost was accepted)
+        bset = 'branchSetID="bs_psr"'
+        dest = self.copy_case(case_10, {
+            'source_model.xml': [('id="A" name="Fault A"',
+                                  'name="Fault A" id="A"')],
+            'pfd_logic_tree.xml': [(bset, bset + ' applyToSources="A"')]})
+        self.run_calc(dest, 'job.ini')
+        ghost = '<!-- <simpleFaultSource id="Ghost" name="G"> -->'
+        dest = self.copy_case(case_10, {
+            'source_model.xml': [('</sourceGroup>',
+                                  ghost + '</sourceGroup>')],
+            'pfd_logic_tree.xml': [(bset, bset + ' applyToSources="Ghost"')]})
+        with self.assertRaises(InvalidFile) as ctx:
+            self.run_calc(dest, 'job.ini')
+        self.assertIn('no such source', str(ctx.exception))
+
+    def run_case_4_styles(self, values, p0):
+        # case_4 with a normal rupture (Mw 5) and a reverse one (Mw 6), and
+        # a FixedPrimarySR branch set per style, with the given values
+        old = ('<logicTreeBranchSet branchSetID="bs_1_primary_surf_rup"'
+               ' uncertaintyType="fdhaPrimarySRModel">')
+        bsets = ''.join(
+            '<logicTreeBranchSet branchSetID="bs_%s" uncertaintyType='
+            '"fdhaPrimarySRModel" applyToStyle="%s"><logicTreeBranch '
+            'branchID="SR_%s"><uncertaintyModel>[FixedPrimarySR]\n'
+            'value = %s</uncertaintyModel><uncertaintyWeight>1.0'
+            '</uncertaintyWeight></logicTreeBranch></logicTreeBranchSet>\n'
+            % (style, style, style, value) for style, value in values)
+        dest = self.copy_case(case_4, {'pfd_logic_tree.xml': [
+            (old, bsets + '<logicTreeBranchSet branchSetID="unused" '
+             'uncertaintyType="fdhaPrimarySRModel" applyToStyle='
+             '"strike-slip">'),
+            (' applyToBranches="B1_PRIMARY_SURF_RUP"', '')]})
+        with hdf5.File(os.path.join(dest, 'ssm.hdf5'), 'r+') as f:
+            f['1/rake'][:] = [-90., 90., 90.]
+            f['1/probs_occur'][:] = numpy.c_[p0, 1 - numpy.array(p0)]
+        self.run_calc(dest, 'job.ini')
+        return self.calc.datastore['mean_rates_by_src'][0, 0, :, 0]
+
+    def test_case_4_style_of_each_rupture(self):
+        # the style comes from the rake of each rupture, not from the source
+        # (a multi-fault source has none, i.e. strike-slip before). P(SR)
+        # multiplies the rate, so with 0.2 for the normal rupture and 0.6
+        # for the reverse one the rate is 0.2 lam0 + 0.6 lam1, lam0 and
+        # lam1 being the rates of each rupture alone with P(SR) = 1 (the
+        # other has P0 = 1)
+        both = [('normal', 1.), ('reverse', 1.)]
+        lam0 = self.run_case_4_styles(both, [.8, 1., .9])
+        lam1 = self.run_case_4_styles(both, [1., .7, .9])
+        self.assertGreater(lam1[-1], 10 * lam0[-1])
+        mixed = self.run_case_4_styles(
+            [('normal', .2), ('reverse', .6)], [.8, .7, .9])
+        numpy.testing.assert_allclose(mixed, .2 * lam0 + .6 * lam1,
+                                      rtol=1e-5)
