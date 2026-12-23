@@ -1604,7 +1604,10 @@ class RjbEquivalent(object):
         return numpy.array(dists)
 
 
-# The engine adds suffixes to the source IDs in the source model files:
+# The engine adds suffixes to the source IDs in the source model files.
+# Only ":" can also appear in original user-written IDs (the "colon
+# convention"). The other four characters are always engine-added, since
+# the source_id validator above rejects them in user input.
 #
 # :<n>      fragment of a source (colon convention or split source)
 # .<n>      piece of a split source
@@ -1618,9 +1621,9 @@ class RjbEquivalent(object):
 # There are two functions to remove them, answering different questions:
 #
 # basename: "which source was this a piece of?" It removes only the numeric
-#           suffixes due to the splitting and keeps ";" and "!", so different
-#           sources stay different. Use it to put the pieces of a source
-#           back together (as in source_info and source_data).
+#           suffixes due to the splitting and keeps everything else, so
+#           different sources stay different. Use it to put the pieces of a
+#           source back together (as in source_info and source_data).
 # corename: "what is the source called by the user?" It cuts at the first
 #           suffix, so different sources with the same ID become the same.
 #           Use it to report or aggregate by source name (as in
@@ -1628,11 +1631,11 @@ class RjbEquivalent(object):
 #           in the source model logic tree, like applyToSources, which can
 #           contain a colon.
 #
-#                  basename      corename   corename(src, '!')
-# fault:17         fault         fault      fault:17
-# fault;0          fault;0       fault      fault;0
-# fault:17!b2      fault!b2      fault      fault:17
-# mf@3             mf@3          mf@3       mf@3
+#                basename(.:)  corename(!:;.)  corename(src, '!')
+# fault:17       fault         fault           fault:17
+# fault;0        fault;0       fault           fault;0
+# fault:17!b2    fault!b2      fault           fault:17
+# mf@3           mf@3          mf@3            mf@3
 #
 # NB: by default neither removes the "@"; pass it in splitchars if needed
 
