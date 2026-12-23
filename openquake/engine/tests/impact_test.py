@@ -19,7 +19,7 @@
 import os
 import pathlib
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, Mock, MagicMock, ANY
 import pytest
 import numpy
 import pandas
@@ -30,6 +30,9 @@ from openquake.calculators.views import text_table
 from openquake.calculators.checkers import check, assert_close
 from openquake.calculators.export import export
 from openquake.calculators.extract import extract
+from openquake.calculators.postrisk import make_impact_reports
+from openquake.calculators.postrisk.impact_report_status import (
+    GENERATED, SKIPPED, FAILED, read_report_status, complete_reports)
 from openquake.calculators.country_impact_report_builder import (
     SYMBOL_FONT, _interval_markup, _symbol_font_path)
 from openquake.engine import impact
@@ -245,6 +248,169 @@ def test_cli_correlation_models(kw, level, expected):
     assert user.level == level
     assert (post['within_event_correlation_model'],
             post['between_event_correlation_model']) == expected
+
+
+def test_cli_report_lines():
+    # when the job succeeds, oq impact passes to the callback the outcome
+    # of the country impact reports, as in the WebUI notification email;
+    # the validation and the job are replaced by fakes
+    lines = ['Country impact report generated for: ITA', '']
+    job = MagicMock(calc_id=42)  # usable in a with statement
+    callback = Mock()
+    with patch.object(impact, 'impact_validate',
+                      return_value=(None, {}, {}, None)), \
+            patch.object(impact.engine, 'create_jobs', return_value=[job]), \
+            patch.object(impact.engine, 'run_jobs'), \
+            patch.object(impact, '_get_report_lines',
+                         return_value=lines) as get_lines:
+        impact.main_cmd('us6000t7zp', exposure_hdf5='exposure.hdf5',
+                        callback=callback, make_impact_reports=True)
+    get_lines.assert_called_once_with(42)
+    callback.assert_called_once_with(42, ANY, exc=None, warnings=lines)
+    # the reports are made as in the WebUI
+    oqparams = callback.call_args.args[1]
+    assert oqparams['postrisk_func'] == 'make_impact_reports.main'
+
+
+# Consistency between the status of the country impact reports and the
+# reports offered for download, when a report fails or is regenerated.
+#
+# The function under test is make_impact_reports._generate_reports, which
+# 1. removes the reports of a previous generation;
+# 2. calls _build_report_contexts to find the countries close to the
+#    epicenter (this needs a complete impact calculation);
+# 3. calls _make_country_report for each of those countries, which builds
+#    and saves the report (this takes several seconds per country);
+# 4. saves the status of each report, catching the errors of 2. and 3.
+#
+# To test 1. and 4. in a fraction of a second, the steps 2. and 3. are
+# replaced by fakes with monkeypatch.setattr, which changes a function of
+# the make_impact_reports module for the duration of a test only. Since
+# _generate_reports looks up those functions in its module at call time,
+# it calls the fakes instead of the real functions. The fakes write into a
+# real datastore, as the real functions do.
+
+NO_LOSSES = 'No losses estimated'
+
+
+def _save_report(dstore, iso3, pdf=True, png=True):
+    # Save a fake report as the CountryImpactReportBuilder does: first the
+    # most affected regions, then the PDF and finally the PNG
+    dstore[f'impact/{iso3}/most_affected_regions'] = b'regions'
+    if pdf:
+        dstore[f'impact/{iso3}/report_pdf'] = b'%PDF'
+    if png:
+        dstore[f'impact/{iso3}/report_png'] = b'PNG'
+
+
+def _fake_country_report(iso3, dstore, oqparam, adm_level, ctx, cache):
+    # Replace _make_country_report, with the same signature, simulating
+    # the three possible outcomes: FRA is generated, CHE is skipped
+    # because of no losses and ITA fails after saving the PDF and the PNG
+    # of the first page (as when the rendering of the second page fails),
+    # leaving a partial report in the datastore; the other arguments are
+    # not used
+    if iso3 == 'CHE':
+        return SKIPPED, NO_LOSSES
+    _save_report(dstore, iso3)
+    if iso3 == 'ITA':
+        raise RuntimeError('the second page cannot be rendered')
+    return GENERATED, ''
+
+
+@pytest.fixture
+def dstore(tmp_path):
+    # An empty datastore in a temporary file; _generate_reports reads the
+    # oqparam and passes it to the fakes, which do not use it, so that any
+    # value is fine
+    with datastore.DataStore(str(tmp_path / 'calc.hdf5'), mode='w') as ds:
+        ds['oqparam'] = numpy.zeros(1)
+        yield ds
+
+
+def _generate(dstore, monkeypatch, iso3_codes):
+    # Run _generate_reports with the fakes, for the given countries; if
+    # iso3_codes is None, simulate a failure in the preparation
+
+    def build_contexts(dstore, oqparam, calc_id, threshold_deg):
+        # Replace _build_report_contexts, with the same signature; the
+        # real function returns the tuple (event context, report options,
+        # losses, iso3 codes, time of the calculation), but only the iso3
+        # codes are used by _generate_reports, the rest is passed to
+        # _make_country_report, i.e. to the fake
+        if iso3_codes is None:
+            raise ValueError('the preparation failed')
+        return None, None, None, iso3_codes, None
+
+    # the original functions are restored at the end of the test
+    monkeypatch.setattr(
+        make_impact_reports, '_build_report_contexts', build_contexts)
+    monkeypatch.setattr(
+        make_impact_reports, '_make_country_report', _fake_country_report)
+    make_impact_reports._generate_reports(
+        dstore, adm_level=1, threshold_deg=None, calc_id=None)
+
+
+def _status(dstore):
+    # Return the stored status as a list of pairs (iso3, status)
+    return [(st['iso3'], st['status']) for st in read_report_status(dstore)]
+
+
+def test_failed_report_is_removed(dstore, monkeypatch):
+    _generate(dstore, monkeypatch, ['FRA', 'ITA', 'CHE'])
+    # the failure of ITA does not stop the generation of the other reports,
+    # and its partial report is removed, so that only FRA is offered
+    assert _status(dstore) == [
+        ('FRA', GENERATED), ('ITA', FAILED), ('CHE', SKIPPED)]
+    assert 'impact/ITA' not in dstore
+    assert complete_reports(dstore) == ['FRA']
+
+
+def test_regeneration_replaces_reports(dstore, monkeypatch):
+    _save_report(dstore, 'DEU')  # made by a previous generation
+    _generate(dstore, monkeypatch, ['FRA', 'CHE'])
+    # DEU is not among the countries of the new generation, so that its
+    # old report is not offered any more
+    assert _status(dstore) == [('FRA', GENERATED), ('CHE', SKIPPED)]
+    assert complete_reports(dstore) == ['FRA']
+
+
+def _fail_delete(dstore, key):
+    # Replace DataStore.__delitem__, to simulate a failure of the cleanup
+    raise OSError(f'Could not delete {key}')
+
+
+def test_failed_cleanup_hides_reports(dstore, monkeypatch):
+    _save_report(dstore, 'CHE')  # made by a previous generation
+    # the removal of the reports fails, while the status is saved, since
+    # there is no previous status to delete
+    monkeypatch.setattr(datastore.DataStore, '__delitem__', _fail_delete)
+    _generate(dstore, monkeypatch, ['FRA', 'ITA', 'CHE'])
+    assert _status(dstore) == [
+        ('FRA', GENERATED), ('ITA', FAILED), ('CHE', SKIPPED)]
+    # the old report of CHE and the partial report of ITA survive, with
+    # the PDF and the PNG of the first page, but they are not offered,
+    # since their status says that they were not generated
+    assert 'impact/CHE/report_png' in dstore
+    assert 'impact/ITA/report_png' in dstore
+    assert complete_reports(dstore) == ['FRA']
+
+
+def test_failed_preparation_removes_reports(dstore, monkeypatch):
+    _save_report(dstore, 'DEU')  # made by a previous generation
+    _generate(dstore, monkeypatch, None)
+    # the status concerns all the countries (empty iso3) and says that the
+    # generation failed, so that no report is offered, not even DEU
+    assert _status(dstore) == [('', FAILED)]
+    assert complete_reports(dstore) == []
+
+
+def test_incomplete_old_reports_are_not_listed(dstore):
+    # reports left by older engines, where a failure was not cleaned up
+    _save_report(dstore, 'FRA')
+    _save_report(dstore, 'ITA', png=False)
+    _save_report(dstore, 'CHE', pdf=False, png=False)
+    assert complete_reports(dstore) == ['FRA']
 
 
 def test_report_interval_symbols():
