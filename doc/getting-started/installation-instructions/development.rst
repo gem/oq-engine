@@ -205,20 +205,15 @@ Silx viewer can be then run as
 Notes
 -----
 
-If your system does not support the provided binary dependencies (python
-wheels)
+``python3 install.py devel`` installs the correct binary wheels for your
+platform from the `GEM wheelhouse <https://wheelhouse.openquake.org>`__,
+so that no external C dependencies have to be built or resolved by hand.
 
-.. code:: bash
-
-   pip install -e oq-engine
-
-will try to download the required dependencies from
-`pypi <http://pypi.python.org/>`__. This may require some extra work to
-get all the external C dependencies resolved. Also, there is not
-guarantee that the engine wil work, since newer versions of the
-libraries could be incompatible. If you are using a non-standard python
-distribution (like *macports* or *anaconda*) you should use tools
-provided by such distribution to get the required dependencies.
+Using alternative libraries, in particular geospatial libraries (such as
+GDAL, GEOS or PROJ) installed from your system packages, from *macports*,
+from *anaconda* or from any other distribution, is NOT recommended and NOT
+supported. Such setups may not work at all, and problems arising from them
+will not be addressed.
 
 --------------
 

@@ -42,11 +42,7 @@ import requests
 from openquake.baselib import use_server
 from openquake.commonlib import logs, readinput
 
-try:
-    from setproctitle import setproctitle
-except ImportError:
-    def setproctitle(title):
-        "Do nothing"
+from setproctitle import setproctitle
 from urllib.request import Request, urlopen
 
 from openquake.baselib import config, general, parallel, slurm

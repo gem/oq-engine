@@ -2,7 +2,7 @@
 
 # Universal installer
 
-Since version 3.11 of the OpenQuake-engine, there is a universal installation script that works on any platform, provided you have a suitable Python installed (currently Python 3.11, 3.12 and 3.13 are supported by the engine). If not, you should install a suitable version of Python according to your platform preferred mechanism.
+Since version 3.11 of the OpenQuake-engine, there is a universal installation script that works on any platform, provided you have a suitable Python installed (currently Python 3.13 and 3.14 are supported by the engine). If not, you should install a suitable version of Python according to your platform preferred mechanism.
 
 The script allows the user to select between different kinds of installation:
 
@@ -15,7 +15,7 @@ The script allows the user to select between different kinds of installation:
 
 >_**Note 1.** On some Linux distributions (e.g. Ubuntu) you may need to install the package `python3-venv` before running the installer_
 > <br />
->_**Note 2.** Macs with the Apple silicon CPU are supported only if you're on macOS 14.x or MacOS 15.x and for python3.11 and python3.12 and python3.13
+>_**Note 2.** Macs with the Apple silicon CPU are supported only if you're on  MacOS 15.x and higher and for python3.13 and python3.14
 ><br />_ Apple ships its own version of Python. However, we strongly recommend installing the Python  version from the official Python website (python.org)
 > <br />
 >_**Note 3.** For `user` and `devel` installation methods, the virtual environment `openquake` will be created in the home directory. Make sure you have no folder called `openquake`in your home directory that can cause conflicts._<br />_Users with no knowledge of virtual environments are referred to this page of the Python tutorial: https://docs.python.org/3/tutorial/venv.html_
@@ -26,7 +26,7 @@ The script allows the user to select between different kinds of installation:
 > <br />
 >_**Note 6.** On Windows, the Microsoft App Store may suggest a Python version which is not supported by the engine, so you have to be careful and install a supported Python version. You can do  from the Python official download page._
 > <br />
->_**Note 7.** Windows users can use a traditional .exe installer which can be downloaded from https://downloads.openquake.org/pkgs/windows/oq-engine/ and includes Python 3.11 and all dependencies. However users needing to develop with the engine are better off with the universal installation script, even on Windows._
+>_**Note 7.** Windows users can use a traditional .exe installer which can be downloaded from https://downloads.openquake.org/pkgs/windows/oq-engine/ and includes Python 3.13 and all dependencies. However users needing to develop with the engine are better off with the universal installation script, even on Windows._
 > <br />
 >**Note 8.**
 > **Database Requirements (RHEL 8.x & Derivatives)**
@@ -66,13 +66,13 @@ Before running the universal installer Python 3.11 need to be installed, please 
 
 ```
 $ curl -L -O https://github.com/gem/oq-engine/raw/master/install.py
-$ python3.11 install.py user
+$ python3.13 install.py user
 ```
 
 **on Linux:**
 ```
 $ curl -L -O https://github.com/gem/oq-engine/raw/master/install.py
-$ python3.11 install.py user
+$ python3.13 install.py user
 ```
 
 This installation method will create a Python virtual environment in
@@ -142,18 +142,18 @@ You will need to have `git` installed on your Mac to clone the engine codebase a
 $ git --version
 ```
 If you don’t have `git` installed already, macOS will prompt you to install it through the Xcode Command Line Tools; simply follow the instructions.
-Before running the universal installer  Python 3.11 need to be installed, please see instructions for the {doc}`macos`
+Before running the universal installer  Python 3.13 need to be installed, please see instructions for the {doc}`macos`
 
 ```
 $ git clone https://github.com/gem/oq-engine.git
 $ cd oq-engine
-$ python3.11 install.py devel
+$ python3.13 install.py devel
 ```
 
 **on Linux:**
 ```
 $ git clone https://github.com/gem/oq-engine.git
-$ cd oq-engine && python3.11 install.py devel
+$ cd oq-engine && python3.13 install.py devel
 ```
 This installation method will create a Python virtual environment in
 `$HOME/openquake` and will install the engine in development mode in
@@ -189,7 +189,7 @@ creates and starts the `openquake-webui` service.
 
 ```
 $ curl -L -O https://github.com/gem/oq-engine/raw/master/install.py
-$ sudo -H python3.11 install.py server
+$ sudo -H python3.13 install.py --extras server server
 ```
 
 The first WebUI startup applies database migrations and synchronizes the
@@ -232,7 +232,7 @@ Then, running as `openquake` user:
 
 ```
 $ git clone https://github.com/gem/oq-engine.git
-$ cd oq-engine && sudo -H python3.11 install.py devel_server
+$ cd oq-engine && sudo -H python3.13 install.py devel_server --extras server server
 ```
 
 
@@ -292,9 +292,9 @@ C:\>py.exe install.py user --remove
 **on macOS and Linux:**
 Depending on the type of installation, please choose one of the following commands:
 ```
-$ python3.11 install.py user --remove
-$ python3.11 install.py devel --remove
-$ sudo -H python3.11 install.py server --remove
+$ python3.13 install.py user --remove
+$ python3.13 install.py devel --remove
+$ sudo -H python3.13 install.py server --remove
 ```
 
 The calculation data (in the `$HOME/oqdata` directory) WILL NOT be removed.

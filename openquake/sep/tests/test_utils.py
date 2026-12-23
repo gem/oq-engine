@@ -4,10 +4,7 @@ import tempfile
 
 import numpy as np
 
-try:
-    from osgeo import gdal
-except ImportError:
-    gdal = None
+from osgeo import gdal
 
 from openquake.sep.utils import (
     make_2d_array_strides,

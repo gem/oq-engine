@@ -36,13 +36,15 @@ from openquake.server.utils import get_or_create_django_secret_key
 STANDALONE_APP_NAME_MAP = {}
 
 try:
-    from openquakeplatform.settings import STANDALONE, STANDALONE_APPS
+    from openquakeplatform.settings import (  # optional-dep (do not remove)
+        STANDALONE, STANDALONE_APPS)
 except ImportError:
     STANDALONE = False
     STANDALONE_APPS = ()
 
 try:
-    from openquakeplatform.settings import INSTALLED_APPS as OQP_INSTALLED_APPS
+    from openquakeplatform.settings import (  # optional-dep (do not remove)
+        INSTALLED_APPS as OQP_INSTALLED_APPS)
 except ImportError:
     OQP_INSTALLED_APPS = []
 

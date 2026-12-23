@@ -18,7 +18,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-latest]
-        python-version: ["3.11", "3.12", "3.13"]
+        python-version: ["3.13", "3.14"]
     steps:
       # This Checkout use git-ref keyword from dispatch
       - name: Clone Repository (Master)
@@ -77,16 +77,9 @@ jobs:
           python -m pip install -U pip wheel
           #
           echo "branch to test: ${BRANCH}"
-          if [[ "$BRANCH" != "" ]]
-          then
-          #$python install.py devel
-            python install.py devel
-          else
-          #$python install.py devel
-            python install.py devel
-          fi
+          #$python install.py --extras test devel
+          python install.py --extras test devel
           source ~/openquake/bin/activate
-          pip3 install pytest flake8
           oq engine --upgrade-db
           sleep 5
       
@@ -124,14 +117,12 @@ jobs:
         if: always()
         run: |
           source ~/openquake/bin/activate
-          pip3 install https://wheelhouse.openquake.org/unified/pytest_django-4.9.0-py3-none-any.whl
           OQ_APPLICATION_MODE=PUBLIC pytest -v openquake/server/tests/test_public_mode.py
 
       - name: Run tests for the engine server in read-only mode to test installation
         if: always()
         run: |
           source ~/openquake/bin/activate
-          pip3 install https://wheelhouse.openquake.org/unified/pytest_django-4.9.0-py3-none-any.whl
           OQ_APPLICATION_MODE=READ_ONLY pytest -v openquake/server/tests/test_read_only_mode.py
           
       - name: Run test to start OQ-WebUI in public mode to test installation

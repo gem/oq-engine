@@ -31,12 +31,9 @@ class OpenQuake(object):
     engine utilities for work in the interactive interpreter.
     """
     def __init__(self):
-        try:
-            from matplotlib import pyplot
-            self.plt = pyplot
-            self.fig, self.ax = pyplot.subplots()
-        except Exception:  # for instance, no Tkinter
-            pass
+        from matplotlib import pyplot
+        self.plt = pyplot
+        self.fig, self.ax = pyplot.subplots()
         self.extract = extract
         self.read = datastore.read
         self.nrml = nrml
@@ -112,7 +109,7 @@ def main(dotname=None, args=()):
         return
     o = OpenQuake()  # noqa
     try:
-        import IPython
+        import IPython  # optional-dep (do not remove)
         IPython.embed(banner1='IPython shell with a global object "o"')
     except ImportError:
         import code
