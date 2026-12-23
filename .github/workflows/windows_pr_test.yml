@@ -1,4 +1,4 @@
-name: Windows PR Tests
+name: Windows amd64 PR Tests of OpenQuake Engine
 
 on:
   workflow_dispatch:
@@ -11,7 +11,7 @@ on:
 
 jobs:
   install_oq_test:
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-2025
     timeout-minutes: 60
     env:
       # GITHUB_PULL_REQUEST: ${{ github.event.number }}
@@ -23,8 +23,6 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # os: [windows-2022, windows-2025]
-        os: [windows-2022]
         python-version: ["3.13", "3.14"]
     steps:
       - name: Extract Branch Name
@@ -66,6 +64,7 @@ jobs:
           echo "Branch: $($Env:BRANCH)"
           echo "Github Reference: $Env:GITHUB_REF"
           echo "Head Reference: $env:GITHUB_HEAD_REF"
+          # "echo" alias haven't "-NoNewline" equivalent
           Write-Host  "Current branch: " -NoNewline
           git branch --show-current
           python -m pip install pip --upgrade
@@ -85,7 +84,7 @@ jobs:
           pytest baselib/tests/pyproj_wheel_test.py
           pytest hazardlib/tests/pyproj_wheel_test.py
           pytest hazardlib/tests/correlation_models  # test tolerance
-      - name: Run Webui console and curl for the standalone tools
+      - name: Run oq-calcs, webui console and curl for the standalone tools
         timeout-minutes: 5
         run: |
           C:/Users/runneradmin/openquake/Scripts/activate.ps1
