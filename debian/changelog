@@ -1,3 +1,10 @@
+  [Christopher Brooks]
+  * Added closest-point depth (cdep) to the closest-point context
+    mechanism, propagated through collapse (kept distinct per ray
+    origin) and minimum_distance (unclipped), with PointRupture
+    falling back to the hypocentre. Enables 3-D raytracing in
+    GridAdjustedGMPE via a new `clon_clat_cdep` distance variant.
+
   [Michele Simionato]
   * Faster classical calculations with the Atkinson and Boore (2006),
     Pezeshk et al. (2011) and Silva et al. (2002) GMPEs and with
