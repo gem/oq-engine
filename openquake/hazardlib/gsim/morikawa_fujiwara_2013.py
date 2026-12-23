@@ -225,13 +225,13 @@ def _get_basin_term(C, ctx, region=None):
         z1pt4 = _infer_z1pt4_from_vs30(vs30, z1pt4, mask)
     # Now compute basin term as usual
     d0 = CONSTS["D0"]
-    tmp = np.ones_like(z1pt4) * C['Dlmin']
-    return C['pd'] * np.log10(np.maximum(tmp, z1pt4) / d0)
+    return C['pd'] * np.log10(np.maximum(C['Dlmin'], z1pt4) / d0)
 
 
-def _anomalous_intensity_correction_term(C, region, ctx, trt, php_nshm):
+def _get_anomalous_intensity_factor(region, ctx, trt, php_nshm):
     """
-    Anomalous intensity correction (equation 11).
+    Anomalous intensity correction (equation 11), without the coefficient
+    gamma, so that it does not depend on the IMT.
 
     We compute xvf by a ctx by ctx basis because we want to use a
     different volcanic front depending on the region parameter.
@@ -250,15 +250,18 @@ def _anomalous_intensity_correction_term(C, region, ctx, trt, php_nshm):
     # Select volc front geometry to compute xvf with
     if region == "NE":  # Associate NE with Pacific volc front
         vf_lat, vf_lon = VOLC_FRONT_PAC_LATS, VOLC_FRONT_PAC_LONS
+        applies = ctx.hypo_depth > 30.
     else:  # Associate SW with Philippine volc front
         vf_lat, vf_lon = VOLC_FRONT_PHI_LATS, VOLC_FRONT_PHI_LONS
+        applies = ctx.hypo_depth >= 60.
+    if not applies.any():  # the events are too shallow
+        return 0.
 
-    # Get xvf
+    # Get xvf, which is expensive
     xvf = _get_min_distance_to_volcanic_front(ctx.lon, ctx.lat, vf_lon, vf_lat)
 
     if region == 'NE':
-        gamma = C['gNE']
-        corr = gamma * xvf * np.maximum(ctx.hypo_depth - 30., 0.)
+        corr = xvf * np.maximum(ctx.hypo_depth - 30., 0.)
         if php_nshm:
             # Only apply in the NIED subclasses (2025 NSHM)
             taper = np.clip((ctx.lat - 35.5) / 1.0, 0.0, 1.0)
@@ -266,9 +269,8 @@ def _anomalous_intensity_correction_term(C, region, ctx, trt, php_nshm):
         return corr
     
     elif region == 'SW': # Clip xvf and only apply to >= 60 km events
-        gamma = C['gSW']
         xvf_filt = np.minimum(xvf, 75.0)
-        corr = gamma * xvf_filt * np.maximum(ctx.hypo_depth - 30., 0.)
+        corr = xvf_filt * np.maximum(ctx.hypo_depth - 30., 0.)
         # Only apply for events >= 60 km
         mask = ctx.hypo_depth < 60 # NB events shallow are EXCLUDED in the mask
         if php_nshm:
@@ -330,8 +332,7 @@ def _get_magnitude_term_3(trt, region, C, rrup, mw1prime, mw1, hypo_z,
 
 
 def _get_shallow_amplification_term(C, vs30):
-    tmp = np.ones_like(vs30) * C['Vsmax']
-    return C['ps'] * np.log10(np.minimum(tmp, vs30)/C['V0'])
+    return C['ps'] * np.log10(np.minimum(C['Vsmax'], vs30) / C['V0'])
 
 
 class MorikawaFujiwara2013Crustal(GMPE):
@@ -385,7 +386,11 @@ class MorikawaFujiwara2013Crustal(GMPE):
                         for key, pgn in PHP_PGNS.items()}
         else:
             php_nshm = {}
-        
+
+        # the factor does not depend on the IMT
+        anomalous = _get_anomalous_intensity_factor(
+            self.region, ctx, trt, php_nshm)
+        gamma = {'NE': 'gNE', 'SW': 'gSW'}.get(self.region)
         for m, imt in enumerate(imts):
             C = self.COEFFS[imt]
 
@@ -394,15 +399,15 @@ class MorikawaFujiwara2013Crustal(GMPE):
                                     mw1prime, mw1, ctx.hypo_depth,
                                     php_nshm) +
                 _get_basin_term(C, ctx) +
-                _get_shallow_amplification_term(C, ctx.vs30) +
-                _anomalous_intensity_correction_term(
-                    C, self.region, ctx, trt, php_nshm))
+                _get_shallow_amplification_term(C, ctx.vs30))
+            if gamma:
+                mean[m] += C[gamma] * anomalous
 
             if imt.name in ["PGA", "SA"]:
-                mean[m] = np.log(
-                    10**mean[m] / 980.665) # log10 of cm/^2 to ln of g
+                # log10 of cm/s^2 to ln of g
+                mean[m] = mean[m] * LOG10 - np.log(980.665)
             elif imt.name == "PGV":
-                mean[m] = np.log(10**mean[m]) # log10 of cm/s to ln of cm/s
+                mean[m] = mean[m] * LOG10 # log10 of cm/s to ln of cm/s
             else:
                 assert imt.name == "JMA"
                 mean[m] = 2 * mean[m]  # Eq 2 states we initially compute JMA/2

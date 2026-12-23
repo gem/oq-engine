@@ -46,6 +46,9 @@ CONSTS = {
     'h2': +1.50,
     'h3': -0.75}
 
+#: vs30 on reference rock, as an array of length 1 to be broadcasted
+VS30_ROCK = np.array([1180.])
+
 # CyberShake basin adjustments for ASK14 (only applied above
 # 1.9 seconds so we don't provide values listed below 2.0 s)
 # Taken from https://code.usgs.gov/ghsc/nshmp/nshmp-lib/-/blob/main/src/main/resources/gmm/coeffs/ASK14.csv?ref_type=heads
@@ -65,14 +68,10 @@ def _get_phi_al_regional(C, mag, vs30measured, rrup):
     """
     Returns intra-event (Phi) standard deviation (equation 24, page 1046)
     """
-    s1 = np.ones_like(mag) * C['s1e']
-    s2 = np.ones_like(mag) * C['s2e']
-    s1[vs30measured] = C['s1m']
-    s2[vs30measured] = C['s2m']
-    phi_al = s1 + (s2 - s1) / 2. * (mag - 4.)
-    phi_al[mag < 4] = s1[mag < 4]
-    phi_al[mag >= 6] = s2[mag >= 6]
-    return phi_al
+    s1 = np.where(vs30measured, C['s1m'], C['s1e'])
+    s2 = np.where(vs30measured, C['s2m'], C['s2e'])
+    # constant for mag < 4 and mag >= 6
+    return s1 + (s2 - s1) / 2. * (np.clip(mag, 4., 6.) - 4.)
 
 
 def _get_phi_al_regional_JPN(C, mag, vs30measured, rrup):
@@ -96,45 +95,32 @@ def _get_basic_term(C, ctx):
     Compute and return basic form, see page 1030.
     """
     # Fictitious depth calculation
-    c4m = C['c4'] - (C['c4'] - 1.) * (5. - ctx.mag)
-    c4m[ctx.mag > 5.] = C['c4']
-    c4m[ctx.mag < 4] = 1.
-    R = np.sqrt(ctx.rrup**2. + c4m**2.)
-    # basic form
-    base_term = C['a1'] * np.ones_like(ctx.rrup) + C['a17'] * ctx.rrup
-    # equation 2 at page 1030
-    after = ctx.mag >= C['m1']
-    within = (ctx.mag >= CONSTS['m2']) & (ctx.mag < C['m1'])
-    before = ctx.mag < CONSTS['m2']
-    base_term[after] += (C['a5'] * (ctx.mag[after] - C['m1']) +
-                         C['a8'] * (REFERENCE_MAGNITUDE - ctx.mag[after])**2. +
-                         (C['a2'] + C['a3'] * (ctx.mag[after] - C['m1'])) *
-                         np.log(R[after]))
-    base_term[within] += (C['a4'] * (ctx.mag[within] - C['m1']) +
-                          C['a8'] * (REFERENCE_MAGNITUDE - ctx.mag[within])**2. +
-                          (C['a2'] + C['a3'] * (ctx.mag[within] - C['m1'])) *
-                          np.log(R[within]))
-    base_term[before] += (C['a4'] * (CONSTS['m2'] - C['m1']) +
-                          C['a8'] * (REFERENCE_MAGNITUDE - CONSTS['m2'])**2. +
-                          C['a6'] * (ctx.mag[before] - CONSTS['m2']) +
-                          C['a7'] * (ctx.mag[before] - CONSTS['m2'])**2. +
-                          (C['a2'] + C['a3'] * (CONSTS['m2'] - C['m1'])) *
-                          np.log(R[before]))
-    return base_term
+    mag = np.array(ctx.mag)  # contiguous copy
+    rrup = np.array(ctx.rrup)
+    # c4m is 1 for mag < 4 and c4 for mag > 5
+    c4m = C['c4'] - (C['c4'] - 1.) * np.clip(5. - mag, 0., 1.)
+    logR = np.log(np.sqrt(rrup**2. + c4m**2.))
+    # equation 2 at page 1030, without masks: a5 is used above m1 and a4
+    # below; a6 and a7 only below m2, where the rest is computed at m2
+    magc = np.maximum(mag, CONSTS['m2'])
+    dm = magc - C['m1']
+    below = np.minimum(mag - CONSTS['m2'], 0.)
+    return (C['a1'] + C['a17'] * rrup +
+            C['a5'] * np.maximum(dm, 0.) + C['a4'] * np.minimum(dm, 0.) +
+            C['a8'] * (REFERENCE_MAGNITUDE - magc)**2. +
+            C['a6'] * below + C['a7'] * below**2. +
+            (C['a2'] + C['a3'] * dm) * logR)
 
 
 def _get_derivative(C, sa1180, vs30):
     """
     Returns equation 30 page 1047
     """
-    derAmp = np.zeros_like(vs30)
-    n = CONSTS['n']
     c = C['c']
-    b = C['b']
-    idx = vs30 < C['vlin']
-    derAmp[idx] = (b * sa1180[idx] * (-1. / (sa1180[idx] + c) +
-                   1. / (sa1180[idx] + c * (vs30[idx] / C['vlin'])**n)))
-    return derAmp
+    # (vs30 / vlin) ** n with n=1.5; the derivative is zero for vs30 >= vlin
+    rat = np.minimum(vs30 / C['vlin'], 1.)
+    return C['b'] * sa1180 * (
+        1. / (sa1180 + c * rat * np.sqrt(rat)) - 1. / (sa1180 + c))
 
 
 def _get_aftershock_term(C, ctx):
@@ -182,12 +168,14 @@ def _get_faulting_style_term(C, ctx):
     # this implements equations 5 and 6 at page 1032. f7 is the
     # coefficient for reverse mechanisms while f8 is the correction
     # factor for normal ruptures
-    f7 = C['a11'] * np.clip(ctx.mag - 4., 0., 1.)
-    f8 = C['a12'] * np.clip(ctx.mag - 4., 0., 1.)
+    rake = ctx.rake
+    taper = np.clip(ctx.mag - 4., 0., 1.)
+    f7 = C['a11'] * taper
+    f8 = C['a12'] * taper
     # ranges of rake values for each faulting mechanism are specified in
     # table 2, page 1031
-    return (f7 * ((ctx.rake > 30) & (ctx.rake < 150)) +
-            f8 * ((ctx.rake > -150) & (ctx.rake < -30)))
+    return (f7 * ((rake > 30) & (rake < 150)) +
+            f8 * ((rake > -150) & (rake < -30)))
 
 
 def _get_hanging_wall_tapers(ctx):
@@ -219,20 +207,17 @@ def _get_hanging_wall_term(C, ctx, tapers=None):
     return C['a13'] * tapers
 
 
-def _get_inter_event_std(C, mag, sa1180, vs30):
+def _get_inter_event_std(C, mag, derAmp):
     """
     Returns inter event (tau) standard deviation (equation 25, page 1046)
     """
-    tau_al = C['s3'] + (C['s4'] - C['s3']) / 2. * (mag - 5.)
-    tau_al[mag < 5.] = C['s3']
-    tau_al[mag >= 7.] = C['s4']
-    tau_b = tau_al
-    tau = tau_b * (1 + _get_derivative(C, sa1180, vs30))
-    return tau
+    # constant for mag < 5 and mag >= 7
+    tau_al = C['s3'] + (C['s4'] - C['s3']) / 2. * (
+        np.clip(mag, 5., 7.) - 5.)
+    return tau_al * (1 + derAmp)
 
 
-def _get_intra_event_std(region, C, mag, sa1180, vs30, vs30measured,
-                         rrup):
+def _get_intra_event_std(region, C, mag, derAmp, vs30measured, rrup):
     """
     Returns Phi as described at pages 1046 and 1047
     """
@@ -240,7 +225,6 @@ def _get_intra_event_std(region, C, mag, sa1180, vs30, vs30measured,
         C, mag, vs30measured, rrup
     ) if region == 'JPN' else _get_phi_al_regional(
         C, mag, vs30measured, rrup)
-    derAmp = _get_derivative(C, sa1180, vs30)
     phi_amp = 0.4
     idx = phi_al < phi_amp
     if np.any(idx):
@@ -285,19 +269,20 @@ def _get_site_response_term(C, imt, vs30, sa1180):
     vs30_star = _get_vs30star(vs30, imt)
     # compute the site term
     vs30_rat = vs30_star / C['vlin']
-    site_resp_term = np.zeros_like(vs30, dtype=float)
+    site_resp_term = C['a10'] * np.log(vs30_rat)
 
     # compute site response term for ctx with vs30 greater than vlin
-    idx = vs30 >= C['vlin']
-    site_resp_term[idx] = (
-        C['a10'] + C['b'] * CONSTS['n']) * np.log(vs30_rat[idx])
+    above = vs30 >= C['vlin']
+    site_resp_term[above] += C['b'] * CONSTS['n'] * np.log(vs30_rat[above])
 
     # compute site response term for ctx with vs30 lower than vlin
-    idx = vs30 < C['vlin']
-    site_resp_term[idx] = (
-        C['a10'] * np.log(vs30_rat[idx]) -
-        C['b'] * np.log(sa1180[idx] + C['c']) +
-        C['b'] * np.log(sa1180[idx] + C['c'] * vs30_rat[idx] ** CONSTS['n']))
+    below = ~above
+    if below.any():
+        rat = vs30_rat[below]
+        sa = sa1180[below]
+        # NB: rat * sqrt(rat) is rat ** n with n=1.5
+        site_resp_term[below] += C['b'] * np.log(
+            (sa + C['c'] * rat * np.sqrt(rat)) / (sa + C['c']))
 
     return site_resp_term
 
@@ -330,7 +315,7 @@ def _get_basin_term(C, ctx, region, imt, usgs_bs=False, cy=False, v1180=None):
     # This is used for the calculation of the motion on reference rock
     idx = z10 < 0
     z10[idx] = z1ref[idx]  # -999 z1pt0 values in site model updated here
-    factor = np.log((z10 + 0.01) / (z1ref + 0.01))
+    factor = np.log((z10 + 0.01) / (z1ref + 0.01))  # zero on rock
 
     # Get cybershake adjustments if required and SA(T > 1.9)
     if cy and imt.period > 1.9:
@@ -361,9 +346,11 @@ def _get_stddevs(region, C, imt, ctx, sa1180):
     Return standard deviations as described in paragraph 'Equations for
     standard deviation', page 1046.
     """
-    std_intra = _get_intra_event_std(region, C, ctx.mag, sa1180, ctx.vs30,
-                                     ctx.vs30measured, ctx.rrup)
-    std_inter = _get_inter_event_std(C, ctx.mag, sa1180, ctx.vs30)
+    mag = np.array(ctx.mag)  # contiguous copy
+    derAmp = _get_derivative(C, sa1180, np.array(ctx.vs30))
+    std_intra = _get_intra_event_std(
+        region, C, mag, derAmp, ctx.vs30measured, ctx.rrup)
+    std_inter = _get_inter_event_std(C, mag, derAmp)
     return [np.sqrt(std_intra ** 2 + std_inter ** 2),
             std_inter,
             std_intra]
@@ -396,9 +383,7 @@ def _get_vs30star(vs30, imt):
         # This covers the PGV case
         v1 = 1500.0
     # set the vs30 star value (see eq. 8, page 1034)
-    vs30_star = np.ones_like(vs30) * vs30
-    vs30_star[vs30 >= v1] = v1
-    return vs30_star
+    return np.minimum(vs30, v1)
 
 
 def _get_z1pt0ref(region, vs30):
@@ -469,24 +454,30 @@ def _hw_taper5(ctx):
     return T5
 
 
-def _get_sa_at_1180(region, C, imt, ctx, usgs_baf=False, cy=False,
-                    tapers=None):
-    """
-    Compute and return mean imt value for rock conditions
-    (vs30 = 1100 m/s)
-    """
-    # reference vs30 = 1180 m/s
-    vs30_1180 = np.ones_like(ctx.vs30) * 1180.
-    # reference shaking intensity = 0
-    ref_iml = np.zeros_like(ctx.vs30)
+def _get_source_path_term(C, imt, ctx, tapers=None):
+    # Sum of the terms which do not depend on the site parameters: they are
+    # the same on the site and on the reference rock
     return (_get_basic_term(C, ctx) +
             _get_faulting_style_term(C, ctx) +
-            _get_site_response_term(C, imt, vs30_1180, ref_iml) +
             _get_hanging_wall_term(C, ctx, tapers) +
             _get_top_of_rupture_depth_term(C, imt, ctx) +
-            _get_aftershock_term(C, ctx) +
-            _get_basin_term(C, ctx, region, imt, usgs_baf, cy, vs30_1180) +
-            _get_regional_term(region, C, imt, vs30_1180, ctx.rrup))
+            _get_aftershock_term(C, ctx))
+
+
+def _get_sa_at_1180(region, C, imt, ctx, usgs_baf=False, cy=False,
+                    tapers=None, source_path=None):
+    """
+    Compute and return mean imt value for rock conditions
+    (vs30 = 1180 m/s)
+    """
+    if source_path is None:
+        source_path = _get_source_path_term(C, imt, ctx, tapers)
+    # the site terms are computed for a single site and then broadcasted;
+    # the reference shaking intensity is 0
+    return (source_path +
+            _get_site_response_term(C, imt, VS30_ROCK, np.zeros(1)) +
+            _get_basin_term(C, ctx, region, imt, usgs_baf, cy, VS30_ROCK) +
+            _get_regional_term(region, C, imt, VS30_ROCK, ctx.rrup))
 
 
 def get_epistemic_sigma(ctx):
@@ -603,31 +594,29 @@ class AbrahamsonEtAl2014(GMPE):
         """
         # the hanging wall tapers do not depend on the IMT
         tapers = _get_hanging_wall_tapers(ctx)
+        vs30 = np.array(ctx.vs30)  # contiguous copy
         mean, sig, tau, phi = mean_stds
         for m, imt in enumerate(imts):
             C = self.COEFFS[imt]
+            source_path = _get_source_path_term(C, imt, ctx, tapers)
+
             # compute median sa on rock (vs30=1180m/s). Used for site response
             # term calculation
             sa1180 = np.exp(_get_sa_at_1180(self.region,
                                             C, imt, ctx,
                                             self.usgs_basin_scaling,
                                             self.cybershake_basin_adj,
-                                            tapers))
+                                            source_path=source_path))
 
             # get the mean value
-            mean[m] = (_get_basic_term(C, ctx) +
-                       _get_hanging_wall_term(C, ctx, tapers) +
-                       _get_site_response_term(C, imt, ctx.vs30, sa1180) +
-                       _get_top_of_rupture_depth_term(C, imt, ctx) +
-                       _get_faulting_style_term(C, ctx) +
-                       _get_aftershock_term(C, ctx) +
+            mean[m] = (source_path +
+                       _get_site_response_term(C, imt, vs30, sa1180) +
                        _get_basin_term(C, ctx, self.region, imt,
                                        self.usgs_basin_scaling,
                                        self.cybershake_basin_adj))
 
             mean[m] += _get_regional_term(
-                self.region, C, imt, ctx.vs30, ctx.rrup)
-
+                self.region, C, imt, vs30, ctx.rrup)
 
             # get standard deviations
             sig[m], tau[m], phi[m] = _get_stddevs(

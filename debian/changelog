@@ -1,4 +1,9 @@
   [Michele Simionato]
+  * Faster calculations with the Abrahamson et al. (2014) GMPE, by computing
+    once the terms common to the site and to the reference rock, and with the
+    Morikawa and Fujiwara (2013) GMPEs, by computing the distance from the
+    volcanic front once for all the intensity measure types and only for the
+    events which are deep enough
   * Faster classical calculations with the Atkinson and Boore (2006),
     Pezeshk et al. (2011) and Silva et al. (2002) GMPEs and with
     NRCan15SiteTerm: the distance and site terms are computed once for
