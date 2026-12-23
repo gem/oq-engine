@@ -74,7 +74,7 @@
           - wget
           - rsync
           - openssh-server
-          - python311
+          - python313
           - strace
           - htop
           - lsof
