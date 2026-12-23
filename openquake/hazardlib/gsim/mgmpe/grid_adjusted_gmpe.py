@@ -762,59 +762,6 @@ def compute_central(gsim, ctx: np.recarray, imts, mean_stds):
     return adj
 
 
-def _parse_short_period_shape(option):
-    """
-    Parse ``short_period_shape`` into a ``(lower_imt, upper_imt)`` pair.
-    ``''`` or ``None`` returns ``('', '')`` (disabled). Both entries
-    must parse as IMTs and the lower period must be strictly below the
-    upper one.
-    """
-    if option == '' or option is None:
-        return '', ''
-    if (isinstance(option, bool) or not isinstance(option, (tuple, list))
-            or len(option) != 2):
-        raise ValueError(
-            "short_period_shape must be '' or a (lower_imt, upper_imt) "
-            f"pair; got {option!r}.")
-    lower_str, upper_str = str(option[0]), str(option[1])
-    lower_T = imt_module.from_string(lower_str).period
-    upper_T = imt_module.from_string(upper_str).period
-    if lower_T >= upper_T:
-        raise ValueError(
-            f"short_period_shape lower anchor {lower_str!r} must have "
-            f"period below the upper anchor {upper_str!r}.")
-    return lower_str, upper_str
-
-
-def _apply_short_period_shape(mean, imts, total_adj, shape):
-    """
-    Rewrite the summed mean at every IMT between the two anchor IMTs so
-    the predicted spectrum inherits the backbone shape. Each eligible
-    IMT becomes ``backbone[T] + total_adj[lower_anchor]``; the lower
-    anchor itself is untouched, the upper anchor is reshaped like any
-    IMT in the window. ``('', '')`` disables.
-    """
-    lower_str, upper_str = shape
-    if not lower_str:
-        return
-    lower_idx = next(
-        (m for m, imt in enumerate(imts) if imt.string == lower_str), None)
-    upper_idx = next(
-        (m for m, imt in enumerate(imts) if imt.string == upper_str), None)
-    missing = (lower_str if lower_idx is None
-               else upper_str if upper_idx is None else '')
-    if missing:
-        raise ValueError(
-            f"short_period_shape anchor {missing!r} not in imts.")
-    lower_T = imts[lower_idx].period
-    upper_T = imts[upper_idx].period
-    lower_delta = total_adj[lower_idx]
-    for m, imt in enumerate(imts):
-        if m != lower_idx and lower_T <= imt.period <= upper_T:
-            # backbone[m] = mean[m] - total_adj[m], then add lower_delta.
-            mean[m] += lower_delta - total_adj[m]
-
-
 def _check_epsilons_known(epsilons, known_terms):
     """
     Raise if ``epsilons`` contains terms not declared in the HDF5
@@ -872,8 +819,7 @@ def _check_sigma_adjustment_compat(res_terms, supported_std_dev_types):
 
 def apply_epsilons(gsim, ctx, imts, mean_stds, adj, epsilons, path_cap):
     """
-    Add this branch's eps * mean_se shift to the central mean, then
-    optionally reshape the short-period mean to inherit the backbone.
+    Add this branch's eps * mean_se shift to the central mean.
 
     :param gsim: GridAdjustedGMPE instance
     :param ctx: the context
@@ -883,10 +829,6 @@ def apply_epsilons(gsim, ctx, imts, mean_stds, adj, epsilons, path_cap):
     """
     mean = mean_stds[0]
     epsilons = epsilons or {}
-    # Track the total adjustment (central + eps*SE, with any path clip
-    # applied) per IMT so the short-period shape op can recover the
-    # backbone as mean - total_adj.
-    total_adj = np.zeros_like(mean)
     # Rows without mean data hold zeros, so they contribute nothing to
     # the central mean. For path terms with path_cap set, clip the
     # per-branch total (central + eps*SE) so no single LT realisation's
@@ -906,12 +848,6 @@ def apply_epsilons(gsim, ctx, imts, mean_stds, adj, epsilons, path_cap):
             shift = np.clip(mean_adj + shift,
                             -path_cap, path_cap) - mean_adj
         mean += shift
-        total_adj += mean_adj + shift
-
-    # Short-period backbone-shape projection on the full predicted
-    # mean. Rewrites adjusted PSA in the anchor window to backbone[T]
-    # plus the summed adjustment at the lower anchor.
-    _apply_short_period_shape(mean, imts, total_adj, gsim.short_period_shape)
 
 
 class GridAdjustedGMPE(GMPE):
@@ -1054,25 +990,6 @@ class GridAdjustedGMPE(GMPE):
         would count the same uncertainty twice. Rejected at GSIM
         construction.
 
-    :param short_period_shape:
-        Preserve the backbone's shape on the final mean between two
-        anchor IMTs. Given ``(lower_imt, upper_imt)``, every IMT with
-        period in ``[T_lower, T_upper]`` is rewritten to
-        ``backbone[T] + total_adj[lower_imt]``, where ``total_adj`` is
-        the summed ``res_terms`` adjustment at that IMT (central plus
-        any epsilon shift). The lower anchor keeps its summed
-        adjustment and sets the offset; the upper anchor is reshaped
-        like any other IMT in the window. Discards per-period
-        adjustments inside the window in favour of the backbone shape
-        anchored at a single IMT.
-
-        Example: ``short_period_shape=("PGA", "SA(0.1)")`` forces
-        adjusted PSA at ``T in [0, 0.1 s]`` to match the backbone's
-        PGA-to-SA(0.1) ratios, shifted by the PGA adjustment.
-
-        ``''`` disables. Acts on the summed total only; individual
-        ``res_terms`` adjustments are untouched in the HDF5.
-
     :param gmpe_options:
         Additional keyword arguments accepted by the model selected by
         ``gmpe_name``. In a logic tree, put them alongside ``gmpe_name``
@@ -1095,8 +1012,7 @@ class GridAdjustedGMPE(GMPE):
     experimental = True # It's not extensively tested yet
 
     def __init__(self, gmpe_name, grid_hdf5_file, epsilons='',
-                 path_cap='', realization_index='',
-                 short_period_shape='', **gmpe_options):
+                 path_cap='', realization_index='', **gmpe_options):
 
         # Instantiate the underlying GMM
         self.gmpe = registry[gmpe_name](**gmpe_options)
@@ -1121,10 +1037,6 @@ class GridAdjustedGMPE(GMPE):
                 f"path_cap must be positive (natural-log units) or empty, "
                 f"got {path_cap!r}.")
         self.path_cap = path_cap
-
-        # Short-period backbone-shape projection (see class docstring).
-        self.short_period_shape = _parse_short_period_shape(
-            short_period_shape)
 
         # Per-term epsilons for epistemic SE shift (default 0.0 = central)
         _check_epsilons_known(epsilons, self.grid_data["res_terms"])
