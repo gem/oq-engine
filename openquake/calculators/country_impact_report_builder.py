@@ -22,9 +22,10 @@ import functools
 import sys
 from io import BytesIO
 from pathlib import Path
+from xml.sax.saxutils import escape
 from PIL import Image as PILImage
 from openquake import baselib
-from openquake.baselib.general import humanize_number
+from openquake.baselib.general import humanize_number, decode
 from openquake.calculators.country_impact_report_utils import (
     EventContext, ReportOptions, LOSS_METADATA, _read_countries_info,
     _read_world_cities, build_classifiers, load_admin_boundaries,
@@ -32,13 +33,21 @@ from openquake.calculators.country_impact_report_utils import (
     get_configured_path, get_report_time_event, get_fatalities_loss_type)
 from openquake.calculators.export import (
     AGGRISK_FIELD_EXPLANATION, AGGRISK_FIELD_DESCRIPTION,
-    EXPOSED_VALUE_EXPLANATION, REPORTED_VALUE_EXPLANATION)
+    REPORT_EXPOSED_VALUE_EXPLANATION, REPORTED_VALUE_EXPLANATION)
 from openquake.calculators.postproc.plots import (
     plot_variable, plot_region_names, plot_assets_map, MapDataElements)
 from openquake.hazardlib.calc.filters import upper_maxdist
 
 COUNTRY_PROFILES_BASE_URL = "https://github.com/gem/risk-profiles/tree/master"
 REPORT_DPI = 30 if any('pytest' in arg for arg in sys.argv) else 300
+# parameters of the rupture listed in the notes of the report
+RUPTURE_NOTES = {
+    'usgs_id': 'USGS identifier', 'lon': 'Longitude', 'lat': 'Latitude',
+    'dep': 'Depth', 'mag': 'Magnitude', 'rake': 'Rake', 'dip': 'Dip',
+    'strike': 'Strike'}
+# font of the symbols missing in NotoSans, like "≤" in the intervals of the
+# map legends; it is the font used by matplotlib to draw those legends
+SYMBOL_FONT = "DejaVuSans"
 
 
 def _fig_to_png(fig):
@@ -48,6 +57,23 @@ def _fig_to_png(fig):
     fig.savefig(buf, format="png", dpi=REPORT_DPI, bbox_inches="tight")
     plt.close(fig)
     return buf.getvalue()
+
+
+def _symbol_font_path():
+    # Return the path of the DejaVu Sans font distributed with matplotlib
+    import matplotlib
+    return (Path(matplotlib.get_data_path()) / "fonts" / "ttf" /
+            "DejaVuSans.ttf")
+
+
+def _interval_markup(interval):
+    # Return the markup of an interval of the map legend, like "≤ 1", to be
+    # written after a region name: NotoSans is used, so that the intervals
+    # look the same whatever the font of the region name, except for "≤",
+    # which is missing in NotoSans and is written with the symbol font
+    text = escape(interval).replace(
+        "≤", f'<font name="{SYMBOL_FONT}">≤</font>')
+    return f'<font name="NotoSans">({text})</font>'
 
 
 def _humanize_summary_value(value):
@@ -95,6 +121,7 @@ def _register_fonts(fonts_dir):
             italic=f"{family}-Italic",
             boldItalic=f"{family}-Bold",
         )
+    pdfmetrics.registerFont(TTFont(SYMBOL_FONT, str(_symbol_font_path())))
 
 
 class CountryImpactReportBuilder:
@@ -323,15 +350,18 @@ class CountryImpactReportBuilder:
         )
         rupdic = oqparam.rupture_dict
         meta = notes_data["metadata"]
-        meta.append(f'USGS identifier: {rupdic["usgs_id"]}')
-        meta.append(f'Longitude: {rupdic["lon"]}')
-        meta.append(f'Latitude: {rupdic["lat"]}')
-        meta.append(f'Depth: {rupdic["dep"]}')
-        meta.append(f'Magnitude: {rupdic["mag"]}')
-        meta.append(f'Rake: {rupdic["rake"]}')
-        meta.append(f'Dip: {rupdic["dip"]}')
-        meta.append(f'Strike: {rupdic["strike"]}')
-        if rupdic['approach'] != 'use_shakemap_from_usgs':
+        # the parameters missing in the rupture dictionary are not listed;
+        # for instance there is no dip nor strike when the ShakeMap is
+        # used from the command line
+        for key, name in RUPTURE_NOTES.items():
+            value = rupdic.get(key)
+            if value is None:
+                continue
+            if key == 'mag':
+                # rounded as in the title of the event, see title_with_mag
+                value = f'{float(value):.1f}'
+            meta.append(f'{name}: {value}')
+        if rupdic.get('approach') != 'use_shakemap_from_usgs':
             meta.append(f'Mosaic model: {oqparam.mosaic_model}')
             meta.append(
                 f'Tectonic region type: {oqparam.tectonic_region_type}')
@@ -407,13 +437,14 @@ class CountryImpactReportBuilder:
             country_points, admin_boundaries, tags_agg_losses)
         aggloss_df = aggloss_df.rename(columns={k: v["label"]
                                        for k, v in LOSS_METADATA.items()})
-        save_most_affected_regions(aggloss_df, self.dstore, self.iso3)
+        # UserDefined adds a final bin if values exceed the last bound.
+        classifiers = build_classifiers(aggloss_df, breaks=[1, 10, 100, 1000])
+        save_most_affected_regions(
+            aggloss_df, self.dstore, self.iso3,
+            classifiers[LOSS_METADATA["occupants"]["label"]])
         self.x_limits, self.y_limits = self._compute_viewport_from_boundaries(
             aggloss_df)
         self.cities = self._get_cities_in_viewport()
-
-        # UserDefined adds a final bin if values exceed the last bound.
-        classifiers = build_classifiers(aggloss_df, breaks=[1, 10, 100, 1000])
         images = {}
         for meta in LOSS_METADATA.values():
             label = meta["label"]
@@ -609,8 +640,8 @@ class CountryImpactReportBuilder:
                       else "Range of losses (5% - 95%)")
         table_data = [[
             self.Paragraph("<b>Impact metric</b>", body_left_style),
+            self.Paragraph(f"<b>{col_header}</b>", body_right_style),
             self.Paragraph("<b>Exposed value</b>", body_right_style),
-            self.Paragraph(f"<b>{col_header}</b>", body_right_style)
         ]]
         for meta in LOSS_METADATA.values():
             # NOTE: in order to make it easier to understand and communicate,
@@ -623,9 +654,9 @@ class CountryImpactReportBuilder:
             table_data.append([
                 self.Paragraph(meta["label"], body_left_style),
                 self.Paragraph(_humanize_summary_value(
-                    self.summary_data[exposed_key]), body_right_style),
+                    self.summary_data[meta["label"]]), body_right_style),
                 self.Paragraph(_humanize_summary_value(
-                    self.summary_data[meta["label"]]), body_right_style)
+                    self.summary_data[exposed_key]), body_right_style),
             ])
         summary_table = self.Table(
             table_data,
@@ -639,14 +670,18 @@ class CountryImpactReportBuilder:
             ("BACKGROUND", (0, 0), (-1, 0), self.colors.whitesmoke),
             ("PADDING", (0, 0), (-1, -1), 4),
             ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            # a single border encloses the impact metrics and their losses,
+            # to separate them from the exposed values
+            ("BOX", (0, 0), (1, -1), 1.5, self.colors.red),
         ]
         summary_table.setStyle(self.TableStyle(style_cmds))
         return summary_table
 
     def _build_left_bundle(self, summary_table, body_left_style, title_style):
-        most_affected = self.dstore[
-            f"impact/{self.iso3}/most_affected_regions"
-        ]
+        most_affected = decode(self.dstore[
+            f"impact/{self.iso3}/most_affected_regions"][()])
+        intervals = decode(self.dstore[
+            f"impact/{self.iso3}/most_affected_intervals"][()])
         left_bundle = [
             self.Paragraph(
                 f"Summary of impact for {self.country_name}:",
@@ -658,9 +693,18 @@ class CountryImpactReportBuilder:
 
         # the maximum distance is computed from the rupture, if available
         source = 'rupture' if self.rupture is not None else 'epicentre'
+        # the exposed values displayed in the summary table
+        population, assets = [
+            _humanize_summary_value(self.summary_data[
+                LOSS_METADATA[lt]["label"] + "_exposed"])
+            for lt in ('residents', 'number')]
+        expressed = 'estimates' if self.no_uncertainty else 'ranges'
         exposed_value_txt = (
-            f'The exposed value refers to the assets and population located'
-            f' within a {self.maximum_distance} km radius of the {source}.')
+            f'The impact metrics, expressed as {expressed} of potential'
+            ' losses, are calculated based on the exposed values, which'
+            f' refer to the population ({population}) and assets ({assets})'
+            f' located within a radius of {self.maximum_distance} km from'
+            f' the {source}.')
         left_bundle.append(
             self.Paragraph(exposed_value_txt, body_left_style))
         if self.no_uncertainty:
@@ -673,11 +717,14 @@ class CountryImpactReportBuilder:
             self.Paragraph("Regions with highest number of fatalities:",
                            title_style),
             self.ListFlowable(
-                [self.ListItem(self.Paragraph(region_name, self.ParagraphStyle(
-                    "region",
-                    parent=body_left_style,
-                    fontName=self._select_font(region_name),
-                ))) for region_name in most_affected],
+                [self.ListItem(self.Paragraph(
+                    f'{escape(region_name)} {_interval_markup(interval)}',
+                    self.ParagraphStyle(
+                        "region",
+                        parent=body_left_style,
+                        fontName=self._select_font(region_name),
+                    )))
+                 for region_name, interval in zip(most_affected, intervals)],
                 bulletType="bullet",
                 leftIndent=15,
             ),
@@ -814,11 +861,11 @@ class CountryImpactReportBuilder:
         # items displayed in the first page of the report
         metrics = [(meta["label"], self._metric_explanation(lt))
                    for lt, meta in LOSS_METADATA.items()]
-        # NOTE: the fatalities are described with the occupants, even if
-        # the summary table uses the residents as exposed value also for
-        # the fatalities (see _build_summary_table)
-        exposed = [(meta["label"], EXPOSED_VALUE_EXPLANATION[lt])
-                   for lt, meta in LOSS_METADATA.items()]
+        # the population (i.e. the residents) is the exposed value of the
+        # fatalities and of the rendered homeless, while the assets (i.e.
+        # the number of buildings) are the exposed value of the buildings
+        # destroyed (see _build_summary_table)
+        exposed = list(REPORT_EXPOSED_VALUE_EXPLANATION.items())
         # statistic displayed in the maps, plus the ones in the table
         keys = {"Median": "q50", "Mean": "lossmea"}[self.loss_metric]
         keys = {keys, "q50"} if self.no_uncertainty else {
@@ -828,8 +875,7 @@ class CountryImpactReportBuilder:
                     if key in keys]
         return [
             ("Impact metrics", None, metrics),
-            ("Exposed value",
-             "The exposed value depends on the impact metric:", exposed),
+            ("Exposed value", None, exposed),
             ("Reported values", None, reported),
         ]
 

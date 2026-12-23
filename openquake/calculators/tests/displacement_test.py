@@ -29,9 +29,18 @@ from openquake.commonlib import readinput
 from openquake.calculators.export import export
 from openquake.calculators.getters import MapGetter
 from openquake.calculators.tests import CalculatorTestCase
+from openquake.calculators.displacement import _surface_ctxs
+from openquake.hazardlib import nrml
+from openquake.hazardlib.sourceconverter import SourceConverter
+from openquake.hazardlib.sourcewriter import write_source_model
+from openquake.pfd.primary_surf_rup.mammarella2024 import (
+    Mammarella2024PrimarySR)
 from openquake.qa_tests_data.pfd import case_1, case_2, case_3, case_4
 from openquake.qa_tests_data.pfd import case_5, case_6, case_7, case_8
 from openquake.qa_tests_data.pfd import case_10
+
+MAMMARELLA = dict(MSR=0, HDD_str='AGG_N', style='normal', dip_sigma=5.,
+                  t_d=2., Zs_sigma=2., t_z=2.)
 
 # fault A of case_10 from 0 to 11 km, with all the hypocentres at 10.8 km
 LOWER = ('<lowerSeismoDepth>12.0', '<lowerSeismoDepth>11.0')
@@ -473,3 +482,244 @@ class DisplacementTestCase(CalculatorTestCase):
         self.assertEqual(list(info['num_ruptures']), [140, 48])
         numpy.testing.assert_allclose(self.by_src(), simple, rtol=1e-6)
         self.assertTrue((simple > 0).all())
+
+    def test_case_10_mammarella(self):
+        # P(SR | m) comes from the model of the branch only. Mammarella
+        # et al. (2024) leaves the geometry to the sources, so each fault
+        # gets the probability for its declared dip and lower seismogenic
+        # depth (A: 60 degrees and 12 km, B: 35 degrees and 20 km), whatever
+        # the mesh, whose bottom misses them
+        model = Mammarella2024PrimarySR(**MAMMARELLA)
+        p_a = model.get_prob(6.0, dip_mu=60., Zs_mu=12.)
+        p_b = model.get_prob(6.5, dip_mu=35., Zs_mu=20.)
+        self.assertGreater(abs(p_a - p_b), 0.05)
+        for mesh in ('2.0', '1.0'):
+            self.run_calc(case_10.__file__, 'job.ini',
+                          rupture_mesh_spacing=mesh)
+            psr1 = self.by_src()
+            self.run_calc(case_10.__file__, 'job.ini',
+                          rupture_mesh_spacing=mesh,
+                          pfd_logic_tree_file='pfd_logic_tree_mammarella.xml')
+            numpy.testing.assert_allclose(
+                self.by_src() / psr1, [[p_a] * 5, [p_b] * 5], rtol=1e-5)
+
+        # the kite twins of the faults (as in test_case_10_kite) keep their
+        # simple geometry, hence the same probabilities (from their sampled
+        # profiles they would be 12.25 and 20.28 km deep at 1 km, and the
+        # dip of the kite mesh differs from the declared one by 1e-4
+        # degrees, which moves the numerical integration of the model by up
+        # to 0.5%)
+        sm = 'source_model.xml'
+        job = self.case_10_copy({sm: (sm, [
+            ('<ruptAspectRatio>10.0', '<ruptAspectRatio>2.0'),
+            ('simpleFaultSource', 'kiteFaultSource')])})
+        self.run_calc(job, 'job.ini', rupture_mesh_spacing='1.0')
+        psr1 = self.by_src()
+        self.run_calc(job, 'job.ini', rupture_mesh_spacing='1.0',
+                      pfd_logic_tree_file='pfd_logic_tree_mammarella.xml')
+        numpy.testing.assert_allclose(
+            self.by_src() / psr1, [[p_a] * 5, [p_b] * 5], rtol=1e-5)
+
+    def test_case_10_kite_geometry(self):
+        # the depth given to Mammarella et al. (2024) by the kite geometries:
+        # fault C is a characteristic kite surface whose profiles end at 15,
+        # 12, 9 and 6 km (its mesh is padded with NaNs and reaches 11.3 km
+        # at 2 km), fault D a kite fault declared with a simple geometry
+        # (lower seismogenic depth 12 km, which its sampled profiles miss:
+        # 10.5 km at 4 km; dip 60). Both must use the declared geometry
+        model = Mammarella2024PrimarySR(**MAMMARELLA)
+        for mesh in ('2.0', '4.0'):
+            self.run_calc(case_10.__file__, 'job_kite.ini',
+                          rupture_mesh_spacing=mesh,
+                          pfd_logic_tree_file='pfd_logic_tree.xml')
+            psr1 = self.by_src()
+            self.assertTrue((psr1 > 0).all())
+            self.run_calc(case_10.__file__, 'job_kite.ini',
+                          rupture_mesh_spacing=mesh)
+            [char, _kite] = self.calc.csm.src_groups[0]
+            p_c = model.get_prob(6.0, dip_mu=char.surface.get_dip(),
+                                 Zs_mu=15.)
+            p_d = model.get_prob(5.7, dip_mu=60., Zs_mu=12.)
+            numpy.testing.assert_allclose(
+                self.by_src() / psr1, [[p_c] * 5, [p_d] * 5], rtol=1e-5)
+            kite = self.by_src()
+
+            # written by the engine and read again, fault D keeps its simple
+            # geometry, hence its hazard (written as the profiles sampled
+            # from it, it would be 12.2 km deep at 2 km, 10.5 km at 4 km)
+            self.run_calc(self.write_and_read(mesh), 'job_kite.ini',
+                          rupture_mesh_spacing=mesh)
+            rates = self.calc.datastore['mean_rates_by_src'][1, 0, :, 0]
+            numpy.testing.assert_allclose(rates, kite[1], rtol=1e-9)
+
+            # the ruptures of fault C given one by one, plus a copy of the
+            # first one after the second: each one keeps its ID and has its
+            # declared depth, the 15 km of the profiles of the padded kite
+            # surface (its mesh bottom is NaN, for which Mammarella et al.
+            # would ask for a depth) and the 12 km of a simple geometry (its
+            # mesh reaches 10.4 km at 4 km); a rupture is identified by its
+            # probability of occurrence. Only the contexts are checked: the
+            # annual rates of non-parametric sources are not defined yet
+            self.run_calc(self.explicit_copy(), 'job_kite.ini',
+                          rupture_mesh_spacing=mesh,
+                          source_model_logic_tree_file=(
+                              'source_model_logic_tree_explicit.xml'))
+            [[explicit]] = self.calc.csm.src_groups
+            [cmaker] = self.calc.csm.get_cmakers()
+            ctxs = _surface_ctxs(explicit, cmaker, self.calc.sitecol, .01)
+            got = {(round(prob, 6), zbot) for ctx in ctxs
+                   for prob, zbot in zip(ctx.probs_occur[:, 1], ctx.zbot)}
+            self.assertEqual(got, {(.001, 15.), (.002, 12.), (.003, 15.)})
+            # with a source ID, the contexts keep the rupture IDs
+            explicit.id, explicit.offset = 7, 41
+            ctxs = _surface_ctxs(explicit, cmaker, self.calc.sitecol, .01)
+            got = {(round(prob, 6), rup_id) for ctx in ctxs
+                   for prob, rup_id in zip(ctx.probs_occur[:, 1], ctx.rup_id)}
+            self.assertEqual(got, {(.001, 41), (.002, 42), (.003, 43)})
+
+    def write_and_read(self, mesh):
+        # a copy of case_10 whose kite source model is fault D written by
+        # write_source_model (a characteristic kite surface is written as
+        # profiles without a kiteSurface, which cannot be read)
+        job = self.case_10_copy({})
+        fname = os.path.join(job, 'source_model_kite.xml')
+        [smodel] = nrml.read_source_models(
+            [fname], SourceConverter(1., float(mesh), width_of_mfd_bin=.1))
+        [group] = smodel.src_groups
+        group.sources = [src for src in group if src.source_id == 'D']
+        write_source_model(fname, smodel)
+        return job
+
+    def explicit_copy(self):
+        # case_10 with a third explicit rupture, a copy of the first one
+        sm = 'source_model_explicit.xml'
+        with open(os.path.join(os.path.dirname(case_10.__file__), sm),
+                  encoding='utf-8') as f:
+            text = f.read()
+        start = text.index('        <multiPlanesRupture')
+        end = text.index('</multiPlanesRupture>') + len(
+            '</multiPlanesRupture>\n')
+        third = text[start:end].replace('0.999 0.001', '0.997 0.003')
+        return self.case_10_copy({sm: (sm, [(
+            '</simpleFaultRupture>\n',
+            '</simpleFaultRupture>\n' + third)])})
+
+    def test_case_10_pinned_geometry_warning(self):
+        # The branch pins only the dip of A. The warning names the branch,
+        # model and value and respects the scope of the override: A gets
+        # the probability for a dip of 75 degrees and its own depth, B the
+        # same rates as with the same scoped tree without the pin
+        pfd = 'pfd_logic_tree_mammarella.xml'
+        pin = ('MSR = 0', 'MSR = 0\n          dip_mu = 75.0')
+        # Keep an independent, unpinned Mammarella branch for B.
+        with open(os.path.join(os.path.dirname(case_10.__file__), pfd),
+                  encoding='utf-8') as f:
+            tree = f.read()
+        end = '</logicTreeBranchSet>'
+        start = tree.index('<logicTreeBranchSet')
+        block = tree[start:tree.index(end) + len(end)]
+        key = 'branchSetID="bs_psr"'
+        a = block.replace(key, key + ' applyToSources="A"')
+        a = a.replace('"PSR"', '"PSR_A"')
+        b = block.replace(key, 'branchSetID="bs_b" applyToSources="B"')
+        job = self.case_10_copy({
+            'pinned.xml': (pfd, [(block, a.replace(*pin) + b)]),
+            'scoped.xml': (pfd, [(block, a + b)])})
+        self.run_calc(job, 'job.ini')
+        psr1 = self.by_src()
+        rates = {}
+        for lt, expected in [('pinned.xml', 1), ('scoped.xml', 0)]:
+            with self.assertLogs(level='WARNING') as cm:
+                self.run_calc(job, 'job.ini', pfd_logic_tree_file=lt)
+            rates[lt] = self.by_src()
+            found = [msg for msg in cm.output
+                     if 'Mammarella2024PrimarySR' in msg and 'dip_mu' in msg]
+            self.assertEqual(len(found), expected, cm.output)
+            if expected:
+                self.assertIn('PSR_A', found[0])
+                self.assertIn('dip_mu=75.0', found[0])
+                self.assertIn('on matching sources', found[0])
+                self.assertNotIn('depth', found[0])
+        model = Mammarella2024PrimarySR(**MAMMARELLA)
+        numpy.testing.assert_allclose(
+            rates['pinned.xml'][0] / psr1[0],
+            [model.get_prob(6.0, dip_mu=75., Zs_mu=12.)] * 5, rtol=1e-5)
+        numpy.testing.assert_allclose(
+            rates['scoped.xml'][0] / psr1[0],
+            [model.get_prob(6.0, dip_mu=60., Zs_mu=12.)] * 5, rtol=1e-5)
+        numpy.testing.assert_array_equal(
+            rates['pinned.xml'][1], rates['scoped.xml'][1])
+        numpy.testing.assert_allclose(
+            rates['scoped.xml'][1] / psr1[1],
+            [model.get_prob(6.5, dip_mu=35., Zs_mu=20.)] * 5, rtol=1e-5)
+
+    def test_case_10_mammarella_complex(self):
+        # Same trace as A, with the bottom edge descending from 15 to 17 km.
+        job = self.case_10_copy({})
+        path = os.path.join(job, 'source_model.xml')
+        with open(path, encoding='utf-8') as f:
+            xml = f.read()
+        xml = xml.replace('simpleFaultSource', 'complexFaultSource', 2)
+        top = '10.0 45.0 0.0 10.0 45.2158372 0.0'
+        bot = '10.13 45.0 15.0 10.13 45.2158372 17.0'
+        edge = ('<fault{0}Edge><gml:LineString><gml:posList>{1}</gml:posList>'
+                '</gml:LineString></fault{0}Edge>')
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(xml.split('<simpleFaultGeometry>', 1)[0] +
+                    '<complexFaultGeometry>' + edge.format('Top', top) +
+                    edge.format('Bottom', bot) + '</complexFaultGeometry>' +
+                    xml.split('</simpleFaultGeometry>', 1)[1])
+        for tree in ('pfd_logic_tree.xml', 'pfd_logic_tree_mammarella.xml'):
+            self.run_calc(job, 'job.ini', pfd_logic_tree_file=tree,
+                          complex_fault_mesh_spacing='2.0')
+            if tree == 'pfd_logic_tree.xml':
+                unit = self.by_src()[0]
+        [cm] = self.calc.csm.get_cmakers()
+        a = next(s for s in self.calc.csm.get_sources() if s.source_id == 'A')
+        [ctx] = _surface_ctxs(a, cm, self.calc.sitecol, .01)
+        numpy.testing.assert_array_equal(ctx.zbot, 17.)
+        p = Mammarella2024PrimarySR(**MAMMARELLA).get_prob(
+            6., dip_mu=ctx.dip[0], Zs_mu=17.)
+        self.assertTrue((unit > 0).all())
+        numpy.testing.assert_allclose(self.by_src()[0] / unit, p, rtol=1e-5)
+
+    def test_case_4_mammarella(self):
+        # Isolate the two-section rupture. Taper the first section.
+        job = self.case_4_job()
+        path = os.path.join(job, 'sections.xml')
+        with open(path, encoding='utf-8') as f:
+            xml = f.read().replace('45.5 10.0', '45.15 15.0', 1)
+            xml = xml.replace('45.5 10.0', '45.06 6.0', 1)
+        middle = ('<profile><gml:LineString><gml:posList>'
+                  '10.25 45.0 0.0 10.25 45.12 12.0'
+                  '</gml:posList></gml:LineString></profile>')
+        xml = xml.replace('</profile>', '</profile>' + middle, 1)
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(xml.replace('45.5 10.0', '45.15 20.0'))
+        with hdf5.File(os.path.join(job, 'ssm.hdf5'), 'r+') as f:
+            group = f['1']
+            for name in list(group):
+                value = group[name][1:2]  # Mw 6, sections 0 and 1
+                del group[name]
+                group[name] = value
+        for tree in ('pfd_logic_tree.xml', 'pfd_logic_tree_mammarella.xml'):
+            shutil.copy(os.path.join(os.path.dirname(case_10.__file__), tree),
+                        job)
+            self.run_calc(job, 'job.ini', investigation_time='50',
+                          pfd_logic_tree_file=tree)
+            rates = self.calc.datastore['mean_rates_by_src'][0, 0, :, 0]
+            if tree == 'pfd_logic_tree.xml':
+                unit = rates
+        [src] = self.calc.csm.get_sources()
+        [cm] = self.calc.csm.get_cmakers()
+        [ctx] = _surface_ctxs(src, cm, self.calc.sitecol, .01)
+        sections = src.get_sections()
+        self.assertTrue(numpy.isnan(sections[0].mesh.depths).any())
+        areas = numpy.array([s.get_area() for s in sections])
+        depths = [numpy.nanmax(s.mesh.depths) for s in sections]
+        numpy.testing.assert_allclose(
+            ctx.zbot, areas @ depths / areas.sum(), rtol=1e-6)
+        p = Mammarella2024PrimarySR(**MAMMARELLA).get_prob(
+            6., dip_mu=ctx.dip[0], Zs_mu=ctx.zbot[0])
+        self.assertTrue((unit > 0).all())
+        numpy.testing.assert_allclose(rates / unit, p, rtol=1e-5)

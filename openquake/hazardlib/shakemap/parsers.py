@@ -23,6 +23,7 @@ to numpy composite arrays.
 
 import io
 import os
+import re
 import sys
 import pathlib
 import logging
@@ -1498,6 +1499,27 @@ def _download_rup_data(usgs_id, approach, inputdic, contents, user, monitor):
     return rup, rupdic, rup_data, rupture_issue, err
 
 
+def title_with_mag(title, mag):
+    """
+    Replace the magnitude in the USGS title of an event, which is the
+    current preferred magnitude, with the magnitude used in the
+    calculation, rounded to one decimal. For instance for us6000tkt2 the
+    ShakeMap v5 has M 7.7 and the title "M 7.8 - 66 km NNW of Ende,
+    Indonesia" becomes "M 7.7 - 66 km NNW of Ende, Indonesia". A title
+    without a leading magnitude is returned unchanged.
+
+    :param title: the title of the event
+    :param mag: the magnitude used in the calculation
+    :returns: the title with the given magnitude
+    """
+    new = re.sub(r'^M \d+(\.\d+)?(?= )', f'M {float(mag):.1f}', title,
+                 count=1)
+    if new != title:
+        logging.info('Using the magnitude of the calculation in the title: '
+                     '%s instead of %s', new, title)
+    return new
+
+
 def _finalize_rupdic(rupdic, rup_data, usgs_id, rupture_file, shakemap,
                      shakemap_desc, contents, inputdic, approach, properties,
                      user):
@@ -1528,7 +1550,13 @@ def _finalize_rupdic(rupdic, rup_data, usgs_id, rupture_file, shakemap,
         new_rupdic['mmi_file'] = download_mmi(usgs_id, contents, user)
     if approach == 'use_shakemap_from_usgs':
         new_rupdic['shakemap_array'] = shakemap
-    new_rupdic['title'] = properties['title']
+    # the title displays the magnitude used in the calculation, which can
+    # differ from the current preferred one, i.e. for a ShakeMap version
+    # with an older magnitude or for a finite-fault model
+    title = properties['title']
+    if new_rupdic.get('mag') is not None:
+        title = title_with_mag(title, new_rupdic['mag'])
+    new_rupdic['title'] = title
     new_rupdic['shakemap_desc'] = shakemap_desc
 
     return new_rupdic

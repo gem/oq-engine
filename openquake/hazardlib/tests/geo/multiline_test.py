@@ -25,6 +25,22 @@ from openquake.hazardlib.tests.geo.line_test import plot_pattern, get_mesh
 PLOTTING = False
 
 
+def test_reversed_bent_trace_preserves_gc2_coordinates():
+    long = np.array([[0., 0.], [1., 0.], [2., 0.]])
+    bent = np.array([[2.5, 0.], [2.4, .2], [2.9, .2]])
+    lons, lats = np.array([2.9, 3.2, 4.]), np.array([.2, .2, .2])
+    for coo in (long, long[[0, -1]]):
+        baseline = geo.Line.from_coo(coo)
+        forward = MultiLine([baseline, geo.Line.from_coo(bent)])
+        reverse = MultiLine([baseline, geo.Line.from_coo(bent[::-1])])
+        np.testing.assert_array_equal(reverse.flipped, [False, True])
+        # Recomputing the average strike can shift U by a fraction of a metre.
+        np.testing.assert_allclose(reverse.get_tu(lons, lats),
+                                   forward.get_tu(lons, lats), atol=.001)
+        np.testing.assert_allclose(reverse.get_u_max(), forward.get_u_max(),
+                                   atol=.001)
+
+
 class OneLineTestCase(unittest.TestCase):
 
     def setUp(self):
