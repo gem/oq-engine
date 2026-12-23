@@ -123,6 +123,10 @@ class ClosestPointOnTheRuptureTestCase(unittest.TestCase):
         sites = SiteCollection([Site(Point(0.25, -0.1, 0.0)),
                                 Site(Point(-0.1, 0.0, 0.0))])
         dsts = get_distances(rup, sites, param)
+        # Public 'clon_clat' is (N, 2); internal 'clon_clat_cdep' is (N, 3).
+        self.assertEqual(dsts.shape, (2, 2))
+        dsts_with_dep = get_distances(rup, sites, 'clon_clat_cdep')
+        self.assertEqual(dsts_with_dep.shape, (2, 3))
 
         # Check first point
         msg = 'The longitude of the first point is wrong'
@@ -772,6 +776,20 @@ class CollapseCtxTestCase(unittest.TestCase):
                 numpy.testing.assert_array_equal(out[par],
                                                  [angles[0], angles[2]])
                 numpy.testing.assert_allclose(out.occurrence_rate, [.04, .02])
+
+    def test_cdep_added_to_clon_clat_grouping(self):
+        # cdep is part of the clon_clat triple and of the individually
+        # declared coordinate set; rows differing only in cdep stay
+        # distinct under either declaration.
+        ctx = numpy.rec.fromarrays(
+            [[0] * 2, [6.5] * 2, [100.] * 2, [-70.9] * 2, [-33.0] * 2,
+             [20.0, 25.0], [.01, .01]],
+            names='sids,mag,rrup,clon,clat,cdep,occurrence_rate')
+        out = collapse_ctx(ctx, {'mag'}, {'clon_clat'}, .01)
+        self.assertEqual(len(out), 2)
+        out = collapse_ctx(ctx, {'mag'},
+                           {'clon', 'clat', 'cdep'}, .01)
+        self.assertEqual(len(out), 2)
 
     def test_rounded_width(self):
         # The width is rounded to 0.1 km, since the widths of the ruptures

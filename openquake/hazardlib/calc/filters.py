@@ -62,7 +62,11 @@ def get_dparam(surface, sites, param):
         dist = surface.get_joyner_boore_distance(sites)
     elif param == 'clon_clat':
         t = surface.get_closest_points(sites)  # tested in classical/case_83
-        dist = t.array.T[:, 0:2]  # shape (N, 2)
+        dist = t.array.T[:, 0:2]  # (lon, lat)
+    elif param == 'clon_clat_cdep':
+        # Internal 3-column (lon, lat, depth_km) variant for set_distances.
+        t = surface.get_closest_points(sites)
+        dist = t.array.T[:, 0:3]
     elif param == 'rx':
         dist = surface.get_rx_distance(sites)
     elif param == 'ry0':
@@ -91,9 +95,24 @@ def get_distances(rupture, sites, param):
                 '%r requires a surface trace and is not defined for a '
                 'PointRupture' % param)
         if param == 'clon_clat':
+            # PointRupture: closest point falls back to the hypocentre
             dist = numpy.empty((len(sites), 2))
             dist[:, 0] = rupture.hypocenter.x
             dist[:, 1] = rupture.hypocenter.y
+        elif param == 'clon_clat_cdep':
+            # PointRupture: closest point falls back to the hypocentre.
+            # The raytracing chord is then the 3-D Euclidean site-to-
+            # hypocentre distance, which differs from ctx.rrup (geodetic
+            # horizontal + vertical via Pythagoras) by up to d/(2R) on a
+            # spherical Earth of radius R, where d is the hypocentre
+            # depth. Letting s be the geodetic horizontal distance from
+            # site to hypocentre epicentre, the gap is <0.5% for shallow
+            # crustal sources but ~1-2% for deep intraslab (d = 100-300
+            # km) at s = 300-500 km.
+            dist = numpy.empty((len(sites), 3))
+            dist[:, 0] = rupture.hypocenter.x
+            dist[:, 1] = rupture.hypocenter.y
+            dist[:, 2] = rupture.hypocenter.z
         else:
             dist = rupture.hypocenter.distance_to_mesh(sites)
     elif param == 'rrup':
@@ -118,7 +137,7 @@ def get_distances(rupture, sites, param):
         dist = surf.get_azimuth(sites)
     elif param == 'azimuthcp':
         dist = surf.get_azimuth_of_closest_point(sites)
-    elif param == 'clon_clat':
+    elif param in ('clon_clat', 'clon_clat_cdep'):
         dist = get_dparam(surf, sites, param)
     elif param == "rvolc":
         # Volcanic distance not yet supported, defaulting to zero

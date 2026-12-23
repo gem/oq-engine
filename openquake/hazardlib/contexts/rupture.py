@@ -58,8 +58,16 @@ def set_distances(ctx, rup, r_sites, param, dparam, mask, tu):
     """
     if not dparam:
         # no multifault
+        if param == 'clon_clat':
+            # Fetch the 3-col variant so cdep is populated; the public
+            # 'clon_clat' stays (N, 2).
+            dists = get_distances(rup, r_sites, 'clon_clat_cdep')
+            ctx.clon = dists[:, 0]
+            ctx.clat = dists[:, 1]
+            ctx.cdep = dists[:, 2]
+            return
         dists = get_distances(rup, r_sites, param)
-        if param in ('clon_clat', 'rx_ry0'):
+        if param == 'rx_ry0':
             p0, p1 = param.split('_')  # paired attributes
             setattr(ctx, p0, dists[:, 0])
             setattr(ctx, p1, dists[:, 1])
@@ -92,13 +100,15 @@ def set_distances(ctx, rup, r_sites, param, dparam, mask, tu):
             numpy.testing.assert_allclose(ctx.rjb, rjb)
             '''
         elif param == 'clon_clat':
-            # Per-site closest section via argmin on cached rrups.
-            coos = _get(rup.surface.surfaces, 'clon_clat', dparam, mask)
+            # Per-site closest section via argmin on cached rrups;
+            # the cache stores the 3-col variant so cdep is available.
+            coos = _get(rup.surface.surfaces, 'clon_clat_cdep', dparam, mask)
             rrups = _get(rup.surface.surfaces, 'rrup', dparam, mask)
             idx = numpy.argmin(rrups, axis=0)
             sites = numpy.arange(coos.shape[1])
             ctx['clon'] = coos[idx, sites, 0]
             ctx['clat'] = coos[idx, sites, 1]
+            ctx['cdep'] = coos[idx, sites, 2]
         elif param in ('rtor', 'x_l'):
             # PFD metrics are not in msparam: use the surface methods, which
             # for a MultiSurface implement the 'segments' semantics
@@ -113,8 +123,9 @@ class SectionCache(dict):
         self.path = src.hdf5path
         self.fewsites = fewsites
         # needs_clon_clat from cmaker.REQUIRES_DISTANCES; cached
-        # regardless of fewsites so GSIMs like Zhao2016 slab also work
-        # above the few-sites threshold.
+        # regardless of fewsites so GSIMs like Zhao2016 slab and
+        # GridAdjustedGMPE closest-rupture work above the few-sites
+        # threshold.
         self.needs_clon_clat = needs_clon_clat
         self.sids = sitecol.sids.copy()
         self.coords = (sitecol.lons.copy(), sitecol.lats.copy(),
@@ -133,7 +144,8 @@ class SectionCache(dict):
         """Populate missing sections, publishing each complete set at once."""
         params = ('rrup', 'rjb', 'tuw')
         if self.fewsites or self.needs_clon_clat:
-            params += ('clon_clat',)
+            # 3-col variant caches cdep alongside clon/clat.
+            params += ('clon_clat_cdep',)
         for sec in src.get_sections(src.get_unique_idxs()):
             if (sec.idx, 'rrup') not in self:
                 self.update({(sec.idx, par): get_dparam(sec, sitecol, par)
@@ -273,7 +285,8 @@ def gen_rupture_context(cmaker, rup, sites, src_id, magdist, pos=None):
     dmask = mask if pos is None else pos[mask]  # for the cache
 
     params = cmaker.REQUIRES_DISTANCES - {'rrup'}
-    if cmaker.fewsites or 'clon' in params or 'clat' in params:
+    if (cmaker.fewsites or 'clon' in params or 'clat' in params
+            or 'cdep' in params):
         params.add('clon_clat')
 
     # compute tu only once
@@ -281,7 +294,7 @@ def gen_rupture_context(cmaker, rup, sites, src_id, magdist, pos=None):
         tu = _get_tu(rup, dparam, dmask)
     else:
         tu = None
-    for param in params - {'clon', 'clat'}:
+    for param in params - {'clon', 'clat', 'cdep'}:
         set_distances(ctx, rup, r_sites, param, dparam, dmask, tu)
 
     # PFD multi-fault reference-line metrics: fill only the methods

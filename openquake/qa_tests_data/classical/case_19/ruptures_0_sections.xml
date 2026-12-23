@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<nrml xmlns="http://openquake.org/xmlns/nrml/0.5"
+      xmlns:gml="http://www.opengis.net/gml">
+  <geometryModel investigation_time="1.0" name="Test Intraslab Sections">
+
+    <section id="0">
+      <kiteSurface>
+        <profile>
+          <gml:LineString>
+            <gml:posList>
+              147.0 44.9 20.0 147.3 44.5 40.0
+            </gml:posList>
+          </gml:LineString>
+        </profile>
+        <profile>
+          <gml:LineString>
+            <gml:posList>
+              147.0 45.1 20.0 147.3 44.7 40.0
+            </gml:posList>
+          </gml:LineString>
+        </profile>
+      </kiteSurface>
+    </section>
+
+    <section id="1">
+      <kiteSurface>
+        <profile>
+          <gml:LineString>
+            <gml:posList>
+              147.6 44.6 20.0 147.9 44.2 40.0
+            </gml:posList>
+          </gml:LineString>
+        </profile>
+        <profile>
+          <gml:LineString>
+            <gml:posList>
+              147.6 44.8 20.0 147.9 44.4 40.0
+            </gml:posList>
+          </gml:LineString>
+        </profile>
+      </kiteSurface>
+    </section>
+
+  </geometryModel>
+</nrml>

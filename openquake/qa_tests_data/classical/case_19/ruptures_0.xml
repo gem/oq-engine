@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<nrml xmlns="http://openquake.org/xmlns/nrml/0.5"
+      xmlns:gml="http://www.opengis.net/gml">
+  <sourceModel investigation_time="1.0" name="test">
+    <sourceGroup rup_interdep="indep" src_interdep="indep"
+                 tectonicRegion="Subduction IntraSlab">
+      <multiFaultSource id="mf1" name="Test MultiFault">
+        <faults>
+          <fault tag="A" indexes="0"/>
+          <fault tag="B" indexes="1"/>
+        </faults>
+
+        <multiPlanesRupture probs_occur="0.99 0.01">
+          <magnitude>6.5</magnitude>
+          <sectionIndexes indexes="0"/>
+          <rake>90.0</rake>
+        </multiPlanesRupture>
+
+        <multiPlanesRupture probs_occur="0.99 0.01">
+          <magnitude>6.5</magnitude>
+          <sectionIndexes indexes="1"/>
+          <rake>90.0</rake>
+        </multiPlanesRupture>
+
+        <multiPlanesRupture probs_occur="0.995 0.005">
+          <magnitude>7.0</magnitude>
+          <sectionIndexes indexes="0,1"/>
+          <rake>90.0</rake>
+        </multiPlanesRupture>
+
+      </multiFaultSource>
+    </sourceGroup>
+  </sourceModel>
+</nrml>

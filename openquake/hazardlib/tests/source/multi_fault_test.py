@@ -156,8 +156,8 @@ class MultiFaultTestCase(unittest.TestCase):
 
     def test_clon_clat_cached_for_many_sites(self):
         # A GMM requiring clon_clat on a sitecol above max_sites_disagg
-        # must still have ctx.clon / clat populated: SectionCache caches
-        # clon_clat regardless of fewsites.
+        # must still have ctx.clon / clat / cdep populated: SectionCache
+        # caches clon_clat regardless of fewsites.
         src = MultiFaultSource("01", "test", "Subduction IntraSlab",
                                self.rup_idxs, self.pmfs, self.mags,
                                self.rakes)
@@ -174,7 +174,7 @@ class MultiFaultTestCase(unittest.TestCase):
         cmaker = contexts.simple_cmaker(
             [valid.gsim('ZhaoEtAl2016SSlabPErg')], ['PGA'])
         ctx = cmaker.from_srcs([src], sitecol)
-        for attr in ('clon', 'clat'):
+        for attr in ('clon', 'clat', 'cdep'):
             self.assertTrue(numpy.all(numpy.isfinite(getattr(ctx, attr))))
 
     def test_clon_clat_per_site_argmin_selects_nearest_section(self):
