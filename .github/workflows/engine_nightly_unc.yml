@@ -33,7 +33,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          python install.py --opt-deps test devel
+          python install.py --extras test devel
       - name: Run uncertainty propagation tests
         run: |
           set -e

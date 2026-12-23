@@ -75,8 +75,8 @@ jobs:
           }
 
           echo "Install on user mode on scheduled task"
-          echo "python install.py --opt-deps test devel"
-          python install.py --opt-deps test devel
+          echo "python install.py --extras test devel"
+          python install.py --extras test devel
 
       - name: Test importing pyproj and hazardlib in both orders, to check the pyproj wheel
         run: |

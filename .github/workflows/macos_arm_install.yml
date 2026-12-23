@@ -77,8 +77,8 @@ jobs:
           python -m pip install -U pip wheel
           #
           echo "branch to test: ${BRANCH}"
-          #$python install.py --opt-deps test devel
-          python install.py --opt-deps test devel
+          #$python install.py --extras test devel
+          python install.py --extras test devel
           source ~/openquake/bin/activate
           oq engine --upgrade-db
           sleep 5

@@ -46,7 +46,7 @@ jobs:
           pip3 install -U pip wheel setuptools
           #
           echo "branch to test: ${BRANCH}"
-          python install.py --opt-deps test devel
+          python install.py --extras test devel
       - name: Actualize 'default' templates for email notifications
         run: |
           for file in /home/runner/work/oq-engine/oq-engine/openquake/server/templates/registration/*.default.tmpl; do
@@ -160,7 +160,7 @@ jobs:
           pip3 install -U pip wheel setuptools
           #
           echo "branch to test: ${BRANCH}"
-          python install.py --opt-deps test devel
+          python install.py --extras test devel
       - name: Calculators hazard tests
         run: |
           set -e
@@ -200,7 +200,7 @@ jobs:
           pip3 install -U pip wheel setuptools
           #
           echo "branch to test: ${BRANCH}"
-          python install.py --opt-deps test devel
+          python install.py --extras test devel
       - name: Hazardlib tests
         run: |
           set -e
@@ -247,7 +247,7 @@ jobs:
           pip3 install -U pip wheel setuptools
           #
           echo "branch to test: ${BRANCH}"
-          python install.py --opt-deps test devel
+          python install.py --extras test devel
       - name: Server 'PUBLIC' mode tests
         run: |
           source ~/openquake/bin/activate
@@ -296,7 +296,7 @@ jobs:
           pip3 install -U pip wheel setuptools
           #
           echo "branch to test: ${BRANCH}"
-          python install.py --opt-deps test devel
+          python install.py --extras test devel
       - name: Server 'READ_ONLY' mode tests
         run: |
           source ~/openquake/bin/activate
@@ -337,7 +337,7 @@ jobs:
           pip3 install -U pip wheel setuptools
           #
           echo "branch to test: ${BRANCH}"
-          python install.py --opt-deps test,aelo devel
+          python install.py --extras test,aelo devel
       - name: Actualize 'aelo' templates for email notifications
         run: |
           for file in ./openquake/server/templates/registration/*.aelo.tmpl; do
@@ -393,7 +393,7 @@ jobs:
           pip3 install -U pip wheel setuptools
           #
           echo "branch to test: ${BRANCH}"
-          python install.py --opt-deps test,impact devel
+          python install.py --extras test,impact devel
           source ~/openquake/bin/activate
           PY_VER=`echo py${{ matrix.python-version }} | tr -d .`
           echo $PY_VER
