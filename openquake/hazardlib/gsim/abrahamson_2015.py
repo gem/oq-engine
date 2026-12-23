@@ -307,7 +307,7 @@ class AbrahamsonEtAl2015SInter(GMPE):
         The number of standard deviations above or below the mean to apply the
         statistical uncertainty sigma_mu term.
 
-    :param faba_model:
+    :param faba_taper_model:
         Choice of ESHM20 model for the forearc/backarc tapering function which
         can be applied within the ESHM20 subclasses (see eshm20_bchydro.py),
         can be "Step", "Linear", "SFunc", "Sigmoid", "Gaussian" or None.
@@ -361,6 +361,10 @@ class AbrahamsonEtAl2015SInter(GMPE):
         self.theta6_adj = theta6_adjustment
 
         # ESHM20 FABA model
+        if faba_args and not faba_taper_model:
+            raise TypeError(
+                "FABA arguments require faba_taper_model: " +
+                ", ".join(sorted(faba_args)))
         if faba_taper_model:
             if self.kind != "eshm20":
                 raise ValueError(

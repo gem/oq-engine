@@ -62,9 +62,16 @@ no rupture for a magnitude that does not fit its surface, and that rate
 is lost. The ruptures of characteristic, multi-fault and non-parametric
 sources are given one by one: one whose top edge is deeper than the
 tolerance is skipped, without a warning (for a surface made of several
-sections, the top edge is the area-weighted mean of theirs). So a
-non-parametric source listing the positions of a floating fault can give
-a lower hazard than the fault.
+sections, the top edge is the area-weighted mean of theirs).
+
+.. warning::
+
+   PFD reads the geometry of explicit ruptures in non-parametric
+   sources but cannot yet compute annual rates from their occurrence
+   probabilities. For these ruptures, ``mean_rates_by_src`` can contain
+   NaNs. A job with only non-parametric sources can show zero hazard
+   curves even when occurrence probabilities are positive. Do not
+   interpret those zeros as evidence of zero hazard.
 
 The faulting style (normal, reverse or strike-slip) of each
 rupture is derived from its rake: normal for -150 <= rake <= -30,
@@ -368,7 +375,29 @@ Models of the probability of principal surface rupture P(SR | M).
    * - ``Mammarella2024PrimarySR``
      - Mammarella et al. (2024)
      - all (from the rake)
-     - uses the seismogenic thickness and a magnitude-scaling relation
+     - Uses a magnitude-scaling relation, dip and seismogenic thickness
+       ``Zs``. Simple fault sources, kite fault sources declared with a
+       simple fault geometry and characteristic faults with a single
+       simple geometry use the declared dip. Other ruptures use the mesh
+       dip.
+
+       For ``Zs``, PFD uses the declared lower depth of a simple fault,
+       the deepest edge point of a floating complex fault or the deepest
+       profile point of a kite fault (the declared lower depth if it is
+       declared with a simple fault geometry, which the source writer
+       also writes back). For characteristic or explicit
+       complex surfaces it uses the deepest point on the declared
+       bottom edge. For multi-fault ruptures the engine
+       approximates ``Zs`` by the area-weighted mean of the section mesh
+       bottoms. For an explicit rupture, its own bottom can underestimate
+       ``Zs`` if the rupture ends above the base of the seismogenic layer.
+
+       Setting ``dip_mu``, ``seismothickness`` or ``Zs_mu`` on a branch
+       overrides the corresponding value for matching sources and
+       triggers a warning. Use ``applyToSources`` to limit an independent
+       estimate of ``Zs_mu`` to the sources it describes. Setting
+       ``Zs_mu`` changes only the depth input. Annual rates for
+       non-parametric sources remain unavailable.
    * - ``MammarellaEtAl2024PrimarySR``
      - Mammarella et al. (2024)
      - all

@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<nrml xmlns="http://openquake.org/xmlns/nrml/0.5"
+      xmlns:gml="http://www.opengis.net/gml">
+  <sourceModel name="The ruptures of fault C given one by one" investigation_time="1.0">
+    <sourceGroup name="faults" tectonicRegion="Active Shallow Crust">
+      <nonParametricSeismicSource id="C" name="Fault C, explicit ruptures" tectonicRegion="Active Shallow Crust">
+        <multiPlanesRupture probs_occur="0.999 0.001">
+          <magnitude>6.0</magnitude>
+          <rake>-90.0</rake>
+          <hypocenter lon="10.075" lat="44.98" depth="5.0"/>
+          <kiteSurface>
+            <profile>
+              <gml:LineString>
+                <gml:posList>
+                  10.00 45.0 0.0
+                  10.00 44.865108 15.0
+                </gml:posList>
+              </gml:LineString>
+            </profile>
+            <profile>
+              <gml:LineString>
+                <gml:posList>
+                  10.05 45.0 0.0
+                  10.05 44.892086 12.0
+                </gml:posList>
+              </gml:LineString>
+            </profile>
+            <profile>
+              <gml:LineString>
+                <gml:posList>
+                  10.10 45.0 0.0
+                  10.10 44.919065 9.0
+                </gml:posList>
+              </gml:LineString>
+            </profile>
+            <profile>
+              <gml:LineString>
+                <gml:posList>
+                  10.15 45.0 0.0
+                  10.15 44.946043 6.0
+                </gml:posList>
+              </gml:LineString>
+            </profile>
+          </kiteSurface>
+        </multiPlanesRupture>
+        <simpleFaultRupture probs_occur="0.998 0.002">
+          <magnitude>6.0</magnitude>
+          <rake>-90.0</rake>
+          <hypocenter lon="10.075" lat="44.97" depth="5.0"/>
+          <simpleFaultGeometry>
+            <gml:LineString>
+              <gml:posList>
+                10.0 45.0
+                10.15 45.0
+              </gml:posList>
+            </gml:LineString>
+            <dip>60.0</dip>
+            <upperSeismoDepth>0.0</upperSeismoDepth>
+            <lowerSeismoDepth>12.0</lowerSeismoDepth>
+          </simpleFaultGeometry>
+        </simpleFaultRupture>
+      </nonParametricSeismicSource>
+    </sourceGroup>
+  </sourceModel>
+</nrml>

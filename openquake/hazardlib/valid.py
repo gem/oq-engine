@@ -1604,12 +1604,55 @@ class RjbEquivalent(object):
         return numpy.array(dists)
 
 
+# The engine adds suffixes to the source IDs in the source model files.
+# Only ":" can also appear in original user-written IDs (the "colon
+# convention"). The other four characters are always engine-added, since
+# the source_id validator above rejects them in user input.
+#
+# :<n>      fragment of a source (colon convention or split source)
+# .<n>      piece of a split source
+# ;<n>      one of several different sources with the same ID
+# !<branch> source with the same ID but different content in another branch
+#           of the source model logic tree (see source_reader.add_bangs);
+#           the "!" cannot appear in the original IDs
+# @<tag>    fault of a multi-fault source split by fault, only with
+#           disagg_by_src (see multi_fault._set_rupids_by_tag)
+#
+# There are two functions to remove them, answering different questions:
+#
+# basename: "which source was this a piece of?" It removes only the numeric
+#           suffixes due to the splitting and keeps everything else, so
+#           different sources stay different. Use it to put the pieces of a
+#           source back together (as in source_info and source_data).
+# corename: "what is the source called by the user?" It cuts at the first
+#           suffix, so different sources with the same ID become the same.
+#           Use it to report or aggregate by source name (as in
+#           mean_rates_by_src). Use corename(src, '!') to match the IDs
+#           in the source model logic tree, like applyToSources, which can
+#           contain a colon.
+#
+#                basename(.:)  corename(!:;.)  corename(src, '!')
+# fault:17       fault         fault           fault:17
+# fault;0        fault;0       fault           fault;0
+# fault:17!b2    fault!b2      fault           fault:17
+# mf@3           mf@3          mf@3            mf@3
+#
+# NB: by default neither removes the "@"; pass it in splitchars if needed
+
+
 def basename(src, splitchars='.:'):
     """
+    Remove the numeric suffixes of a split source, keeping different
+    sources distinct; see the comment above for when to use `corename`
+
+    :param src: source object or source name
+    :param splitchars: the characters starting a numeric suffix to remove
     :returns: the base name of a split source
 
     >>> basename('SC:10;0')
     'SC;0'
+    >>> basename('SC:10!b_1')
+    'SC!b_1'
     """
     src_id = src if isinstance(src, str) else src.source_id
     for char in splitchars:
@@ -1619,6 +1662,9 @@ def basename(src, splitchars='.:'):
 
 def corename(src, splitchars='!:;.'):
     """
+    Cut the source ID at the first suffix, merging the different sources
+    with the same ID; see the comment above for when to use `basename`
+
     :param src: source object or source name
     :param splitchars: the characters starting a suffix to remove
     :returns: the core name of a source
@@ -1629,12 +1675,6 @@ def corename(src, splitchars='!:;.'):
     'SC_10:124'
     """
     src = src if isinstance(src, str) else src.source_id
-    # @ section of multifault source
-    # ! source model logic tree branch (see source_reader.add_bangs; the
-    #   "!" cannot appear in the original IDs)
-    # : component of mutex source
-    # ; alternate logictree version of a source
-    # . component of split source
     return re.split('[%s]' % re.escape(splitchars), src)[0]
 
 

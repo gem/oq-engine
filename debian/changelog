@@ -1,3 +1,17 @@
+  * Fixed the impact jobs producing country reports, which were marked as
+    complete before their outputs were available.
+  * Prevent event ID collisions when merging sparse HDF5 GMFs.
+  * Correct GC2 distances for reversed bent fault traces.
+
+  [Christopher Brooks]
+  * Fixed ESHM20 BCHydro XVF taper validation to prevent silently
+    ignored arguments and NaN predictions from invalid bounds;
+    corrected parameter documentation and added regression tests.
+  * In AELO mode raise a hard error if specifying reference site
+    conditions in addition to `site_model_file` given it contains
+    per-site parameters that must be used for specified AELO site
+    using a nearest neighbour approach.
+
   [Michele Simionato]
   * oq mosaic run_site accepts several vs30 values, comma-separated
     (e.g. 260,365,530), and the --vs30 option overrides the vs30
