@@ -64,7 +64,7 @@ tolerance is skipped, without a warning (for a surface made of several
 sections, the top edge is the area-weighted mean of theirs).
 
 Occurrence probabilities
-~~~~~~~~~~~~~~~~~~~~~~~~
+************************
 
 For explicit probabilities of zero, one, two or more occurrences over
 the investigation time, let ``q`` be the conditional probability of
