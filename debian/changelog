@@ -3,8 +3,16 @@
     epicentral default in GridAdjustedGMPE. The convention is picked
     from the path_ray_origin attribute of the HDF5 grid file. When
     set, the cell lengths sum to Rrup rather than Repi.
+  * Added closest-point depth (cdep) to the closest-point context
+    mechanism, propagated through collapse (kept distinct per ray
+    origin) and minimum_distance (unclipped), with PointRupture
+    falling back to the hypocentre. Enables 3-D raytracing in
+    GridAdjustedGMPE via a new `clon_clat_cdep` distance variant.
 
   [Michele Simionato]
+  * Classical calculations: "updating pnes" is ~2.5x faster for parametric
+    ruptures, thanks to a vectorized kernel and to the contexts being sorted
+    by magnitude and site
   * Faster classical calculations with the Atkinson and Boore (2006),
     Pezeshk et al. (2011) and Silva et al. (2002) GMPEs and with
     NRCan15SiteTerm: the distance and site terms are computed once for

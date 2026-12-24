@@ -893,8 +893,8 @@ class ClassicalCalculator(base.HazardCalculator):
         """
         Create the rup datasets *before* starting the calculation
         """
-        params = {'grp_id', 'gid', 'occurrence_rate', 'clon', 'clat', 'rrup',
-                  'probs_occur', 'sids', 'src_id', 'rup_id', 'weight'}
+        params = {'grp_id', 'gid', 'occurrence_rate', 'clon', 'clat', 'cdep',
+                  'rrup', 'probs_occur', 'sids', 'src_id', 'rup_id', 'weight'}
         for label, cmakers in self.cmdict.items():
             for cm in cmakers:
                 params.update(cm.REQUIRES_RUPTURE_PARAMETERS)

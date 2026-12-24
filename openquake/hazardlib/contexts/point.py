@@ -30,8 +30,9 @@ from openquake.hazardlib.tom import NegativeBinomialTOM
 PSD_EXACT = 1000  # km, pointsource_distance considered exact (see autogrid)
 
 # REQUIRES_DISTANCES names that mean "give me closest-point coordinates";
-# all three populate both ctx.clon and ctx.clat
-CLOSEST_KEYS = frozenset({'clon', 'clat', 'clon_clat'})
+# all four populate ctx.clon / ctx.clat / ctx.cdep as a triple from the
+# single surface.get_closest_points() call.
+CLOSEST_KEYS = frozenset({'clon', 'clat', 'cdep', 'clon_clat'})
 
 
 # estimate of the contexts that the point sources underlying a gridded
@@ -223,6 +224,7 @@ def _get_ctx_planar(cmaker, builder, mag, mrate, magi, planar, sites,
     if cmaker.fewsites or closest_keys:
         zeroctx['clon'] = closest[0]
         zeroctx['clat'] = closest[1]
+        zeroctx['cdep'] = closest[2]
 
     # setting site parameters
     for par in siteparams:

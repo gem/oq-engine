@@ -556,6 +556,9 @@ class ContextMaker(object):
                 if par == 'clon_clat':
                     ra['clon'][slc] = ctx.clon
                     ra['clat'][slc] = ctx.clat
+                    if 'cdep' in ra.dtype.names:
+                        ra['cdep'][slc] = getattr(
+                            ctx, 'cdep', numpy.nan)
                 else:
                     getattr(ra, par)[slc] = val
             ra.sids[slc] = ctx.sids
@@ -567,7 +570,7 @@ class ContextMaker(object):
         :returns: the interesting attributes of the context
         """
         params = {'occurrence_rate', 'sids', 'src_id',
-                  'probs_occur', 'clon', 'clat', 'rrup'}
+                  'probs_occur', 'clon', 'clat', 'cdep', 'rrup'}
         params.update(self.REQUIRES_RUPTURE_PARAMETERS)
         for dparam in self.REQUIRES_DISTANCES:
             params.add(dparam + '_')
@@ -585,8 +588,8 @@ class ContextMaker(object):
             rup, point='TC', toward_azimuth=toward_azimuth,
             direction=direction, hdist=hdist, step=step,
             req_site_params=self.REQUIRES_SITES_PARAMETERS)
-        # _init_sites adds clon/clat to the defaultdict when the GSIM
-        # needs them; recarray would otherwise raise.
+        # _init_sites adds clon/clat/cdep/depth to the defaultdict when
+        # the GSIM needs them; recarray would otherwise raise.
         self._init_sites(sitecol)
         ctxs = list(self.genctxs([rup], sitecol, src_id=0))
         return self.recarray(ctxs)
@@ -695,6 +698,9 @@ class ContextMaker(object):
                 self.REQUIRES_DISTANCES & point.CLOSEST_KEYS):
             self.defaultdict['clon'] = F64(0.)
             self.defaultdict['clat'] = F64(0.)
+            self.defaultdict['cdep'] = F64(0.)
+            # site depth used by GridAdjustedGMPE 3-D raytracing.
+            self.defaultdict['depth'] = F64(0.)
 
     def get_ctxs(self, src, sitecol, src_id=0, step=1):
         """
