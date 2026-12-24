@@ -114,10 +114,16 @@ def get_adapters(selections, r_sigma, near_far_threshold_km=0.2):
     if sr is not None and fd is not None and pipeline == 'visini':
         case = (fd.model_params.get('case')
                 or sr.model_params.get('case') or 'case1')
+        # the Monte Carlo settings of the branch, which the SR model only
+        # stores; those not set keep the defaults of the pipeline, as do
+        # all of them when a Visini FD model comes with another SR model
+        settings = {name: getattr(sr.model, name, None) for name in (
+            'along_strike_width', 'segment_sampling', 'distribution_type')}
         adapters['secondary_combined'] = VisiniSecondaryCalculator(
             sr.model, fd.model, case_label=case,
             pixel_size=sr.model_params.get('pixel_size', 100),
-            near_far_threshold_km=near_far_threshold_km)
+            near_far_threshold_km=near_far_threshold_km,
+            **{k: v for k, v in settings.items() if v is not None})
     return adapters, r_sigma
 
 
