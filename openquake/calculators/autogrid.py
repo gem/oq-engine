@@ -70,11 +70,17 @@ RTOL = .02  # relative tolerance on the hazard maps
 PERIODS = [.2, 1.]
 LEVEL_STEP = 2  # use one hazard level every LEVEL_STEP in the calibration
 MAX_PAIRS = 10_000_000  # target pairs per calibration source batch
-# minimum weight of a calibration subtask (see _grid_and_weight), a few
-# seconds (in AUS a subtask processes about 4E5 weight units per second);
+# minimum weight of a calibration subtask (see _grid_and_weight), a fraction
+# of a second (in AUS a subtask processes about 4E5 weight units per second);
 # without it a small calibration would be split in thousands of tiny
 # subtasks, since the number of blocks depends on concurrent_tasks
-MIN_WEIGHT = 1_000_000
+MIN_WEIGHT = 100_000
+# all the point sources are used if the weight of the reference is below
+# FULL_WEIGHT, otherwise a random sample with at least MIN_FRACTION of them;
+# NB: it must not depend on the number of cores, or else different machines
+# would choose different parameters
+FULL_WEIGHT = 5_000_000
+MIN_FRACTION = 1 / 2
 NSITES = 300  # size of the sample of sites
 # When no candidate is within the tolerance, the candidates with an error
 # up to 10% larger than the smallest one are considered equivalent
@@ -91,10 +97,12 @@ DIAGONAL = numpy.sqrt(2) * max(GRID_SPACINGS)
 # near the cutoff of the Vrancea deep sources) and none in case_43
 
 
-def calibration(srcs, sites, cmaker, keys, monitor):
+def calibration(srcs, sites, cmaker, keys, factor, monitor):
     """
     :param keys: pairs (ps_grid_spacing, pointsource_distance) with the
                  same spacing, sorted by distance
+    :param factor: number of point sources in the group divided by the number
+                   of sampled ones; it multiplies the rates and the weight
     :returns: a dictionary key -> AccumDict(rates, weight), with
               rates of shape (N, L), for Starmap.reduce; the reference
               has also the rates near the maximum distance (band)
@@ -113,6 +121,11 @@ def calibration(srcs, sites, cmaker, keys, monitor):
     for block in block_splitter(
             srcs, MAX_PAIRS, lambda src: src.num_ruptures * len(sites)):
         out += _calibrate_batch(block, sites, cmaker, keys)
+    if factor != 1:
+        # NB: without this correction the hazard would be underestimated and
+        # so would be the errors, since the tolerance is mostly absolute
+        for key, dic in out.items():
+            out[key] = AccumDict({k: v * factor for k, v in dic.items()})
     return out
 
 
@@ -228,7 +241,23 @@ def _grid_and_weight(points, sites, maxdist, psgs):
     return [(src, src.num_ruptures * (n + 1)) for src, n in zip(srcs, nsites)]
 
 
-def calibrate_group(sg, sites, cmaker, keys, monitor):
+# use all the points if the weight of the reference is below the limit,
+# otherwise a random sample of them, never smaller than MIN_FRACTION
+def _sample_points(points, sites, maxdist, limit):
+    """
+    :returns: the sampled points and the factor (number of points) /
+              (number of sampled points)
+    """
+    weight = sum(w for _, w in _grid_and_weight(points, sites, maxdist, 0.))
+    fraction = max(limit / weight, MIN_FRACTION)
+    if fraction >= 1:
+        return points, 1.
+    # an empty sample is replaced by the first source
+    sample = random_filter(points, fraction) or points[:1]
+    return sample, len(points) / len(sample)
+
+
+def calibrate_group(sg, sites, cmaker, keys, limit, monitor):
     """
     Prepare the calibration points of a source group, sample them and
     grid them with each spacing in the keys, yielding a calibration
@@ -238,15 +267,14 @@ def calibrate_group(sg, sites, cmaker, keys, monitor):
     :param sites: the sample of sites used in the calibration
     :param cmaker: the calibration ContextMaker of the group
     :param keys: pairs (ps_grid_spacing, pointsource_distance)
+    :param limit: maximum weight of the group to use all of its points
     :param monitor: a Monitor instance
     """
     maxdist = cmaker.maximum_distance.y[-1]
     points = prepare_points(sg, sites, maxdist)
     if not points:
         return
-    # calibrate on a random third of the point sources
-    # an empty sample is replaced by the first source
-    points = random_filter(points, 1 / 3) or points[:1]
+    points, factor = _sample_points(points, sites, maxdist, limit)
     # each spacing is split in up to concurrent_tasks / 2 blocks with
     # weight at least MIN_WEIGHT, so that the subtasks are small also
     # when a few groups contain most of the points
@@ -259,7 +287,8 @@ def calibrate_group(sg, sites, cmaker, keys, monitor):
         pairs = _grid_and_weight(points, sites, maxdist, psgs)
         maxweight = max(sum(w for _, w in pairs) / nblocks, MIN_WEIGHT)
         for blk in block_splitter(pairs, maxweight, lambda p: p[1]):
-            yield calibration, WeightedSequence(blk), sites, cmaker, ks
+            yield (calibration, WeightedSequence(blk), sites, cmaker, ks,
+                   factor)
 
 
 # the IMTs with the periods closest to PERIODS, or all the IMTs if there
@@ -347,7 +376,13 @@ def run_calibration(keys, sgs, sites, cmakers, h5):
 
     :returns: a dictionary key -> AccumDict(rates, weight)
     """
-    args = [(sg, sites, cmakers[grp_id], keys) for grp_id, sg in sgs.items()]
+    limit = FULL_WEIGHT / len(sgs)  # the total weight is bounded
+    args = [(sg, sites, cmakers[grp_id], keys, limit)
+            for grp_id, sg in sgs.items()]
+    if len(args) == 1:
+        # NB: a Starmap knowing that there is a single task would run it, and
+        # all of its subtasks, in the current process, i.e. on a single core
+        args = iter(args)
     return parallel.Starmap(calibrate_group, args, h5=h5).reduce()
 
 

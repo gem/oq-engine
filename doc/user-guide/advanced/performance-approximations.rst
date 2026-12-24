@@ -147,9 +147,10 @@ The calibration works as follows (in engine v3.27, it may change in the future):
 - The engine uses at most 300 sites, one GMPE per source group, the two
   intensity measure types closest to 0.2 s and 1 s, and every other
   intensity level.
-- It samples a random third of the point sources in each group with a
-  fixed seed for reproducibility. If the sample is empty, it uses the
-  first point source in the group.
+- It uses all the point sources if the model is small enough. Otherwise it
+  samples at least half of the point sources in each group, with a fixed
+  seed for reproducibility, and rescales the rates to compensate for the
+  sources not in the sample.
 - The reference uses a ``pointsource_distance`` of 100 km to limit the cost
   for models with large maximum distances.
 - With automatic spacing, the engine tries 45, 30 and 15 km in that order.
