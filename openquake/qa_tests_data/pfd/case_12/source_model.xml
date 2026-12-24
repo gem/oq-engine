@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<nrml xmlns="http://openquake.org/xmlns/nrml/0.5"
+      xmlns:gml="http://www.opengis.net/gml">
+  <sourceModel name="Visini et al. (2025), Figure 13">
+    <sourceGroup name="group 1" tectonicRegion="Active Shallow Crust">
+      <!-- Mw 7 normal fault, 40 km long, dipping 36 degrees to the north;
+           the site is on the hanging wall, 2 km from the trace, opposite
+           its middle -->
+      <characteristicFaultSource id="1" name="principal fault"
+                                 tectonicRegion="Active Shallow Crust">
+        <incrementalMFD binWidth="0.1" minMag="7.0">
+          <occurRates>1.0</occurRates>
+        </incrementalMFD>
+        <rake>-90.0</rake>
+        <surface>
+          <simpleFaultGeometry>
+            <gml:LineString>
+              <gml:posList>
+                16.460 39.633 16.385 39.633 16.320 39.633 16.255 39.633
+                16.190 39.633 16.125 39.633 16.060 39.633 15.995 39.633
+              </gml:posList>
+            </gml:LineString>
+            <dip>36.0</dip>
+            <upperSeismoDepth>0.0</upperSeismoDepth>
+            <lowerSeismoDepth>19.0</lowerSeismoDepth>
+          </simpleFaultGeometry>
+        </surface>
+      </characteristicFaultSource>
+    </sourceGroup>
+  </sourceModel>
+</nrml>
