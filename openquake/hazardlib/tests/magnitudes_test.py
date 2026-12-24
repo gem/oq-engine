@@ -17,12 +17,12 @@
 # along with OpenQuake.  If not, see <http://www.gnu.org/licenses/>.
 
 import unittest
+from unittest import mock
 import numpy
 from openquake.baselib.general import DictArray
 from openquake.hazardlib import valid
 from openquake.hazardlib.contexts import ContextMaker
-from openquake.hazardlib.contexts.magnitudes import (
-    collapse_mags, cubature, get_poes_by_mag)
+from openquake.hazardlib.contexts import magnitudes
 from openquake.hazardlib.geo import Point
 from openquake.hazardlib.geo.nodalplane import NodalPlane
 from openquake.hazardlib.mfd import TruncatedGRMFD
@@ -31,7 +31,7 @@ from openquake.hazardlib.scalerel import WC1994
 from openquake.hazardlib.site import Site, SiteCollection
 from openquake.hazardlib.source.point import (
     PointSource, grid_point_sources)
-from openquake.hazardlib.tom import PoissonTOM
+from openquake.hazardlib.tom import NegativeBinomialTOM, PoissonTOM
 
 
 def make_points(max_mag):
@@ -48,7 +48,7 @@ def make_points(max_mag):
     return points
 
 
-class CollapseMagsTestCase(unittest.TestCase):
+class RoundMagsTestCase(unittest.TestCase):
     def setUp(self):
         self.sites = SiteCollection([
             Site(Point(lon, .3), vs30=vs30, vs30measured=False, z1pt0=50.,
@@ -67,39 +67,52 @@ class CollapseMagsTestCase(unittest.TestCase):
         ctx = self.cmaker.from_srcs(srcs, self.sites)
         return self.cmaker.get_rmap(ctx).array, len(ctx)
 
-    def test_collapse_mags(self):
-        for spacing, max_mag in [(0, 7.), (45., 7.), (45., 6.)]:
-            srcs = grid_point_sources(make_points(max_mag), spacing)
-            exact, n_exact = self.get_rates(srcs)
-            poes = get_poes_by_mag(srcs, self.sites, self.cmaker)
-            collapse_mags(srcs, poes, self.cmaker, tol=.02)
-            for src in srcs:
-                dic = dict(src.get_annual_occurrence_rates())
-                self.assertLess(len(src.mag_rates), len(dic) / 2)
-                self.assertLessEqual(set(src.mag_rates), set(dic))
-                self.assertGreater(min(src.mag_rates.values()), 0)
-            rates, n = self.get_rates(srcs)
-            self.assertLess(n, n_exact / 2)
-            ok = exact > 1E-6
-            err = numpy.abs(rates[ok] / exact[ok] - 1)
-            self.assertLess(err.max(), .06)
-            self.assertLess(numpy.median(err), .01)
+    def check(self, srcs, step):
+        # returns the errors on the rates after rounding the magnitudes
+        exact, n_exact = self.get_rates(srcs)
+        magnitudes.set_mag_rates(srcs, step)
+        rates, n = self.get_rates(srcs)
+        self.assertLess(n, n_exact / 2)
+        ok = exact > 1E-6
+        return rates[ok] / exact[ok] - 1
 
-    def test_few_mags(self):
-        # the sources with few magnitudes are left untouched
-        srcs = make_points(4.3)
-        poes = get_poes_by_mag(srcs, self.sites, self.cmaker)
-        collapse_mags(srcs, poes, self.cmaker, tol=.02)
-        self.assertEqual(poes, {})
+    def test_precision(self):
+        # for point sources and for collapsed point sources
+        for spacing in (0, 45.):
+            for step, median, p95 in [(.3, .01, .04), (.5, .03, .08)]:
+                srcs = grid_point_sources(make_points(7.), spacing)
+                err = numpy.abs(self.check(srcs, step))
+                self.assertLess(numpy.median(err), median)
+                self.assertLess(numpy.percentile(err, 95), p95)
+                for src in srcs:
+                    mags = [m for m, _ in src.get_annual_occurrence_rates()]
+                    self.assertLessEqual(set(src.mag_rates), set(mags))
+
+                # without correcting the rates the hazard is overestimated
+                srcs = grid_point_sources(make_points(7.), spacing)
+                with mock.patch.object(magnitudes, 'RATE_SLOPE', 0):
+                    err0 = self.check(srcs, step)
+                self.assertGreater(err0.mean(), 0)
+                self.assertGreater(numpy.median(err0), 2 * numpy.median(err))
+
+    def test_round_mags(self):
+        pairs = [(4.05 + .1 * i, 10. ** -i) for i in range(28)]
+        self.assertEqual(magnitudes.round_mags(pairs, .1), dict(pairs))
+        for step, n in [(.2, 14), (.3, 10), (.5, 6), (10., 1)]:
+            dic = magnitudes.round_mags(pairs, step)
+            self.assertEqual(len(dic), n)
+            self.assertLessEqual(set(dic), set(dict(pairs)))
+
+    def test_ignored(self):
+        # nothing to round
+        srcs = make_points(4.1)
+        magnitudes.set_mag_rates(srcs, .3)
         self.assertFalse(any(hasattr(src, 'mag_rates') for src in srcs))
 
-    def test_cubature(self):
-        # a polynomial of degree 3 is integrated by few magnitudes
-        x = numpy.linspace(0, 1, 20)
-        poes = numpy.array([1 + c * x ** p for p in (1, 2, 3)
-                            for c in (.1, 1., 10.)])
-        rates = 10. ** -x
-        new = cubature(poes, rates, 1E-6)
-        self.assertLess((new > 0).sum(), 8)
-        self.assertTrue((new >= 0).all())
-        numpy.testing.assert_allclose(poes @ new, poes @ rates, rtol=1E-6)
+        # sources modified by the uncertainties and non-Poissonian
+        srcs = make_points(7.)
+        srcs[0].bysrc_unc = True
+        srcs[1].temporal_occurrence_model = NegativeBinomialTOM(1., 1., 1.)
+        magnitudes.set_mag_rates(srcs, .3)
+        self.assertEqual([hasattr(src, 'mag_rates') for src in srcs],
+                         [False, False, True, True])

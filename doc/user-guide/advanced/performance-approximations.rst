@@ -313,6 +313,29 @@ If the contexts removed by the collapse are less than 10% of the contexts, the e
 For instance, on the ``performance.zip`` archive with ``ps_grid_spacing=30`` and engine version 3.27, the collapse removes
 about 16% of the contexts (from 50,182,457 to 42,110,255, a reduction factor of 1.19).
 
+**********************************************************************
+The magnitude_rounding approximation
+**********************************************************************
+
+The hazard is a smooth function of the magnitude, therefore a point source with many closely spaced magnitudes can be
+approximated with fewer magnitudes. This is an experimental feature, enabled by setting the width of the intervals::
+
+	magnitude_rounding = 0.3
+
+The magnitudes in each interval are replaced with the central one. The rates are corrected by the factor
+``10 ** (0.6 * (mag - central_mag))``, otherwise the hazard would be overestimated. Unlike ``width_of_mfd_bin``, this
+parameter does not change the range of the magnitudes and works for all kinds of MFDs. Unlike ``collapse_precision``,
+it reduces the contexts before building them, so its cost is negligible.
+
+The approximation applies to the Poissonian point sources, including the ones coming from the area and multipoint sources,
+but not to the sources modified by the logic tree. It is disabled if there are at most ``max_sites_disagg`` sites. The
+coefficient 0.6 was determined for truncated Gutenberg-Richter MFDs: with a different kind of MFD you should check the
+precision by comparing with a calculation without rounding.
+
+**********************************************************************
+The precision of the gridding
+**********************************************************************
+
 The precision of the ``ps_grid_spacing`` approximation depends on the engine release, and it has improved
 substantially in engine 3.27 compared with the past. As an example, consider the Lisbon site of the EUR model
 (``ps_grid_spacing=50`` and ``pointsource_distance=50``) compared with the reference without gridding
