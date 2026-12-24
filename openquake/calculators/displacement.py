@@ -38,15 +38,17 @@ full realization ordinal (``trt_rlzs = [[r] for r in range(R)]``), since
 the varying dimension is the extra (PFD) realization, not a GSIM one.
 ``hcurves-rlzs`` is stored only when ``R == 1`` or ``individual_rlzs``.
 """
+import itertools
 import logging
 import operator
 import time
+from xml.etree import ElementTree
 import numpy
 import pandas
 
 from openquake.baselib import parallel, hdf5
 from openquake.baselib.general import humansize, block_splitter
-from openquake.hazardlib import valid, source_reader
+from openquake.hazardlib import valid, source_reader, InvalidFile, get_smlt
 from openquake.hazardlib.calc.displacement import (
     calc_rates, get_lower_depth, explicit_ruptures, DEFAULT_RED_CFG,
     FLOATING_CODES, SurfaceRuptures)
@@ -55,7 +57,8 @@ from openquake.hazardlib.codes import NON_PARAMETRIC
 from openquake.hazardlib.map_array import (
     MapArray, compute_hazard_maps, rates_dt)
 from openquake.hazardlib.pfd_lt import (
-    CALC_R_SIGMA_SLOT, R_SIGMA_KM_KEY, PFD_SLOTS_BY_UTYPE)
+    CALC_R_SIGMA_SLOT, R_SIGMA_KM_KEY, PFD_SLOTS_BY_UTYPE, logical_id,
+    source_basename)
 from openquake.pfd.adapter import PFDModelAdapter, style_from_rake
 from openquake.pfd.registry import get_available
 from openquake.pfd.visini import VisiniSecondaryCalculator
@@ -194,6 +197,52 @@ def set_pfd_methods(cmakers, methods):
             cmaker.defaultdict[name] = F64(0.)
 
 
+def source_ids(fnames):
+    """
+    :param fnames: paths of source model files
+    :returns: the IDs of their sources as the logic trees see them (see
+        :func:`openquake.hazardlib.pfd_lt.logical_id`), read from the source
+        elements, whatever the order of their attributes, and not from the
+        comments
+    """
+    ids = set()
+    for fname in fnames:
+        for _event, elem in ElementTree.iterparse(fname):
+            if elem.tag.endswith('Source') and 'id' in elem.attrib:
+                ids.add(logical_id(elem.attrib['id']))
+    return ids
+
+
+def check_apply_to_sources(pfd_lt, source_model_lt, oq):
+    """
+    Check that the applyToSources filters of the PFD logic tree name sources
+    of the source models, as the source model logic tree requires for its
+    own filters
+    """
+    filters = [src_id for bset in pfd_lt.branchsets
+               for src_id in bset.filters.get('applyToSources') or ()]
+    if not filters:
+        return
+    if oq.source_id:
+        # the source model logic tree has been reduced to the selected
+        # sources, while the filters can name the others
+        source_model_lt = get_smlt(vars(oq))
+    info = getattr(source_model_lt, 'info', None)
+    known = source_ids(info.smpaths) if info else set()
+    if not known:  # no information on the sources
+        return
+    for src_id in filters:
+        if src_id in known:
+            continue
+        msg = ('%s: applyToSources="%s": there is no such source in the '
+               'source models' % (pfd_lt.filename, src_id))
+        if logical_id(src_id) in known:
+            msg += ('; by the colon convention "%s" is a fragment of the '
+                    'source "%s", which the logic trees refer to' % (
+                        src_id, logical_id(src_id)))
+        raise InvalidFile(msg)
+
+
 def _mags(mags):
     # compact magnitude list for the log, i.e. "5.05, 5.15, ... (12 values)"
     mags = sorted(mags)
@@ -247,13 +296,20 @@ def _surface_ctxs(src, cmaker, sitecol, tolerance):
     return out
 
 
-def displacement(srcs, cmaker, sitecol, pfd_lt, rlzs, monitor):
+def displacement(srcs, cmaker, sitecol, pfd_lt, rlzs_by_ts, bset_values,
+                 monitor):
     """
     Compute the displacement rates of a block of sources for the active
     realizations of the source group.
 
-    :param rlzs: the :class:`~openquake.hazardlib.logictree.LtRealization`
-        objects active for the group
+    :param srcs: a block of sources of the same group, built *without*
+        the uncertainties of the source model logic tree
+    :param rlzs_by_ts: a dictionary trt_smrs -> list of
+        :class:`~openquake.hazardlib.logictree.LtRealization` objects, one
+        entry per set of realizations with the same uncertainties
+    :param bset_values: the uncertainties to apply to the sources, as
+        returned by :func:`~openquake.hazardlib.source_reader.
+        prepare_bset_values`
     :returns: ``(rmap, src_rates)`` where ``rmap`` is a rates
         :class:`~openquake.hazardlib.map_array.MapArray` with ``gids`` set
         to the realization ordinals, and ``src_rates`` maps source
@@ -267,7 +323,9 @@ def displacement(srcs, cmaker, sitecol, pfd_lt, rlzs, monitor):
     imls = [cmaker.imtls[imt] for imt in imts]
     M, L1 = len(imts), cmaker.imtls.size // len(imts)
     L = M * L1
-    gids = U32([rlz.ordinal for rlz in rlzs])
+    gids = U32(sorted({rlz.ordinal for rlzs in rlzs_by_ts.values()
+                       for rlz in rlzs}))
+    col = {gid: k for k, gid in enumerate(gids)}
     rmap = MapArray(sitecol.sids, L, len(gids), rates=True).fill(0.)
     rmap.gids = gids
     src_rates = {}
@@ -275,36 +333,49 @@ def displacement(srcs, cmaker, sitecol, pfd_lt, rlzs, monitor):
         'src_id', 'grp_id', 'nctxs', 'nrupts', 'weight', 'ctimes', 'taskno')}
     task_no = getattr(monitor, 'task_no', 0)
     tolerance = oq.surface_rupture_depth_tolerance_km
-    for src in srcs:
-        t0 = time.time()
-        basename = valid.basename(src)
-        style = style_from_rake(getattr(src, 'rake', 0.0))
-        ctxs = _surface_ctxs(src, cmaker, sitecol, tolerance)
-        if ctxs:
-            src_rate = src_rates.setdefault(
-                basename, numpy.zeros((N, M, L1), F64))
-            for k, rlz in enumerate(rlzs):
+    # the uncertainties of the source model logic tree (MFD, geometry...)
+    # are applied here, one set of realizations at a time
+    for trt_smrs, grp in source_reader.modified_groups(srcs, bset_values):
+        for src in grp:
+            t0 = time.time()
+            ctxs = _surface_ctxs(src, cmaker, sitecol, tolerance)
+            # the faulting style of each rupture, from its own rake (the
+            # ruptures of a multi-fault source have different rakes)
+            by_style = {}
+            for ctx in ctxs:
+                by_style.setdefault(
+                    style_from_rake(ctx.rake[0]), []).append(ctx)
+            if ctxs:
+                # the key of mean_rates_by_src, as in csm.get_basenames()
+                src_rate = src_rates.setdefault(
+                    source_basename(src.source_id),
+                    numpy.zeros((N, M, L1), F64))
+            for rlz, (style, sctxs) in itertools.product(
+                    rlzs_by_ts[trt_smrs], by_style.items()):
+                # applyToSources refers to the source as the logic trees
+                # see it (pfd_lt.logical_id)
                 selections = pfd_lt.selections_for(
-                    rlz.extra_rlz.lt_path, basename, style)
+                    rlz.extra_rlz.lt_path, src.source_id, style)
                 adapters, r_sigma = get_adapters(
                     selections, oq.r_sigma_km, oq.near_far_threshold_km)
                 for m, levels in enumerate(imls):
                     rate, _principal, _distributed = calc_rates(
-                        ctxs, N, adapters, levels, oq.r_threshold_km,
+                        sctxs, N, adapters, levels, oq.r_threshold_km,
                         r_sigma, DEFAULT_RED_CFG)
                     # as in the classical calculator the _rates table
                     # holds the rates over the investigation time, so
                     # that the curves are probabilities of exceedance
                     # in that time; mean_rates_by_src stays annual
+                    k = col[rlz.ordinal]
                     rmap.array[:, m*L1:(m+1)*L1, k] += rate * itime
                     src_rate[:, m, :] += rlz.weight[-1] * rate
-        source_data['src_id'].append(basename)
-        source_data['grp_id'].append(src.grp_id)
-        source_data['nctxs'].append(sum(len(ctx) for ctx in ctxs))
-        source_data['nrupts'].append(src.num_ruptures)
-        source_data['weight'].append(src.weight)
-        source_data['ctimes'].append(time.time() - t0)
-        source_data['taskno'].append(task_no)
+            source_data['src_id'].append(valid.basename(src))
+            source_data['grp_id'].append(src.grp_id)
+            source_data['nctxs'].append(sum(len(ctx) for ctx in ctxs))
+            source_data['nrupts'].append(src.num_ruptures)
+            source_data['weight'].append(src.weight)
+            source_data['ctimes'].append(time.time() - t0)
+            source_data['taskno'].append(task_no)
     return rmap, src_rates, source_data
 
 
@@ -340,6 +411,7 @@ class DisplacementCalculator(base.HazardCalculator):
         self.csm.set_msparams()
         rlzs = self.full_lt.get_realizations()
         pfd_lt = self.full_lt.extra_lt
+        check_apply_to_sources(pfd_lt, self.full_lt.source_model_lt, oq)
         cmakers = self.csm.get_cmakers()
         # only the reference-line methods the PFD models actually declare
         set_pfd_methods(cmakers, pfd_methods(pfd_lt))
@@ -354,17 +426,28 @@ class DisplacementCalculator(base.HazardCalculator):
             '_rates', [(n, rates_dt[n]) for n in rates_dt.names], GZIP)
         self.datastore.create_dset('_rates/slice_by_idx', slice_dt)
         allargs = []
-        for grp_id, src_group in enumerate(self.csm.src_groups):
-            cmaker = cmakers[grp_id]
-            active = next(iter(cmaker.gsims.values()))
-            grp_rlzs = [rlzs[r] for r in active]
+        # cmakers holds one ContextMaker per *unique* trt_smrs: map each
+        # group through cmakers.inverse, as ContextMakerSequence.enumerate
+        # does, not by position
+        for (grp_id, cmaker), src_group in zip(
+                cmakers.enumerate(), self.csm.src_groups):
             sources = list(src_group)
             maxw = sum(s.weight for s in sources) / (
                 oq.concurrent_tasks or 1)
             for block in block_splitter(
                     sources, maxw, get_weight, sort=True):
+                # one entry per set of realizations sharing the same
+                # uncertainties, with the realizations of the set
+                rlzs_by_ts = {}
+                for src in block:
+                    for trt_smrs in src.get_ts_sets():
+                        if trt_smrs not in rlzs_by_ts:
+                            [active] = self.full_lt.get_rlzs_by_gsim(
+                                trt_smrs).values()
+                            rlzs_by_ts[trt_smrs] = [rlzs[r] for r in active]
                 allargs.append((
-                    block, cmaker, self.sitecol, pfd_lt, grp_rlzs))
+                    block, cmaker, self.sitecol, pfd_lt, rlzs_by_ts,
+                    source_reader.prepare_bset_values(self.full_lt, block)))
         logging.info('Sending {:_d} tasks'.format(len(allargs)))
         # Multifault workers read sections while the parent writes _rates.
         self.datastore.swmr_on()

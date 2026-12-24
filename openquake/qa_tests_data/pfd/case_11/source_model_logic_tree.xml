@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<nrml xmlns:gml="http://www.opengis.net/gml"
+      xmlns="http://openquake.org/xmlns/nrml/0.4">
+  <logicTree logicTreeID="lt_sm_pfd_case_11">
+    <!-- source "3" with two MFDs whose rates are in the ratio 2:1, in the
+         form written by "oq check_input" with its optimize option -->
+    <logicTreeBranchSet uncertaintyType="sourceModel" branchSetID="bs_sm">
+      <logicTreeBranch branchID="b_base">
+        <uncertaintyModel>source_model.xml</uncertaintyModel>
+        <uncertaintyWeight>1.0</uncertaintyWeight>
+      </logicTreeBranch>
+    </logicTreeBranchSet>
+    <logicTreeBranchSet uncertaintyType="abMaxMagAbsolute"
+                        branchSetID="bs_mfd" applyToSources="3">
+      <logicTreeBranch branchID="b_a">
+        <uncertaintyModel>4.2 0.9 7.5</uncertaintyModel>
+        <uncertaintyWeight>0.75</uncertaintyWeight>
+      </logicTreeBranch>
+      <logicTreeBranch branchID="b_b">
+        <uncertaintyModel>4.50103 0.9 7.5</uncertaintyModel>
+        <uncertaintyWeight>0.25</uncertaintyWeight>
+      </logicTreeBranch>
+    </logicTreeBranchSet>
+  </logicTree>
+</nrml>
