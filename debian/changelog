@@ -1,6 +1,10 @@
   [Michele Simionato]
   * Computed the PoEs 3-5 times faster for the GMPEs with a variable sigma and
     in a single pass for NSHMP2014 and for the sigma mixture models
+  * Computed the mean and standard deviations up to 2 times faster in large
+    calculations, by passing to the GMPEs contexts with contiguous fields
+  * Added an experimental parameter `ps_grid_levels` to use finer grids for
+    the sites close to the gridded point sources
 
   [Christopher Brooks]
   * Added closest-rupture-point ray origin as an alternative to the

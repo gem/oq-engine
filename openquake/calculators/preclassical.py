@@ -288,7 +288,8 @@ def preclassical(sources, sf, cmaker, secparams, num_tasks, monitor=None):
                 srcs.extend(split_source(src))
             else:
                 srcs.append(src)
-        srcs = grid_point_sources(srcs, cmaker.ps_grid_spacing)
+        srcs = grid_point_sources(srcs, cmaker.ps_grid_spacing,
+                                  by_depth=cmaker.ps_grid_levels > 0)
         # the contexts of the gridded point sources are counted in
         # classical, together with an estimate of the contexts without
         # gridding, to log the reduction (see contexts.point._count_nogrid)

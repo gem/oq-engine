@@ -62,6 +62,81 @@ def zero_weight(gsim, imts, L1, out):
                 out[:, m * L1:(m + 1) * L1] = 0
 
 
+class ColumnarContext(numpy.recarray):
+    """
+    A context array giving contiguous copies of its fields, which are built
+    the first time a field is read. The fields of a structured array are
+    interleaved, so reading them is slow: on the NGAWest2 GMPEs, which read
+    many fields several times, this gives a 1.8x speedup.
+
+    The GMPEs must not modify the fields in place, but they can replace them.
+    The arrays derived from the context (slices, copies, etc) do not have
+    the contiguous copies, i.e. they behave as regular record arrays.
+
+    >>> dt = [('mag', F64), ('rrup', F64)]
+    >>> ctx = numpy.array([(6., 10.), (7., 20.)], dt)
+    >>> cctx = ColumnarContext.new(ctx)
+    >>> cctx.rrup is cctx['rrup'], cctx.rrup.strides
+    (True, (8,))
+    >>> cctx[cctx.mag > 6.].rrup
+    array([20.])
+    """
+    @classmethod
+    def new(cls, ctx):
+        """
+        :param ctx: a structured array
+        :returns: a view of it as a ColumnarContext, or the context itself
+            if it is already a ColumnarContext or if it has additional
+            attributes (see can15.utils.add_distances_east)
+        """
+        if getattr(ctx, '__dict__', None):
+            return ctx
+        self = ctx.view(cls)
+        # NB: the derived arrays have an empty __dict__, i.e. no _columns
+        self.__dict__['_columns'] = {}
+        return self
+
+    def _get(self, name):
+        dic = object.__getattribute__(self, '__dict__')
+        if '_columns' not in dic or name not in self.dtype.names:
+            return
+        column = dic['_columns'].get(name)
+        if column is None:
+            column = numpy.ndarray.__getitem__(self, name)
+            column = numpy.array(column.view(numpy.ndarray), order='C')
+            dic['_columns'][name] = column
+        return column
+
+    def __getattribute__(self, name):
+        if name[0] != '_' and name != 'dtype':
+            dic = object.__getattribute__(self, '__dict__')
+            column = dic.get('_columns', dic).get(name)  # fast lane
+            if column is None:
+                column = self._get(name)
+            if column is not None:
+                return column
+        return super().__getattribute__(name)
+
+    def __getitem__(self, idx):
+        if isinstance(idx, str):
+            column = self._get(idx)
+            if column is not None:
+                return column
+        return super().__getitem__(idx)
+
+    def __setattr__(self, name, value):
+        self.__dict__.get('_columns', {}).pop(name, None)
+        super().__setattr__(name, value)
+
+    def __setitem__(self, idx, value):
+        columns = self.__dict__.get('_columns', {})
+        if isinstance(idx, str):
+            columns.pop(idx, None)
+        else:
+            columns.clear()
+        super().__setitem__(idx, value)
+
+
 class GsimComputer:
     """Evaluate prepared context arrays for a given set of IMTs."""
 
@@ -72,6 +147,7 @@ class GsimComputer:
 
     def get_mean_stds(self, recarrays, gsims):
         """Return mean, sigma, tau and phi in GSIM, IMT and row order."""
+        recarrays = [ColumnarContext.new(ctx) for ctx in recarrays]
         N = sum(len(ctx) for ctx in recarrays)
         M = len(self.imts)
         G = len(gsims)
@@ -205,6 +281,11 @@ def gen_chunk_poes(cmaker, ctx):
         # the tables of the PoE curves are built once per chunk
         tabs = truncnorm.build_tabs(mean_stdt, ll, cmaker.phi_b, regular)
         tmax = truncnorm.get_tmax(cmaker.phi_b)
+        # the adjustment for NSHMP2014 is computed once per chunk, since
+        # reading the fields of the contexts for each slice is slow
+        adj = None
+        if any(hasattr(gsim, 'weights_signs') for gsim in cmaker.gsims):
+            adj = nga_west2_epistemic_adjustment(ctx['mag'], ctx['rrup'])
     for slc in gen_slices(0, n, SLICE_ROWS):
         with cmaker.poe_mon:
             ns = slc.stop - slc.start
@@ -219,7 +300,7 @@ def gen_chunk_poes(cmaker, ctx):
                 if cmaker.oq.af:  # amplification method
                     buf[g] = get_poes_site(ms, cmaker, ctx[slc])
                 else:  # special cases
-                    set_poes(gsim, ms, cmaker, ctx, buf[g], slc)
+                    set_poes(gsim, ms, cmaker, ctx, buf[g], slc, adj)
             # poes of shape (n, L, G), as the consumers need; a view,
             # since a contiguous copy costs more than the strided access
             poes = buf.transpose(1, 2, 0)
@@ -251,7 +332,8 @@ def gen_poes(cmaker, ctx, dtype=F64):
                 poes = poes.astype(F64, order='C')
             yield poes, mea, sig, tau, ctxt[slc]
 
-def set_poes(gsim, mean_std, cmaker, ctx, out, slc):
+
+def set_poes(gsim, mean_std, cmaker, ctx, out, slc, adj=None):
     """
     Calculate and return probabilities of exceedance (PoEs) of one or more
     intensity measure levels (IMLs) of one intensity measure type (IMT)
@@ -265,11 +347,13 @@ def set_poes(gsim, mean_std, cmaker, ctx, out, slc):
     :param cmaker:
         The ContextMaker supplying the intensity levels and truncation
     :param ctx:
-        A context array used by NSHMP2014 and AvgPoeGMPE
+        A context array used by AvgPoeGMPE
     :param out:
         An array of PoEs of shape (N, L) to be filled
     :param slc:
         The slice of context rows matching mean_std and out
+    :param adj:
+        The epistemic adjustments of all the rows of ctx (NSHMP2014 only)
     :raises ValueError:
         If truncation level is not ``None`` and neither non-negative
         float number, and if ``imts`` dictionary contain wrong or
@@ -279,12 +363,10 @@ def set_poes(gsim, mean_std, cmaker, ctx, out, slc):
     phi_b = cmaker.phi_b
     _M, L1 = loglevels.shape
     if hasattr(gsim, 'weights_signs'):  # for nshmp_2014, case_72
-        ctxt = ctx[slc]
-        adj = nga_west2_epistemic_adjustment(ctxt['mag'], ctxt['rrup'])
         weights, signs = zip(*gsim.weights_signs)
         truncnorm.get_mixture_poes(
             mean_std, loglevels, phi_b, weights,
-            shifts=numpy.outer(signs, adj), out=out)
+            shifts=numpy.outer(signs, adj[slc]), out=out)
     elif hasattr(gsim, 'mixture_model'):
         truncnorm.get_mixture_poes(
             mean_std, loglevels, phi_b, gsim.mixture_model["weights"],

@@ -22,11 +22,16 @@ import numpy
 
 from openquake.baselib.general import RecordBuilder
 from .collapse import collapse_ctx, UNCLIPPED_DISTANCE_COLS
+from .magnitudes import set_mag_rates
 from openquake.hazardlib.geo.mesh import Mesh
 from openquake.hazardlib.geo.surface.planar import (
     project, project_back, get_distances_planar)
 from openquake.hazardlib.tom import NegativeBinomialTOM
 
+# with ps_grid_levels, the mean ruptures with a radius larger than this value
+# in km (about magnitude 6.5) are replaced with a rupture for each nodal plane,
+# since their distances depend on the strike even for the far sites
+PLANES_RADIUS = 12.
 PSD_EXACT = 1000  # km, pointsource_distance considered exact (see autogrid)
 
 # REQUIRES_DISTANCES names that mean "give me closest-point coordinates";
@@ -131,8 +136,12 @@ def _sextets_multi(cmaker, src, magdist, ks, sites, cd, psdists, radii):
     # building them upfront was taking 1/3 of the total runtime)
     planardict = None
     kept = getattr(src, 'mag_rates', None)  # see set_mag_rates
-    means = src.get_planar(iruptures=True, mags=kept)
     allmags = list(magdist)  # the radii refer to all the magnitudes
+    planes_mag = numpy.inf
+    if cmaker.ps_grid_levels:
+        planes_mag = min([mag for mag, radius in zip(allmags, radii)
+                          if radius > PLANES_RADIUS], default=numpy.inf)
+    means = src.get_planar(iruptures=True, mags=kept, planes_mag=planes_mag)
     if kept:
         last = max(mag for mag in allmags if magdist[mag] > 0)
         maxpsdist = numpy.array([
@@ -255,6 +264,41 @@ def _get_ctx_planar(cmaker, builder, mag, mrate, magi, planar, sites,
     return zeroctx.flatten()  # shape N*U
 
 
+# Used when ps_grid_levels is set. The sites are split by distance: the far
+# ones use the mean ruptures of the gridded source, as usual, while the close
+# ones use a grid with half of the spacing, and then half of the
+# pointsource distance, so that the ratio between the size of the cells and
+# the distance is the same; this is repeated for the given number of levels,
+# and only the sites which are close at the last level use all the
+# ruptures. Yields triples (source, sites, pointsource distance), being the
+# distance 0 or infinite, i.e. there are only far sites or only close sites.
+# NB: contrarily to _sextets_multi, the switching distance is the one of the
+# largest magnitude even without rounding the magnitudes
+def _split_sites(src, sites, cmaker, psdist, levels):
+    magdist = {mag: cmaker.maximum_distance(mag)
+               for mag, _rate in src.get_annual_occurrence_rates()}
+    allmags = list(magdist)
+    last = max([mag for mag in allmags if magdist[mag] > 0], default=None)
+    if last is None:  # the source is irrelevant
+        return
+    dist = src.get_psdist(allmags.index(last), last, psdist, magdist)
+    close = sites.get_cdist(src.location) <= dist
+    far = sites.filter(~close)
+    if far is not None:
+        yield src, far, -numpy.inf
+    close = sites.filter(close)
+    if close is None:
+        return
+    elif levels == 0 or src.code != b'p':
+        yield src, close, numpy.inf
+        return
+    for sub in src.split_cell():
+        sub.id = src.id
+        if hasattr(src, 'mag_rates'):
+            set_mag_rates([sub], cmaker.magnitude_rounding)
+        yield from _split_sites(sub, close, cmaker, psdist / 2, levels - 1)
+
+
 def genctxs_Pp(src, sitecol, cmaker, prec=0, psdists=()):
     """
     Context generator for point sources and collapsed point sources;
@@ -263,7 +307,20 @@ def genctxs_Pp(src, sitecol, cmaker, prec=0, psdists=()):
     distances `psdists` (sorted, by default the one of the cmaker)
     for which the context array is valid
     """
-    psdists = psdists or [cmaker.pointsource_distance]
+    if (cmaker.ps_grid_levels and src.code == b'p' and not psdists and
+            not cmaker.fewsites and not src.bysrc_unc):
+        with cmaker.ir_mon:
+            triples = list(_split_sites(
+                src, sitecol, cmaker, cmaker.pointsource_distance,
+                cmaker.ps_grid_levels))
+        for sub, sites, psdist in triples:
+            yield from _genctxs(sub, sites, cmaker, prec, [psdist])
+    else:
+        yield from _genctxs(src, sitecol, cmaker, prec,
+                            psdists or [cmaker.pointsource_distance])
+
+
+def _genctxs(src, sitecol, cmaker, prec, psdists):
     dd = cmaker.defaultdict.copy()
     tom = getattr(src, 'temporal_occurrence_model', None)
 

@@ -778,6 +778,18 @@ postrisk_args:
 prefer_global_site_params:
   INTERNAL. Automatically set by the engine.
 
+ps_grid_levels:
+  Used in classical calculations with *ps_grid_spacing* and more than
+  *max_sites_disagg* sites. If it is N > 0, the sites within the
+  *pointsource_distance* from a gridded source use a grid with half of the
+  spacing, with half of the pointsource_distance, and so on for N times; only
+  the sites close to the smallest cells use all the ruptures. Moreover,
+  sources with different depths are not collapsed together and all the nodal
+  planes are used for the large ruptures. It is not considered in the
+  calibration of the *ps_grid_spacing*.
+  Example: *ps_grid_levels = 2*.
+  Default: 0, meaning a single grid
+
 ps_grid_spacing:
   Used in classical calculations to grid the point sources. If the
   *pointsource_distance* is not set, it is calibrated by comparing the
@@ -1330,6 +1342,7 @@ class OqParam(valid.ParamSet):
     lrem_steps_per_interval = valid.Param(valid.positiveint, 0)
     steps_per_interval = valid.Param(valid.positiveint, 1)
     magnitude_rounding = valid.Param(valid.positivefloat, 0)
+    ps_grid_levels = valid.Param(valid.positiveint, 0)
     master_seed = valid.Param(valid.positiveint, 123456789)
     maximum_rupture_depth = valid.Param(valid.floatdict, {})  # km
     maximum_distance = valid.Param(valid.IntegrationDistance.new)  # km

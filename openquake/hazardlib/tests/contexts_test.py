@@ -17,6 +17,7 @@
 # along with OpenQuake.  If not, see <http://www.gnu.org/licenses/>.
 
 import os
+import copy
 import unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -43,7 +44,8 @@ from openquake.hazardlib.geo.surface.multi import build_secparams
 from openquake.hazardlib.site import Site, SiteCollection
 from openquake.hazardlib.source import PointSource, AreaSource
 from openquake.hazardlib.source.point import grid_point_sources
-from openquake.hazardlib.calc.filters import get_distances, split_source
+from openquake.hazardlib.calc.filters import (
+    IntegrationDistance, get_distances, split_source)
 from openquake.hazardlib.mfd import ArbitraryMFD, TruncatedGRMFD
 from openquake.hazardlib.scalerel import WC1994, PointMSR
 from openquake.hazardlib.geo.nodalplane import NodalPlane
@@ -811,6 +813,100 @@ def _sorted_rows(ctx):
     fields = ['sids', 'mag', 'rrup', 'rjb', 'occurrence_rate']
     idx = numpy.lexsort([ctx[f] for f in reversed(fields)])
     return [ctx[f][idx] for f in fields]
+
+
+class ColumnarContextTestCase(unittest.TestCase):
+    def test(self):
+        dt = [('mag', float), ('sids', numpy.uint32), ('rrup', float)]
+        ctx = numpy.zeros(5, dt).view(numpy.recarray)
+        ctx.mag = 6.
+        ctx.rrup = numpy.arange(5.) * 10
+        cctx = computer.ColumnarContext.new(ctx)
+        self.assertIs(computer.ColumnarContext.new(cctx), cctx)
+        self.assertIs(cctx.rrup, cctx['rrup'])
+        self.assertTrue(cctx.rrup.flags.c_contiguous)
+        aac(cctx.rrup, ctx.rrup)
+        self.assertEqual(cctx.dtype, ctx.dtype)
+        self.assertEqual(len(cctx), 5)
+
+        # derived arrays are regular arrays
+        far = cctx[cctx.rrup > 20]
+        aac(far.rrup, [30., 40.])
+        far.rrup[:] = 1.  # changed in place
+        aac(far.rrup, 1.)
+        aac(cctx.rrup, ctx.rrup)
+
+        # replacing a field in a copy does not change the original
+        new = copy.copy(cctx)
+        new.rrup = cctx.rrup + 1
+        new.repi = cctx.rrup + 2  # additional attribute
+        aac(new.rrup, ctx.rrup + 1)
+        aac(cctx.rrup, ctx.rrup)
+        self.assertIs(computer.ColumnarContext.new(new), new)
+
+        # replacing a field after reading it
+        cctx.mag
+        cctx.mag = 7.
+        aac(cctx.mag, 7.)
+        cctx['mag'] = 8.
+        aac(cctx['mag'], 8.)
+        cctx[0] = (5., 0, 1.)
+        aac(cctx.mag, [5., 8., 8., 8., 8.])
+        aac(cctx[['mag', 'rrup']][0].tolist(), (5., 1.))
+
+
+class PsGridLevelsTestCase(unittest.TestCase):
+    def test(self):
+        # 144 points at two different depths, with two vertical planes, and
+        # sites inside, near and far from the grid
+        npd = PMF([(.5, NodalPlane(0., 90., 0.)),
+                   (.5, NodalPlane(90., 90., 0.))])
+        points = []
+        for dep in (10., 60.):
+            for lon in numpy.arange(12) * .1:
+                for lat in numpy.arange(6) * .1:
+                    src = PointSource(
+                        str(len(points)), '', '*',
+                        TruncatedGRMFD(5., 7.5, .5, 3., 1.), 2., WC1994(),
+                        1.5, tom, dep - 10., dep + 10., Point(lon, lat),
+                        npd, PMF([(1., dep)]))
+                    src.grp_id = 0
+                    points.append(src)
+        sites = SiteCollection([
+            Site(Point(lon, .22), vs30=760., vs30measured=False, z1pt0=50.,
+                 z2pt5=1.) for lon in numpy.arange(-1., 3.5, .1)])
+
+        def calc(srcs, psd, levels):
+            cmaker = contexts.ContextMaker(
+                '*', [valid.gsim('BooreAtkinson2008')],
+                dict(imtls=DictArray({'PGA': numpy.logspace(-2, 0, 10)}),
+                     maximum_distance=IntegrationDistance.new('1000'),
+                     investigation_time=1., max_sites_disagg=1,
+                     ps_grid_levels=levels,
+                     pointsource_distance={'default': psd}))
+            ctx = cmaker.from_srcs(srcs, sites)
+            return cmaker.get_rmap(ctx).array[:, :, 0], ctx
+
+        exact, ctx = calc(points, 1000., 0)
+        tot = ctx.occurrence_rate.sum()
+        srcs = grid_point_sources(points, 40., by_depth=True)
+        for src in srcs:
+            deps = {ps.location.z for ps in src.pointsources} if (
+                src.code == b'p') else {src.location.z}
+            self.assertEqual(len(deps), 1)
+        n, err = [], []
+        for levels in (0, 1, 2):
+            rates, ctx = calc(srcs, 80., levels)
+            n.append(len(ctx))
+            # all the (rupture, site) pairs are still there
+            aac(ctx.occurrence_rate.sum(), tot, rtol=1E-6)
+            ok = exact > 1E-4  # return periods below 10,000 years
+            err.append(numpy.abs(rates[ok] / exact[ok] - 1).max())
+        # there are less contexts and the precision is nearly the same
+        self.assertLess(n[1], n[0] / 1.2)
+        self.assertLess(n[2], n[1])
+        self.assertLess(max(err), .13)
+        self.assertLess(max(err), err[0] * 1.2)
 
 
 class FromSrcsPsdistsTestCase(unittest.TestCase):
