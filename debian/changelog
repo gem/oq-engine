@@ -10,6 +10,9 @@
     GridAdjustedGMPE via a new `clon_clat_cdep` distance variant.
 
   [Michele Simionato]
+  * Fixed `oq compare uhs` saying "There are no differences" without comparing
+    any site for short investigation times, and determining the high hazard
+    sites from the first two calculations only
   * Classical calculations: "updating pnes" is ~2.5x faster for parametric
     ruptures, thanks to a vectorized kernel and to the contexts being sorted
     by magnitude and site

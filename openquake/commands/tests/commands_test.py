@@ -45,6 +45,8 @@ from openquake.engine.engine import create_jobs, run_jobs
 from openquake.engine.workflow import run_workflow, read_many
 from openquake.commands.tests.data import to_reduce
 from openquake.calculators.views import view
+from openquake.baselib.general import DictArray
+from openquake.calculators.extract import extract_high_sites
 from openquake.qa_tests_data import mosaic, mosaic_for_ses
 from openquake.qa_tests_data.event_based_damage import case_15
 from openquake.qa_tests_data.logictree import case_09, case_13, case_56
@@ -600,6 +602,69 @@ class ZipTestCase(unittest.TestCase):
         shutil.rmtree(dtemp)
 
 
+class FakeExtractor(object):
+    # extractor for a calculation with 3 sites, 1 IMT and 1 PoE
+    oqparam = mock.Mock(imtls=DictArray({'PGA': [.1, .2]}), poes=[.002])
+    oqparam.imt_periods.return_value = ['PGA']
+    hmap = {1: [.1, .2, .3], 2: [.1, .2, .3], 3: [.1, .2, .4]}
+    high = {1: [0, 1, 1], 2: [1, 1, 1], 3: [0, 1, 1], 4: [0, 0, 0]}
+
+    def __init__(self, calc_id):
+        self.calc_id = calc_id
+
+    def get(self, what):
+        if what == 'sitecol':
+            return numpy.array([(0,), (1,), (2,)], [('sids', int)])
+        elif what == 'high_sites':
+            return mock.Mock(array=numpy.array(self.high[self.calc_id], bool))
+        hmap = self.hmap.get(self.calc_id, self.hmap[1])
+        return mock.Mock(mean=numpy.array(hmap).reshape(3, 1, 1))
+
+    def close(self):
+        pass
+
+
+@mock.patch('openquake.commands.compare.Extractor', FakeExtractor)
+class CompareUHSTestCase(unittest.TestCase):
+    def compare(self, calc_ids):
+        with Print.patch() as p:
+            sap.runline(f'openquake.commands compare uhs {calc_ids}')
+        return str(p)
+
+    def test_two(self):
+        out = self.compare('1 2')
+        self.assertIn('Comparing 2 high hazard sites out of 3', out)
+        self.assertIn('There are no differences', out)
+
+    def test_three(self):
+        # the third calculation is considered too
+        out = self.compare('1 2 3')
+        self.assertIn('Comparing 2 high hazard sites out of 3', out)
+        self.assertNotIn('There are no differences', out)
+
+        # there are no high hazard sites in the last one
+        with self.assertRaises(SystemExit):
+            self.compare('1 2 4')
+
+    def test_no_high_sites(self):
+        # there was a wrong message "There are no differences"
+        with self.assertRaises(SystemExit) as ctx:
+            self.compare('1 4')
+        self.assertIn('no high hazard sites among the 3', str(ctx.exception))
+
+    def test_threshold(self):
+        # rescaled with the investigation time, .04 in 50 years
+        for time, poe in [(50, .04), (1, .000816)]:
+            dstore = mock.MagicMock()
+            dstore.__getitem__.return_value.investigation_time = time
+            # array of shape NSML1 with M=2
+            dstore.sel.return_value = numpy.array(
+                [[poe * 1.01, poe * 1.01], [poe * 1.01, poe * .99]]
+            ).reshape(2, 1, 2, 1, 1)
+            high = extract_high_sites(dstore, 'high_sites')
+            self.assertEqual(list(high), [True, False])
+
+
 class EngineRunJobTestCase(unittest.TestCase):
     def test_multi_run(self):
         job_ini = os.path.join(os.path.dirname(case_4.__file__), 'job.ini')
@@ -637,7 +702,10 @@ class EngineRunJobTestCase(unittest.TestCase):
         with Print.patch() as p:
             sap.runline(f'openquake.commands compare uhs {newer} {older}')
         print(p)
-        self.assertIn('There are no differences', str(p))
+        # with such a coarse grid the PGA changes from 0.2055 to 0.2252
+        self.assertIn('Comparing 1 high hazard sites out of 1', str(p))
+        self.assertIn('| 0.2055 |', str(p))
+        self.assertIn('| 0.2252 |', str(p))
 
         # test compare oqparam
         with Print.patch() as p:
