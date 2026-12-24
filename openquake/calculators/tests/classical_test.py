@@ -775,6 +775,9 @@ class ClassicalTestCase(CalculatorTestCase):
         self.assertEqual(len(calib), 8)
         self.assertNotIn('source_info', self.calc.datastore)
 
+    # NB: calibrate_group must run in the current process, since the mock of
+    # random_filter does not see the calls performed in the workers
+    @mock.patch.dict('os.environ', {'OQ_DISTRIBUTE': 'no'})
     def test_calibration_sampling(self):
         # with a sample of the point sources the rates and the weights must
         # be rescaled, or else the hazard and the errors are underestimated
