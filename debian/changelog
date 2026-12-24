@@ -10,6 +10,8 @@
     GridAdjustedGMPE via a new `clon_clat_cdep` distance variant.
 
   [Michele Simionato]
+  * Building the rupture planes of the gridded point sources is ~4x faster,
+    since the planes of all the underlying sources are built together
   * Fixed `oq compare uhs` saying "There are no differences" without comparing
     any site for short investigation times, and determining the high hazard
     sites from the first two calculations only

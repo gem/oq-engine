@@ -477,10 +477,44 @@ class CollapsedPointSourceTestCase(unittest.TestCase):
         ps2 = make_point_source(
             mfd=EvenlyDiscretizedMFD(5, 1, [3]))
         cps = CollapsedPointSource('1', [ps1, ps2])
-        blocks = cps.get_planar()[5]
-        aac([block.wlr[0, 2] for block in blocks], [.25, .75])
+        [planar] = cps.get_planar()[5]
+        aac(planar.wlr[:, 2], [.25, .75])
         rate = dict(cps.get_annual_occurrence_rates())[5]
-        aac([rate * block.wlr[0, 2] for block in blocks], [1., 3.])
+        aac(rate * planar.wlr[:, 2], [1., 3.])
+
+    def test_get_planar(self):
+        # the planes are the same as building them one source at the time;
+        # the sources have different magnitudes, planes and hypocenters
+        npd = PMF([(.4, NodalPlane(350, 60, 0)), (.6, NodalPlane(10, 90, 90))])
+        srcs = [
+            make_point_source(mfd=EvenlyDiscretizedMFD(5, 1, [3, 2, 1])),
+            make_point_source(
+                lon=1.3, mfd=EvenlyDiscretizedMFD(6, 1, [4, 2]),
+                nodal_plane_distribution=npd),
+            make_point_source(
+                lon=1.4, mfd=EvenlyDiscretizedMFD(5, 1, [2, 1]),
+                nodal_plane_distribution=npd,
+                hypocenter_distribution=PMF([(.5, 4), (.5, 3)]))]
+        cps = CollapsedPointSource('1', srcs)
+        total = dict(cps.get_annual_occurrence_rates())
+        for shift_hypo in (False, True):
+            for mags in (None, {5}, {5, 7}, {7}):
+                dic = cps.get_planar(shift_hypo, mags=mags)
+                self.assertEqual(set(dic), mags or {5, 6, 7})
+                expected = {mag: [] for mag in dic}
+                for src in cps.pointsources:
+                    rates = dict(src.get_annual_occurrence_rates())
+                    for mag, [pla] in src.get_planar(shift_hypo).items():
+                        if mag in dic:
+                            pla.wlr[:, 2] *= rates[mag] / total[mag]
+                            expected[mag].append(pla)
+                for mag, [planar] in dic.items():
+                    exp = numpy.concatenate(expected[mag])
+                    for name in exp.dtype.names:
+                        numpy.testing.assert_array_equal(
+                            planar[name], exp[name])
+                    aac(planar.wlr[:, 2].sum(), 1.)
+        self.assertEqual(cps.get_planar(mags={9}), {})
 
     def test_rate_weights_nodal_plane_average(self):
         ps1 = make_point_source(

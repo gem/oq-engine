@@ -99,12 +99,12 @@ def _sextets_single(cmaker, src, magdist, ks, sites):
     maxmag = cmaker.maximum_distance.x[-1]
     with cmaker.ir_mon:
         # building planar geometries
-        planardict = src.get_planar(cmaker.shift_hypo)
-    kept = getattr(src, 'mag_rates', planardict)  # see set_mag_rates
+        planardict = src.get_planar(
+            cmaker.shift_hypo, mags=getattr(src, 'mag_rates', None))
     if (getattr(cmaker, 'batch_point_sources', False) and
             not cmaker.fewsites):
         items = [(mag, pla[0]) for mag, pla in planardict.items()
-                 if minmag <= mag <= maxmag and mag in kept]
+                 if minmag <= mag <= maxmag]
         if items:
             mags = numpy.array([mag for mag, _pla in items])
             mdists = numpy.array([magdist[mag] for mag in mags])
@@ -113,7 +113,7 @@ def _sextets_single(cmaker, src, magdist, ks, sites):
             yield ks, 0, mags, mdists, [planars], sites
         return
     for m, (mag, pla) in enumerate(planardict.items()):
-        if minmag <= mag <= maxmag and mag in kept:
+        if minmag <= mag <= maxmag:
             yield ks, m, mag, magdist[mag], pla, sites
 
 
@@ -130,21 +130,23 @@ def _sextets_multi(cmaker, src, magdist, ks, sites, cd, psdists, radii):
     # only if some site is within the pointsource distance (in alaska
     # building them upfront was taking 1/3 of the total runtime)
     planardict = None
-    means = src.get_planar(iruptures=True)
-    kept = getattr(src, 'mag_rates', means)  # see set_mag_rates
-    if hasattr(src, 'mag_rates'):
-        last = max(mag for mag in means if magdist[mag] > 0)
+    kept = getattr(src, 'mag_rates', None)  # see set_mag_rates
+    means = src.get_planar(iruptures=True, mags=kept)
+    allmags = list(magdist)  # the radii refer to all the magnitudes
+    if kept:
+        last = max(mag for mag in allmags if magdist[mag] > 0)
         maxpsdist = numpy.array([
-            src.get_psdist(list(means).index(last), last, psd, magdist, radii)
+            src.get_psdist(allmags.index(last), last, psd, magdist, radii)
             for psd in psdists])
-    for m, (mag, meanpla) in enumerate(means.items()):
-        if mag > maxmag or mag < minmag or mag not in kept:
+    for m, mag in enumerate(allmags):
+        if mag > maxmag or mag < minmag or mag not in means:
             continue
+        meanpla = means[mag]
         mdist = magdist[mag]
         # far sites use the mean rupture,
         # close sites use all the nodal planes/hypocenters
         # NB: having a good psdist is essential for performance!
-        if hasattr(src, 'mag_rates'):
+        if kept:
             # use the distance of the largest magnitude for all: otherwise the
             # close sites would depend on the magnitude, and the rounding
             # would be wrong at the boundary
@@ -159,7 +161,7 @@ def _sextets_multi(cmaker, src, magdist, ks, sites, cd, psdists, radii):
             if planardict is None:
                 with cmaker.ir_mon:
                     # building planar geometries
-                    planardict = src.get_planar(cmaker.shift_hypo)
+                    planardict = src.get_planar(cmaker.shift_hypo, mags=kept)
             allpla = planardict[mag]
         if cmaker.fewsites:
             # all the sites are far for the distances without close sites

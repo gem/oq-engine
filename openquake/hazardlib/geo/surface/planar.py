@@ -225,6 +225,23 @@ def build_planar(planin, hdd, lon, lat, usd, lsd, rar, shift_hypo=False,
     :return:
         an array of shape (M, N, D, 3)
     """
+    corners = get_corners(planin, hdd, lon, lat, usd, lsd, rar, dip_fracs)
+    planar_array = build_planar_array(corners[:4], corners[4], corners[5])
+    for d, (drate, dep) in enumerate(hdd):
+        planar_array.wlr[:, :, d, 2] = planin.rate * drate
+        if not shift_hypo:  # use the original hypocenter
+            planar_array.hypo[:, :, d, 0] = lon
+            planar_array.hypo[:, :, d, 1] = lat
+            planar_array.hypo[:, :, d, 2] = dep
+    return planar_array
+
+
+def get_corners(planin, hdd, lon, lat, usd, lsd, rar, dip_fracs=None):
+    """
+    :returns: an array of shape (6, M, N, D, 3) with the four corners, the
+        triplet (strike, dip, rake) and the hypocenter of each plane; for
+        the parameters see build_planar
+    """
     if dip_fracs is None:
         dip_fracs = numpy.full(len(hdd), 0.5)
     if isinstance(rar, numpy.ndarray):
@@ -242,14 +259,7 @@ def build_planar(planin, hdd, lon, lat, usd, lsd, rar, shift_hypo=False,
         corners = build_corners(
             usd, lsd, rar, planin.area, planin.mag,
             planin.strike, planin.dip, planin.rake, hdd, lon, lat, dip_fracs)
-    planar_array = build_planar_array(corners[:4], corners[4], corners[5])
-    for d, (drate, dep) in enumerate(hdd):
-        planar_array.wlr[:, :, d, 2] = planin.rate * drate
-        if not shift_hypo:  # use the original hypocenter
-            planar_array.hypo[:, :, d, 0] = lon
-            planar_array.hypo[:, :, d, 1] = lat
-            planar_array.hypo[:, :, d, 2] = dep
-    return planar_array
+    return corners
 
 
 def dot(a, b):

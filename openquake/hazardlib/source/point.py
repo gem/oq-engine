@@ -24,7 +24,8 @@ from openquake.hazardlib.geo import Point, geodetic
 from openquake.hazardlib.codes import POINT, COLLAPSED_POINT
 from openquake.hazardlib.geo.nodalplane import NodalPlane
 from openquake.hazardlib.geo.surface.planar import (
-    build_planar, PlanarSurface, planin_dt, get_rupdims)
+    build_planar, build_planar_array, get_corners, PlanarSurface, planin_dt,
+    get_rupdims)
 from openquake.hazardlib.pmf import PMF
 from openquake.hazardlib.scalerel.point import PointMSR
 from openquake.hazardlib.aspect_ratio import MagDepAspectRatio
@@ -283,26 +284,15 @@ class PointSource(ParametricSeismicSource):
             radii[m] = math.sqrt(rup_length ** 2 + rup_width ** 2) / 2.0
         return radii
 
-    def get_planar(self, shift_hypo=False, iruptures=False):
+    def get_planar(self, shift_hypo=False, iruptures=False, mags=None):
         """
         :param iruptures: use the mean nodal plane and hypocenter per magnitude
-        :returns: a dictionary mag -> list of arrays of shape (U, 3)
+        :param mags: if given, build only the planes of these magnitudes
+        :returns: a dictionary mag -> list with an array of shape (U, 3)
         """
-        collapsed = isinstance(self, CollapsedPointSource)
-        if collapsed and not iruptures:
-            out = AccumDict(accum=[])
-            total_rates = dict(self.get_annual_occurrence_rates())
-            for src in self.pointsources:
-                src_rates = dict(src.get_annual_occurrence_rates())
-                for mag, [pla] in src.get_planar(shift_hypo).items():
-                    # The context builder applies the aggregate magnitude
-                    # rate. Normalize each source block by its own rate.
-                    pla.wlr[:, 2] *= src_rates[mag] / total_rates[mag]
-                    out += {mag: [pla]}
-            return out
-
-        magd = [(r, mag) for mag, r in self.get_annual_occurrence_rates()]
-        if iruptures and not collapsed:  # collapsed sources store the means
+        magd = [(r, mag) for mag, r in self.get_annual_occurrence_rates()
+                if mags is None or mag in mags]
+        if iruptures:
             avg = calc_average([self])  # over nodal planes and hypocenters
             np = NodalPlane(avg['strike'], avg['dip'], avg['rake'])
             planin = self.get_planin(magd, [(1., np)])
@@ -310,26 +300,31 @@ class PointSource(ParametricSeismicSource):
             dip_fracs = numpy.array([avg['hypo_dip_frac']])
         else:
             planin = self.get_planin(magd)
-            hdd = numpy.array(self.hypocenter_distribution.data)
-            dip_fracs = (None if self.hypo_dip_fracs is None else
-                         numpy.array([0.5 if f is None else f
-                                      for f in self.hypo_dip_fracs]))
-        clon, clat = self.location.x, self.location.y
-        usd = self.upper_seismogenic_depth
-        lsd = self.lower_seismogenic_depth
-        if isinstance(self.rupture_aspect_ratio, MagDepAspectRatio):
-            # Get the mag-dependent aratio for each rup
-            rar = numpy.array([[self.get_aspect_ratio(planin.mag[m, n])
-                                for n in range(planin.shape[1])]
-                                for m in range(planin.shape[0])])
-        else:
-            # Regular aratio
-            rar = self.rupture_aspect_ratio
+            hdd, dip_fracs = self._get_hdd_fracs()
         planar = build_planar(
-            planin, hdd, clon, clat, usd, lsd, rar, shift_hypo, dip_fracs)
+            planin, hdd, self.location.x, self.location.y,
+            self.upper_seismogenic_depth, self.lower_seismogenic_depth,
+            self._get_rar(planin), shift_hypo, dip_fracs)
         dic = {mag: [pla.reshape(-1, 3)]   # MND3
                for (_rate, mag), pla in zip(magd, planar)}
         return dic
+
+    # hypocenter distribution as an array and down-dip fractions (or None)
+    def _get_hdd_fracs(self):
+        hdd = numpy.array(self.hypocenter_distribution.data)
+        dip_fracs = (None if self.hypo_dip_fracs is None else
+                     numpy.array([0.5 if f is None else f
+                                  for f in self.hypo_dip_fracs]))
+        return hdd, dip_fracs
+
+    # aspect ratio, a scalar or an array with the shape of planin
+    def _get_rar(self, planin):
+        if isinstance(self.rupture_aspect_ratio, MagDepAspectRatio):
+            # Get the mag-dependent aratio for each rup
+            return numpy.array([[self.get_aspect_ratio(planin.mag[m, n])
+                                 for n in range(planin.shape[1])]
+                                for m in range(planin.shape[0])])
+        return self.rupture_aspect_ratio
 
     def _gen_ruptures(self, shift_hypo=False, iruptures=False):
         magrate = dict(self.get_annual_occurrence_rates())
@@ -541,6 +536,62 @@ class CollapsedPointSource(PointSource):
         :returns: the underlying point sources
         """
         return pdata_to_psources(self.pdata)
+
+    def get_planar(self, shift_hypo=False, iruptures=False, mags=None):
+        """
+        :param iruptures: use the mean nodal plane and hypocenter per magnitude
+        :param mags: if given, build only the planes of these magnitudes
+        :returns: a dictionary mag -> list with an array of shape (U, 3)
+        """
+        if iruptures:  # the means are already stored in the source
+            return super().get_planar(shift_hypo, mags=mags)
+
+        # NB: the planes of all the underlying sources are built with a single
+        # call to build_planar_array, since the calls on small arrays are
+        # dominated by the overhead of numpy
+        total_rates = dict(self.get_annual_occurrence_rates())
+        planins = {}  # the sources usually share nodal planes and magnitudes
+        corners, rates, hypos, allmags = [], [], [], []
+        for src in self.pointsources:
+            magd = [(r, mag) for mag, r in src.get_annual_occurrence_rates()
+                    if mags is None or mag in mags]
+            if not magd:  # no magnitudes in common with mags
+                continue
+            srates, smags = zip(*magd)
+            key = (id(src.nodal_plane_distribution),
+                   id(src.magnitude_scaling_relationship), smags)
+            if key not in planins:
+                planins[key] = src.get_planin(magd)
+            planin = planins[key]
+            hdd, dip_fracs = src._get_hdd_fracs()
+            lon, lat = src.location.x, src.location.y
+            arr = get_corners(
+                planin, hdd, lon, lat, src.upper_seismogenic_depth,
+                src.lower_seismogenic_depth, src._get_rar(planin), dip_fracs)
+            shp = arr.shape[1:4]  # (M, N, D)
+            corners.append(arr.reshape(6, -1, 3))
+            # The context builder applies the aggregate magnitude
+            # rate. Normalize each source block by its own rate.
+            ratios = numpy.array([rate / total_rates[mag]
+                                  for rate, mag in magd])
+            rates.append((planin['rate'][:, :, None] * hdd[:, 0] *
+                          ratios[:, None, None]).reshape(-1))
+            hypo = numpy.empty(shp + (3,))
+            hypo[..., 0] = lon
+            hypo[..., 1] = lat
+            hypo[..., 2] = hdd[:, 1]
+            hypos.append(hypo.reshape(-1, 3))
+            allmags.append(numpy.repeat(smags, shp[1] * shp[2]))
+        if not corners:
+            return {}
+        corners = numpy.concatenate(corners, axis=1)  # shape (6, U, 3)
+        planar = build_planar_array(corners[:4], corners[4], corners[5])
+        planar['wlr'][:, 2] = numpy.concatenate(rates)
+        if not shift_hypo:  # use the original hypocenters
+            planar['hypo'] = numpy.concatenate(hypos)
+        allmags = numpy.concatenate(allmags)
+        return {mag: [planar[allmags == mag]] for mag in total_rates
+                if mags is None or mag in mags}
 
     def get_annual_occurrence_rates(self):
         """
