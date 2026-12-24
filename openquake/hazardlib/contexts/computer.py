@@ -43,14 +43,6 @@ MAX_MS_BYTES = 64 * TWO20
 SLICE_ROWS = 128
 
 
-def _is_regular(gsim):
-    # True for the gsims computed by truncnorm.compute_poes in
-    # gen_chunk_poes, False for the ones requiring the special cases
-    # in set_poes
-    return not (hasattr(gsim, 'weights_signs') or
-                hasattr(gsim, 'mixture_model') or hasattr(gsim, 'weights'))
-
-
 def zero_weight(gsim, imts, L1, out):
     # set to zero the PoEs of the IMTs with weight 0, set by the engine
     # when parsing the gsim logictree, see _build_branches; out has
@@ -270,17 +262,8 @@ def gen_chunk_poes(cmaker, ctx):
         computer = GsimComputer(cmaker.imts, cmaker.conv,
                                 cmaker.truncation_level)
         mean_stdt = computer.get_mean_stds([ctx], cmaker.gsims)
-    ll = cmaker.loglevels.array
     n = len(ctx)
-    # the regular gsims are computed with a single call to
-    # truncnorm.compute_poes per slice, the others with set_poes or
-    # get_poes_site
-    regular = numpy.array([not cmaker.oq.af and _is_regular(gsim)
-                           for gsim in cmaker.gsims])
     with cmaker.poe_mon:
-        # the tables of the PoE curves are built once per chunk
-        tabs = truncnorm.build_tabs(mean_stdt, ll, cmaker.phi_b, regular)
-        tmax = truncnorm.get_tmax(cmaker.phi_b)
         # the adjustment for NSHMP2014 is computed once per chunk, since
         # reading the fields of the contexts for each slice is slow
         adj = None
@@ -290,16 +273,11 @@ def gen_chunk_poes(cmaker, ctx):
         with cmaker.poe_mon:
             ns = slc.stop - slc.start
             buf = numpy.empty((G, ns, M * L1), F32)
-            truncnorm.compute_poes(mean_stdt, ll, cmaker.phi_b, tmax,
-                                   *tabs, regular, slc.start, buf)
             for g, gsim in enumerate(cmaker.gsims):
-                if regular[g]:
-                    zero_weight(gsim, cmaker.imtls, L1, buf[g])
-                    continue
                 ms = mean_stdt[:2, g, :, slc]
                 if cmaker.oq.af:  # amplification method
                     buf[g] = get_poes_site(ms, cmaker, ctx[slc])
-                else:  # special cases
+                else:
                     set_poes(gsim, ms, cmaker, ctx, buf[g], slc, adj)
             # poes of shape (n, L, G), as the consumers need; a view,
             # since a contiguous copy costs more than the strided access
@@ -364,11 +342,11 @@ def set_poes(gsim, mean_std, cmaker, ctx, out, slc, adj=None):
     _M, L1 = loglevels.shape
     if hasattr(gsim, 'weights_signs'):  # for nshmp_2014, case_72
         weights, signs = zip(*gsim.weights_signs)
-        truncnorm.get_mixture_poes(
+        truncnorm.get_poes(
             mean_std, loglevels, phi_b, weights,
             shifts=numpy.outer(signs, adj[slc]), out=out)
     elif hasattr(gsim, 'mixture_model'):
-        truncnorm.get_mixture_poes(
+        truncnorm.get_poes(
             mean_std, loglevels, phi_b, gsim.mixture_model["weights"],
             factors=gsim.mixture_model["factors"], out=out)
     elif hasattr(gsim, 'weights'):  # avg_poe_gmpe

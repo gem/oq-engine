@@ -23,7 +23,7 @@ from openquake.hazardlib import stats, truncnorm
 aac = numpy.testing.assert_allclose
 
 
-class CubicPoETestCase(unittest.TestCase):
+class PoETestCase(unittest.TestCase):
     def test_grid_and_truncation(self):
         # Exercise table centres, midpoints, cutoff, tails, and exact path.
         for cutoff in (1e-9, .68, 5., 9.):
@@ -59,6 +59,8 @@ class CubicPoETestCase(unittest.TestCase):
         ms[1] = rng.uniform(.3, 1., (M, N))
         for cutoff in (.2, 1., 3., 5., 9.):
             phi = stats.ndtr(cutoff)
+            # with narrow truncations the survival function is steeper
+            atol = 1E-6 / (2 * phi - 1)
 
             def sf(shift=0., factor=1.):
                 x = (ll[:, None] - (ms[0] + shift)[:, :, None]) / (
@@ -66,64 +68,29 @@ class CubicPoETestCase(unittest.TestCase):
                 x = x.transpose(1, 0, 2).reshape(N, -1)
                 return truncnorm.truncnorm_sf(phi, x)
             poes = truncnorm.get_poes(ms, ll, phi)
-            aac(poes, sf(), atol=1E-6, rtol=1E-5)
+            aac(poes, sf(), atol=atol, rtol=1E-5)
             self.assertTrue(((poes >= 0) & (poes <= 1)).all())
 
             # weighted averages with shifted means and with scaled sigmas
             shift = rng.uniform(.1, .4, N)
             weights = [.2, .5, .3]
-            poes = truncnorm.get_mixture_poes(
+            poes = truncnorm.get_poes(
                 ms, ll, phi, weights, numpy.outer([-1, 0, 1], shift))
             aac(poes, .2 * sf(-shift) + .5 * sf() + .3 * sf(shift),
-                atol=1E-6, rtol=1E-5)
-            poes = truncnorm.get_mixture_poes(
+                atol=atol, rtol=1E-5)
+            poes = truncnorm.get_poes(
                 ms, ll, phi, [.5, .5], factors=[.8, 1.2])
             aac(poes, .5 * sf(0., .8) + .5 * sf(0., 1.2),
-                atol=1E-6, rtol=1E-5)
+                atol=atol, rtol=1E-5)
 
         # an invalid row does not affect the others
         good = truncnorm.get_poes(ms, ll, phi)
         ms[0, 0, 3] = numpy.nan
         poes = truncnorm.get_poes(ms, ll, phi)
         ok = numpy.arange(N) != 3
-        aac(poes[ok], good[ok], atol=1E-6, rtol=1E-5)
+        aac(poes[ok], good[ok], atol=atol, rtol=1E-5)
 
-    def test_tables(self):
-        # the PoEs interpolated from the tables agree with the direct
-        # computation when sigma is constant and the rows are many
-        rng = numpy.random.default_rng(42)
-        M, L1, N = 3, 27, 5000
-        ll = numpy.sort(rng.uniform(-6, 2, (M, L1)), axis=1)
-        ms = numpy.empty((2, M, N))
-        ms[0] = rng.uniform(-9, 0, (M, N))
-        ms[1] = rng.uniform(.3, 1., M)[:, None]  # constant per IMT
-        phi = stats.ndtr(5.)
-        tabs = truncnorm.build_tabs(ms[:, None], ll, phi)
-        numpy.testing.assert_array_equal(tabs[1], [[0, 1, 2]])
-        tabbed = numpy.empty((N, M * L1), numpy.float32)
-        self.assertIs(
-            truncnorm.get_poes(ms, ll, phi, out=tabbed, tabs=tabs), tabbed)
-        direct = truncnorm.get_poes(ms, ll, phi)
-        aac(tabbed, direct, atol=1e-6)
-        # sigma varying over the rows of IMT 0: no table for IMT 0 only
-        ms[1, 0] = rng.uniform(.3, 1., N)
-        tabs = truncnorm.build_tabs(ms[:, None], ll, phi)
-        numpy.testing.assert_array_equal(tabs[1], [[-1, 0, 1]])
-        truncnorm.get_poes(ms, ll, phi, out=tabbed, tabs=tabs)
-        truncnorm.get_poes(ms, ll, phi, out=direct)
-        numpy.testing.assert_array_equal(tabbed[:, :L1], direct[:, :L1])
-        aac(tabbed[:, L1:], direct[:, L1:], atol=1e-6)
-        # truncation too low for the table: no table
-        tables, indices = truncnorm.build_tabs(ms[:, None], ll, stats.ndtr(2.))
-        self.assertEqual(len(tables), 0)
-        self.assertEqual(indices.size, 0)
-
-    def test_zero_level_uses_direct_computation(self):
-        # A zero IML becomes -inf after taking the logarithm.
-        ll = numpy.array([[-numpy.inf, 0.], [-1., 0.]])
-        ms = numpy.array([[[0.], [0.]], [[1.], [1.]]])
-        phi = stats.ndtr(5.)
-        tabs = truncnorm.build_tabs(ms[:, None], ll, phi)
-        numpy.testing.assert_array_equal(tabs[1], [[-1, 0]])
-        actual = truncnorm.get_poes(ms, ll, phi, tabs=tabs)
-        numpy.testing.assert_array_equal(actual[0, :2], [1., .5])
+        # with a null sigma there is a step function
+        ms = numpy.array([[[0.]], [[0.]]])
+        poes = truncnorm.get_poes(ms, numpy.array([[-1., 1.]]), phi)
+        numpy.testing.assert_array_equal(poes, [[1., 0.]])

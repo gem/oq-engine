@@ -1,6 +1,8 @@
   [Michele Simionato]
   * Computed the PoEs 3-5 times faster for the GMPEs with a variable sigma and
-    in a single pass for NSHMP2014 and for the sigma mixture models
+    in a single pass for NSHMP2014 and for the sigma mixture models; there is
+    a single kernel for all the GMPEs, using a table of 20 KB, instead of the
+    cache of tables of PoEs which was using up to 200 MB per core
   * Computed the mean and standard deviations up to 2 times faster in large
     calculations, by passing to the GMPEs contexts with contiguous fields
   * Added an experimental parameter `ps_grid_levels` to use finer grids for
