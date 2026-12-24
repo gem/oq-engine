@@ -37,13 +37,56 @@ class CubicPoETestCase(unittest.TestCase):
             mean_std[1] = 1.
             actual = truncnorm.get_poes(mean_std, x[None, :], phi)
             exact = [truncnorm._truncnorm_sf(phi, tmax, v) for v in x]
-            aac(actual[0], exact, atol=1e-8, rtol=1e-5)
+            # the error is dominated by the rounding to float32 of the
+            # residuals, except with the narrow truncations
+            aac(actual[0], exact, atol=1e-6, rtol=1e-5)
             self.assertTrue((actual[0, x > tmax] == 0.).all())
             # NaN is not ordered, so it is checked alone
             actual = truncnorm.get_poes(mean_std, numpy.array([[numpy.nan]]),
                                         phi)
             aac(actual[0, 0], truncnorm._truncnorm_sf(phi, tmax, numpy.nan),
                 atol=1e-8, rtol=1e-5)
+
+    def test_variable_sigma(self):
+        # the PoEs interpolated from the table of the survival function agree
+        # with the direct formula when the sigma is not constant
+        rng = numpy.random.default_rng(42)
+        M, L1, N = 3, 27, 200
+        ll = numpy.sort(rng.uniform(-6, 2, (M, L1)), axis=1)
+        ll[0, 0] = -numpy.inf  # intensity level 0
+        ms = numpy.empty((2, M, N))
+        ms[0] = rng.uniform(-9, 0, (M, N))
+        ms[1] = rng.uniform(.3, 1., (M, N))
+        for cutoff in (.2, 1., 3., 5., 9.):
+            phi = stats.ndtr(cutoff)
+
+            def sf(shift=0., factor=1.):
+                x = (ll[:, None] - (ms[0] + shift)[:, :, None]) / (
+                    ms[1] * factor)[:, :, None]  # shape (M, N, L1)
+                x = x.transpose(1, 0, 2).reshape(N, -1)
+                return truncnorm.truncnorm_sf(phi, x)
+            poes = truncnorm.get_poes(ms, ll, phi)
+            aac(poes, sf(), atol=1E-6, rtol=1E-5)
+            self.assertTrue(((poes >= 0) & (poes <= 1)).all())
+
+            # weighted averages with shifted means and with scaled sigmas
+            shift = rng.uniform(.1, .4, N)
+            weights = [.2, .5, .3]
+            poes = truncnorm.get_mixture_poes(
+                ms, ll, phi, weights, numpy.outer([-1, 0, 1], shift))
+            aac(poes, .2 * sf(-shift) + .5 * sf() + .3 * sf(shift),
+                atol=1E-6, rtol=1E-5)
+            poes = truncnorm.get_mixture_poes(
+                ms, ll, phi, [.5, .5], factors=[.8, 1.2])
+            aac(poes, .5 * sf(0., .8) + .5 * sf(0., 1.2),
+                atol=1E-6, rtol=1E-5)
+
+        # an invalid row does not affect the others
+        good = truncnorm.get_poes(ms, ll, phi)
+        ms[0, 0, 3] = numpy.nan
+        poes = truncnorm.get_poes(ms, ll, phi)
+        ok = numpy.arange(N) != 3
+        aac(poes[ok], good[ok], atol=1E-6, rtol=1E-5)
 
     def test_tables(self):
         # the PoEs interpolated from the tables agree with the direct

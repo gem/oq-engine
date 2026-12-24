@@ -498,13 +498,14 @@ def jittable(func):
     jitfunc.jittable = True
     return jitfunc
 
-def compile(sigstr):
+def compile(sigstr, fastmath=False):
     """
     Compile a function Ahead-Of-Time using the given signature string.
     The GIL is not released, since the engine parallelizes with processes;
     this allows calling C functions requiring the GIL (i.e. Cython ones)
     """
-    return numba.njit(sigstr, error_model='numpy', cache=True)
+    return numba.njit(sigstr, error_model='numpy', cache=True,
+                      fastmath=fastmath)
 
 
 # used when reading _rates/sid

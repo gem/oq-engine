@@ -38,11 +38,17 @@ uses the two neighboring rows and the active level count of the upper
 row, since both rows are zero beyond that count. Interpolation smooths
 the kink at the cutoff and can give small PoEs just beyond it.
 
+When sigma is not constant, as in most of the modern GMPEs, the PoEs are
+interpolated linearly from a single table of the truncated survival
+function, by processing the levels of all the IMTs together (see
+``_set_poes``). The same kernel computes in a single pass the weighted
+averages of PoEs with modified means or sigmas (see ``get_mixture_poes``).
+
 The process caches tables by the levels, sigma and truncation so that
 later chunks can reuse them. The kernel gets an index for each GMPE and
 IMT that has a table. It computes PoEs directly when the mean falls
-outside the interpolation range or no table is available, for example
-when a zero intensity level becomes ``-inf`` in log units.
+outside the interpolation range, when the truncation is very narrow and
+when some mean or sigma is not valid.
 ``compute_poes`` writes float32 PoEs to contiguous rows so the compiler
 can vectorize the loop over levels.
 
@@ -203,30 +209,138 @@ _TABLE_TYPE = types.NamedTuple(
 _NO_TABLES = (List.empty_list(_TABLE_TYPE), numpy.empty((0, 0), numpy.int64))
 
 
+# number of intervals per unit of the table used by _set_poes: with a linear
+# interpolation the error on the PoEs is ~5E-7, dominated by the rounding to
+# float32 of the standardized residuals, i.e. it corresponds to a change of
+# the mean of ~1E-6 sigma
+SF_RES = 512
+
+
+@functools.lru_cache()
+def _get_sf(phi_b):
+    # returns the number of intervals per unit and a float32 table with
+    # the truncated survival function in the range [-tmax, tmax]; the last
+    # value is zero and it is repeated, so that k + 1 is a valid index
+    if not .75 <= phi_b <= 1.:  # narrow truncation, use the exact formula
+        return 0., numpy.zeros(2, F32)
+    tmax = get_tmax(phi_b)
+    K = math.ceil(2 * tmax * SF_RES)
+    sf = truncnorm_sf(phi_b, numpy.linspace(-tmax, tmax, K + 1))
+    return K / (2 * tmax), numpy.append(sf, 0.).astype(F32)
+
+
+# NB: this is the critical kernel when the sigma is not constant and then
+# there are no tables of the PoE curves (see build_tabs), as in most of the
+# modern GMPEs. It works on all the levels of all the IMTs at once: doing it
+# one IMT at the time is 2x slower, since the number of levels per IMT is
+# small and not a multiple of the length of the SIMD registers. Contracting
+# the operations (i.e. using FMA) gives a further 15%.
+@compile("(float64[:, :, :], float64[:, :], float64, float64, float32[::1],"
+         " float64[:, :], float64[:], float64[:], float32[:, ::1])",
+         fastmath={'contract'})
+def _set_poes(mean_std, loglevels, tmax, res, sf, shifts, factors, weights,
+              out):
+    # out[n] = sum_c weights[c] * SF((loglevels - mean[n] - shifts[c, n]) /
+    #                                (factors[c] * std[n]))
+    # with mean_std of shape (2, M, n), shifts of shape (C, n) and out
+    # of shape (n, M * L1)
+    M, L1 = loglevels.shape
+    L = M * L1
+    ll = loglevels.astype(F32)
+    idxs = numpy.empty(L, numpy.int32)
+    fracs = numpy.empty(L, F32)
+    top = F32(len(sf) - 2)  # index of the last value, which is zero
+    one = numpy.uint32(1)
+    for n in range(len(out)):
+        o = out[n]
+        for c in range(len(weights)):
+            for m in range(M):
+                mul = res / (mean_std[1, m, n] * factors[c])
+                add = tmax * res - (mean_std[0, m, n] + shifts[c, n]) * mul
+                mul32 = F32(mul)
+                add32 = F32(add)
+                lls = ll[m]
+                idx = idxs[m*L1:m*L1 + L1]
+                frac = fracs[m*L1:m*L1 + L1]
+                for lvl in range(L1):
+                    y = lls[lvl] * mul32 + add32
+                    # NB: with this order NaNs go to 0, so k is always valid
+                    y = y if y > F32_0 else F32_0
+                    y = y if y < top else top
+                    k = numpy.int32(y)
+                    idx[lvl] = k
+                    frac[lvl] = y - F32(k)
+            w = F32(weights[c])
+            if c == 0:
+                for lvl in range(L):
+                    k = numpy.uint32(idxs[lvl])  # unsigned => no wraparound
+                    a = sf[k]
+                    o[lvl] = w * (a + fracs[lvl] * (sf[k + one] - a))
+            else:
+                for lvl in range(L):
+                    k = numpy.uint32(idxs[lvl])
+                    a = sf[k]
+                    o[lvl] += w * (a + fracs[lvl] * (sf[k + one] - a))
+
+
+@compile("boolean(float64[:, :, :])")
+def _is_valid(mean_std):
+    # True if all the means are finite and all the sigmas positive and finite
+    _, M, N = mean_std.shape
+    ok = True
+    for m in range(M):
+        for n in range(N):
+            ok &= (abs(mean_std[0, m, n]) < numpy.inf) & (
+                0. < mean_std[1, m, n] < numpy.inf)
+    return ok
+
+
+def get_mixture_poes(mean_std, loglevels, phi_b, weights, shifts=None,
+                     factors=None, out=None):
+    """
+    Compute a weighted average of PoEs with modified means and/or sigmas
+
+    :param mean_std: means and standard deviations of shape (2, M, N)
+    :param loglevels: intensity levels of shape (M, L1)
+    :param phi_b: ndtr(truncation_level)
+    :param weights: the weights of the C components
+    :param shifts: array of shape (C, N) to add to the means (default 0)
+    :param factors: C factors multiplying the sigmas (default 1)
+    :param out: optional float32 array of shape (N, L) to fill
+    :returns: a float32 matrix of PoEs of shape (N, L)
+    """
+    C, N = len(weights), mean_std.shape[2]
+    if shifts is None:
+        shifts = numpy.zeros((C, N))
+    if factors is None:
+        factors = numpy.ones(C)
+    if out is None:
+        out = numpy.empty((N, loglevels.size), F32)
+    res, sf = _get_sf(phi_b)
+    if res and _is_valid(mean_std):
+        _set_poes(mean_std, loglevels, get_tmax(phi_b), res, sf,
+                  numpy.asarray(shifts, F64), numpy.asarray(factors, F64),
+                  numpy.asarray(weights, F64), out)
+        return out
+    tot = numpy.zeros((N, loglevels.size))
+    for w, shift, factor in zip(weights, shifts, factors):
+        ms = numpy.array(mean_std[:2])  # make a copy
+        ms[0] += shift
+        ms[1] *= factor
+        tot += w * get_poes(ms, loglevels, phi_b)
+    out[:] = tot
+    return out
+
+
 # The typed list contains one entry per eligible GMPE-IMT pair, at most
 # G * M entries. Multiple entries may reference the same cached table.
 @compile(types.void(
     types.float64[:, :, :, :], types.float64[:, :], types.float64,
-    types.float64, types.ListType(_TABLE_TYPE), types.int64[:, :],
+    types.float64, types.float64, types.float32[::1],
+    types.ListType(_TABLE_TYPE), types.int64[:, :],
     types.boolean[:], types.int64, types.float32[:, :, ::1]))
-def compute_poes(mean_stds, loglevels, phi_b, tmax, tables, indices, regular,
-                 start, out):
-    """
-    Fill the PoEs of the regular gsims for the rows start:start+n.
-
-    GSIMs with ``weights_signs``, ``mixture_model`` or ``weights`` require
-    additional processing and are not regular. Site amplification also
-    excludes GSIMs from this kernel.
-
-    :param mean_stds: means and standard deviations of shape (2+, G, M, N)
-    :param loglevels: intensity levels of shape (M, L1)
-    :param phi_b: ndtr(truncation_level)
-    :param tmax: get_tmax(phi_b)
-    :param tables, indices: the tables and index array returned by build_tabs
-    :param regular: a boolean array of G flags (False gsims are skipped)
-    :param start: index of the first row
-    :param out: output array of shape (G, n, M * L1)
-    """
+def _compute_poes(mean_stds, loglevels, phi_b, tmax, res, sf, tables, indices,
+                  regular, start, out):
     # the levels of a row are contiguous, so the loop on them is vectorized;
     # NB: the function is long, but splitting it loses performance: moving
     # the interpolation and the direct computation of a row into two helper
@@ -240,9 +354,19 @@ def compute_poes(mean_stds, loglevels, phi_b, tmax, tables, indices, regular,
     G, N = out.shape[:2]
     scale = 1. / (2*phi_b - 1) if .75 <= phi_b <= 1. else 0.
     has_tables = indices.size > 0
+    one = numpy.ones(1)
+    shifts = numpy.zeros((1, N))
+    if numpy.isnan(loglevels).any():
+        res = 0.  # the direct computation propagates the NaNs
     for g in range(G):
         if not regular[g]:
             continue
+        if res and not (has_tables and (indices[g] >= 0).all()):
+            ms = mean_stds[:2, g, :, start:start + N]
+            if _is_valid(ms):  # the usual case with a variable sigma
+                _set_poes(ms, loglevels, tmax, res, sf, shifts, one, one,
+                          out[g])
+                continue
         for m in range(M):
             mL1 = m * L1
             # the tables are taken outside the loop on the rows, since
@@ -289,6 +413,28 @@ def compute_poes(mean_stds, loglevels, phi_b, tmax, tables, indices, regular,
                         o[lvl:] = 0.
                         break
                     o[lvl] = _truncnorm_sf_cubic(phi_b, tmax, scale, x)
+
+
+def compute_poes(mean_stds, loglevels, phi_b, tmax, tables, indices, regular,
+                 start, out):
+    """
+    Fill the PoEs of the regular gsims for the rows start:start+n.
+
+    GSIMs with ``weights_signs``, ``mixture_model`` or ``weights`` require
+    additional processing and are not regular. Site amplification also
+    excludes GSIMs from this kernel.
+
+    :param mean_stds: means and standard deviations of shape (2+, G, M, N)
+    :param loglevels: intensity levels of shape (M, L1)
+    :param phi_b: ndtr(truncation_level)
+    :param tmax: get_tmax(phi_b)
+    :param tables, indices: the tables and index array returned by build_tabs
+    :param regular: a boolean array of G flags (False gsims are skipped)
+    :param start: index of the first row
+    :param out: output array of shape (G, n, M * L1)
+    """
+    _compute_poes(mean_stds, loglevels, phi_b, tmax, *_get_sf(phi_b),
+                  tables, indices, regular, start, out)
 
 
 # the table of the PoE curve P(mu) = S((ll - mu) / sigma) is computed on

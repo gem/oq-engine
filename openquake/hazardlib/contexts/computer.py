@@ -281,20 +281,14 @@ def set_poes(gsim, mean_std, cmaker, ctx, out, slc):
     if hasattr(gsim, 'weights_signs'):  # for nshmp_2014, case_72
         ctxt = ctx[slc]
         adj = nga_west2_epistemic_adjustment(ctxt['mag'], ctxt['rrup'])
-        outs = []
         weights, signs = zip(*gsim.weights_signs)
-        for s in signs:
-            ms = numpy.array(mean_std)  # make a copy
-            ms[0] += s * adj
-            outs.append(truncnorm.get_poes(ms, loglevels, phi_b))
-        out[:] = numpy.average(outs, weights=weights, axis=0)
+        truncnorm.get_mixture_poes(
+            mean_std, loglevels, phi_b, weights,
+            shifts=numpy.outer(signs, adj), out=out)
     elif hasattr(gsim, 'mixture_model'):
-        out.fill(0.)  # sum the PoEs of the mixture components into out
-        for f, w in zip(gsim.mixture_model["factors"],
-                        gsim.mixture_model["weights"]):
-            mean_stdi = mean_std.copy()
-            mean_stdi[1] *= f  # multiply stddev by factor
-            out[:] += w * truncnorm.get_poes(mean_stdi, loglevels, phi_b)
+        truncnorm.get_mixture_poes(
+            mean_std, loglevels, phi_b, gsim.mixture_model["weights"],
+            factors=gsim.mixture_model["factors"], out=out)
     elif hasattr(gsim, 'weights'):  # avg_poe_gmpe
         cm = copy.copy(cmaker)
         cm.poe_mon = Monitor()  # avoid double counts
