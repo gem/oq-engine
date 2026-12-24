@@ -26,6 +26,8 @@ from openquake.hazardlib import pmf, geo, valid, truncnorm, source_weight
 from openquake.baselib.general import AccumDict, groupby
 from openquake.hazardlib.cmakers import get_cmakers, read_unc_ts_sets
 from openquake.hazardlib.contexts.point import PSD_EXACT, count_psdist
+from openquake.hazardlib.contexts.magnitudes import (
+    collapse_mags, get_poes_by_mag)
 from openquake.hazardlib.source.point import grid_point_sources
 from openquake.hazardlib.source.base import get_code2cls
 from openquake.hazardlib.source_group import (
@@ -175,7 +177,7 @@ def max_psdist(psd):
     return psd
 
 
-def filter_weight(srcs, sf, cmaker, secparams, monitor):
+def filter_weight(srcs, sf, cmaker, secparams, mag_poes, monitor):
     """
     Filter and weight the sources. Also split them, except for
     pointlike and multifault sources, which have been split already.
@@ -227,6 +229,12 @@ def filter_weight(srcs, sf, cmaker, secparams, monitor):
     if not splits:
         return {}
 
+    if mag_poes:
+        with monitor('collapsing magnitudes', measuremem=False):
+            collapse_mags(
+                [src for src in splits if src.code in b'pP' and src.nsites
+                 and not src.bysrc_unc], mag_poes, cmaker,
+                cmaker.collapse_precision)
     source_weight.set_weight(cmaker, splits, sf)
     dic = {splits[0].grp_id: splits}
     psd = max_psdist(cmaker.pointsource_distance)
@@ -296,12 +304,19 @@ def preclassical(sources, sf, cmaker, secparams, num_tasks, monitor=None):
     if cmaker.split_sources:
         srcs = _split_big_faults(srcs)
 
+    mag_poes = {}
+    if (cmaker.collapse_precision and sf.sitecol and
+            len(sf.sitecol) > cmaker.oq.max_sites_disagg):
+        with monitor('building mag_poes', measuremem=False):
+            mag_poes = get_poes_by_mag(
+                [src for src in srcs if src.code in b'pP' and
+                 not src.bysrc_unc], sf.sitecol, cmaker)
     Ns = cmaker.oq.concurrent_tasks // num_tasks + 2
     # produce subtasks of kind set_weight
     for i in range(Ns):
         lst = srcs[i::Ns]
         if lst:
-            yield filter_weight, lst, sf, cmaker, secparams
+            yield filter_weight, lst, sf, cmaker, secparams, mag_poes
 
 
 def get_req_gb(data, N, oq):
