@@ -16,12 +16,14 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with OpenQuake. If not, see <http://www.gnu.org/licenses/>.
 
+import functools
 import os
 import shutil
 import tempfile
 from unittest import mock
 
 import numpy
+from scipy import stats
 
 from openquake.baselib import hdf5
 from openquake.hazardlib import InvalidFile
@@ -29,7 +31,11 @@ from openquake.commonlib import readinput
 from openquake.calculators.export import export
 from openquake.calculators.getters import MapGetter
 from openquake.calculators.tests import CalculatorTestCase
-from openquake.calculators.displacement import _surface_ctxs
+from openquake.calculators.displacement import (
+    _surface_ctxs, DisplacementCalculator, explicit_rates, get_stat_curve)
+from openquake.hazardlib.stats import mean_curve, std_curve, quantile_curve
+from openquake.hazardlib.tom import NegativeBinomialTOM
+from openquake.hazardlib.calc.mean_rates import to_probs, to_rates
 from openquake.hazardlib import nrml
 from openquake.hazardlib.sourceconverter import SourceConverter
 from openquake.hazardlib.sourcewriter import write_source_model
@@ -37,7 +43,7 @@ from openquake.pfd.primary_surf_rup.mammarella2024 import (
     Mammarella2024PrimarySR)
 from openquake.qa_tests_data.pfd import case_1, case_2, case_3, case_4
 from openquake.qa_tests_data.pfd import case_5, case_6, case_7, case_8
-from openquake.qa_tests_data.pfd import case_10
+from openquake.qa_tests_data.pfd import case_9, case_10, case_11
 
 MAMMARELLA = dict(MSR=0, HDD_str='AGG_N', style='normal', dip_sigma=5.,
                   t_d=2., Zs_sigma=2., t_z=2.)
@@ -217,7 +223,8 @@ class DisplacementTestCase(CalculatorTestCase):
         hcurves = dstore['hcurves-rlzs'][:]
         self.assertEqual(hcurves.shape, (1, 1, 1, 5))
         self.assertTrue((hcurves > 0).all())
-        # 3 ruptures, but only the 2 surface-reaching ones are used
+        # 3 ruptures, all at the surface, but the third (Mw 5.2, west
+        # section) is 19.66 km away, beyond the maximum_distance of 10 km
         self.assertEqual(int(dstore['source_info'][0]['num_ctxs']), 2)
         # the section trace runs E-W at lat 45.0; the site sits on it, so
         # rtor ~ 0 while x/L is the GC2 position on the raw segmentation
@@ -390,21 +397,14 @@ class DisplacementTestCase(CalculatorTestCase):
         # floating rupture has its hypocentre there, so counting its
         # ruptures with the depths raises an error. The depths are removed
         # when the XML is converted, so the results are the ones without
-        # them: in an independent and in a mutex group (whose numbers of
-        # ruptures are stored while the sources are read) and with source
-        # sampling (which splits the sources by magnitude)
+        # them, including with source sampling (splitting by magnitude).
         sm = 'source_model.xml'
-        mutex = [('name="faults"', 'name="faults" src_interdep="mutex" '
-                  'srcs_weights="0.5 0.5"'),
-                 ('id="A"', 'id="F:01"'), ('id="B"', 'id="F:02"')]
         mags = [('1.0E-3</occurRates>', '1.0E-3 5.0E-4</occurRates>')]
-        checks = {'plain': ([], None, 'A'), 'mutex': (mutex, None, 'F:01'),
+        checks = {'plain': ([], None, 'A'),
                   'sampled': (mags, {'OQ_SAMPLE_SOURCES': '0.5'}, 'A')}
         refs = {name: self.check_depths(
             {sm: (sm, edits + [LOWER])}, {sm: (sm, edits + [LOWER, DIST])},
             env, src_id) for name, (edits, env, src_id) in checks.items()}
-        # mutex: A and B
-        self.assertEqual(list(refs['mutex'][2]), [5, 12])
         # sampled: B dropped
         self.assertEqual(list(refs['sampled'][0]), [b'A'])
 
@@ -558,12 +558,13 @@ class DisplacementTestCase(CalculatorTestCase):
             # surface (its mesh bottom is NaN, for which Mammarella et al.
             # would ask for a depth) and the 12 km of a simple geometry (its
             # mesh reaches 10.4 km at 4 km); a rupture is identified by its
-            # probability of occurrence. Only the contexts are checked: the
-            # annual rates of non-parametric sources are not defined yet
+            # probability of occurrence.
             self.run_calc(self.explicit_copy(), 'job_kite.ini',
                           rupture_mesh_spacing=mesh,
                           source_model_logic_tree_file=(
                               'source_model_logic_tree_explicit.xml'))
+            self.assertTrue(numpy.isfinite(
+                self.calc.datastore['mean_rates_by_src'][:]).all())
             [[explicit]] = self.calc.csm.src_groups
             [cmaker] = self.calc.csm.get_cmakers()
             ctxs = _surface_ctxs(explicit, cmaker, self.calc.sitecol, .01)
@@ -723,3 +724,610 @@ class DisplacementTestCase(CalculatorTestCase):
             6., dip_mu=ctx.dip[0], Zs_mu=ctx.zbot[0])
         self.assertTrue((unit > 0).all())
         numpy.testing.assert_allclose(rates / unit, p, rtol=1e-5)
+
+    def copy_case(self, case, replacements):
+        # a copy of the case, with the replacements {file name: [(old, new)]}
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        dest = os.path.join(tmp, os.path.basename(os.path.dirname(
+            case.__file__)))
+        shutil.copytree(os.path.dirname(case.__file__), dest)
+        for fname, pairs in replacements.items():
+            path = os.path.join(dest, fname)
+            with open(path, encoding='utf-8') as f:
+                text = f.read()
+            for old, new in pairs:
+                self.assertIn(old, text)
+                text = text.replace(old, new)
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write(text)
+        return dest
+
+    def test_case_9(self):
+        # case_1 with twelve abGRAbsolute source-model branches of unequal
+        # weight: an a-value shift scales all the rates by 10**da, so the
+        # mean must be sum(w_k * 10**da_k) times the case_1 curve (before,
+        # the uncertainties were not applied: 27% lower)
+        self.run_calc(case_1.__file__, 'job.ini')
+        ref = -numpy.log1p(-self.calc.datastore['hcurves-stats'][0, 0, 0])
+        self.run_calc(case_9.__file__, 'job.ini')
+        rates = -numpy.log1p(-self.calc.datastore['hcurves-stats'][0, 0, 0])
+        weights = numpy.arange(1, 13) / 78.
+        shifts = 0.05 * (numpy.arange(1, 13) - 6)
+        factor = (weights * 10 ** shifts).sum()
+        numpy.testing.assert_allclose(rates, factor * ref, rtol=1e-4)
+
+    def test_case_11(self):
+        # the same source "3" in two source-model files (rates 1 and 2,
+        # weights 0.75 and 0.25), so the engine renames the copies "3!b_a"
+        # and "3!b_b": the PFD branch sets with applyToSources="3" must
+        # apply to them, and the rates by source must be stored under "3"
+        # (before, P(SR) = 1 for both and mean_rates_by_src was 0)
+        self.run_calc(case_1.__file__, 'job.ini')
+        ref = -numpy.log1p(-self.calc.datastore['hcurves-stats'][0, 0, 0])
+        self.run_calc(case_11.__file__, 'job.ini')
+        rates = -numpy.log1p(-self.calc.datastore['hcurves-stats'][0, 0, 0])
+        numpy.testing.assert_allclose(rates, 1.25 * ref, rtol=1e-5)
+        by_src = self.calc.datastore['mean_rates_by_src']
+        self.assertEqual(list(by_src.src_id), ['3'])
+        numpy.testing.assert_allclose(
+            by_src.array[0, 0, :, 0], rates, rtol=1e-5)
+
+    def test_case_10_colon_convention(self):
+        # by the colon convention of the engine the sources "fault:17" and
+        # "fault:18" are fragments of the source "fault", which is what the
+        # logic trees refer to: applyToSources="fault" applies to both. With
+        # P(SR) = 0.5, a branch set that did not apply would give 1
+        half = ('value = 1.0', 'value = 0.5')
+        self.run_calc(self.copy_case(case_10, {
+            'pfd_logic_tree.xml': [half]}), 'job.ini')
+        ref = self.calc.datastore['hcurves-stats'][:, 0]
+        rename = [('id="A"', 'id="fault:17"'), ('id="B"', 'id="fault:18"')]
+        bset = 'branchSetID="bs_psr"'
+        dest = self.copy_case(case_10, {
+            'source_model.xml': rename,
+            'pfd_logic_tree.xml': [
+                half, (bset, bset + ' applyToSources="fault"')]})
+        self.run_calc(dest, 'job.ini')
+        numpy.testing.assert_allclose(
+            self.calc.datastore['hcurves-stats'][:, 0], ref, rtol=1e-6)
+        # a fragment cannot be addressed on its own, as in the source model
+        # logic tree, and a source that does not exist is an error
+        for src_id, msg in [('fault:17', 'colon convention'),
+                            ('faultX', 'no such source')]:
+            dest = self.copy_case(case_10, {
+                'source_model.xml': rename,
+                'pfd_logic_tree.xml': [
+                    (bset, bset + ' applyToSources="%s"' % src_id)]})
+            with self.assertRaises(InvalidFile) as ctx:
+                self.run_calc(dest, 'job.ini')
+            self.assertIn(msg, str(ctx.exception))
+
+    def test_case_10_single_source_filters(self):
+        # a job restricted to source A (source_id) with a branch set for B:
+        # applyToSources names a source of the whole model, so B is valid,
+        # also in another file than A, and A gets the same curve as in the
+        # job with both sources, while a misspelled ID is still an error
+        bset = 'branchSetID="bs_psr"'
+        dest = self.copy_case(case_10, {
+            'pfd_logic_tree.xml': [(bset, bset + ' applyToSources="B"')],
+            'source_model_logic_tree.xml': [
+                ('>source_model.xml<', '>source_model.xml b.xml<')]})
+        fname = os.path.join(dest, 'source_model.xml')
+        with open(fname, encoding='utf-8') as f:
+            text = f.read()
+        i = text.index('<simpleFaultSource id="B"')
+        j = text.index('</sourceGroup>')
+        with open(fname, 'w', encoding='utf-8') as f:
+            f.write(text[:i] + text[j:])
+        with open(os.path.join(dest, 'b.xml'), 'w', encoding='utf-8') as f:
+            f.write(text[:text.index('<simpleFaultSource id="A"')] +
+                    text[i:])
+        self.run_calc(dest, 'job.ini')
+        both = self.calc.datastore['hcurves-stats'][0, 0]
+        self.run_calc(dest, 'job.ini', source_id='A')
+        numpy.testing.assert_allclose(
+            self.calc.datastore['hcurves-stats'][0, 0], both, rtol=1e-6)
+        bad = self.copy_case(case_10, {'pfd_logic_tree.xml': [
+            (bset, bset + ' applyToSources="Bx"')]})
+        with self.assertRaises(InvalidFile) as ctx:
+            self.run_calc(bad, 'job.ini', source_id='A')
+        self.assertIn('no such source', str(ctx.exception))
+
+    def test_case_10_two_groups(self):
+        # a non-parametric source and a parametric one in the same
+        # sourceGroup make two groups of the same tectonic region, with one
+        # context maker: both groups must get it (before, IndexError)
+        self.run_calc(case_10.__file__, 'job_kite.ini')
+        kite = self.by_src()
+        fname = os.path.join(os.path.dirname(case_10.__file__),
+                             'source_model_kite.xml')
+        with open(fname, encoding='utf-8') as f:
+            text = f.read()
+        fault_d = text[text.index('<kiteFaultSource id="D"'):
+                       text.index('</sourceGroup>')]
+        dest = self.copy_case(case_10, {'source_model_explicit.xml': [
+            ('</sourceGroup>', fault_d + '</sourceGroup>')]})
+        self.run_calc(dest, 'job_kite.ini', source_model_logic_tree_file=(
+            'source_model_logic_tree_explicit.xml'))
+        self.assertEqual(len(self.calc.csm.src_groups), 2)
+        self.assertTrue((self.by_src()[0] > 0.).all())
+        numpy.testing.assert_allclose(self.by_src()[1], kite[1], rtol=1e-9)
+
+    def test_case_10_single_event(self):
+        # Isolate one non-parametric surface rupture. Neither its PMF nor
+        # its conditional probability should be rescaled to one year.
+        def run(probs):
+            job = self.copy_case(case_10, {'source_model_explicit.xml': [
+                ('investigation_time="1.0"', 'investigation_time="50.0"'),
+                ('0.999 0.001', '1 0'), ('0.998 0.002', probs)]})
+            self.run_calc(job, 'job_kite.ini', investigation_time='50',
+                          source_model_logic_tree_file=(
+                              'source_model_logic_tree_explicit.xml'))
+            ds = self.calc.datastore
+            return (ds['hcurves-rlzs'][0, 0, 0].astype(float),
+                    ds['mean_rates_by_src'][0, 0, :, 0])
+
+        q, _ = run('0 1')
+        self.assertTrue(((q > 0) & (q < 1)).all())
+        poe, annual = run('0.2 0.8')
+        numpy.testing.assert_allclose(poe, .8 * q, rtol=1e-6)
+        numpy.testing.assert_allclose(annual, -numpy.log1p(-.8 * q) / 50,
+                                      rtol=1e-6)
+
+    def test_case_10_geometry_branch(self):
+        # the same geometry of the characteristic fault A, in the source
+        # model or by a characteristicFaultGeometryAbsolute branch, gives the
+        # same hazard with Mammarella et al. (2024): the branch is applied
+        # (before, it was ignored: +70% and +95% at 1 m) and keeps the
+        # declared bottom, dip and top trace
+        def line(points):
+            return ('<gml:LineString><gml:posList>%s</gml:posList>'
+                    '</gml:LineString>' % points)
+        simple = ('<simpleFaultGeometry>%s<dip>60.0</dip><upperSeismoDepth>'
+                  '0.0</upperSeismoDepth><lowerSeismoDepth>14.0'
+                  '</lowerSeismoDepth></simpleFaultGeometry>' %
+                  line('10.0 45.0 10.0 45.2158372'))
+        complex_ = (
+            '<complexFaultGeometry><faultTopEdge>%s</faultTopEdge>'
+            '<faultBottomEdge>%s</faultBottomEdge></complexFaultGeometry>' % (
+                line('10 45 0 10 45.1 0 10 45.2158372 0'),
+                line('10.09 45 12 10.09 45.1 15 10.09 45.2158372 13')))
+        fname = os.path.join(os.path.dirname(case_10.__file__),
+                             'source_model_char.xml')
+        with open(fname, encoding='utf-8') as f:
+            text = f.read()
+        end = '</simpleFaultGeometry>'
+        fault_a = text[text.index('<simpleFaultGeometry>'):
+                       text.index(end) + len(end)]
+        for geom in (simple, complex_):
+            tag = geom[1:geom.index('>')]
+            branch = (
+                '<logicTreeBranchSet branchSetID="bs_geom" uncertaintyType='
+                '"characteristicFaultGeometryAbsolute" applyToSources="A">'
+                '<logicTreeBranch branchID="b_g"><uncertaintyModel><surface>'
+                '%s</surface></uncertaintyModel><uncertaintyWeight>1.0'
+                '</uncertaintyWeight></logicTreeBranch></logicTreeBranchSet>'
+                '</logicTree>' % geom.replace(
+                    '<%s>' % tag, '<%s spacing="4">' % tag, 1))
+            rates = []
+            for job in (
+                    self.copy_case(case_10, {'source_model_char.xml': [
+                        (fault_a, geom)]}),
+                    self.copy_case(case_10, {
+                        'source_model_logic_tree_char.xml': [
+                            ('</logicTree>', branch)]})):
+                self.run_calc(
+                    job, 'job_char.ini', rupture_mesh_spacing='4',
+                    complex_fault_mesh_spacing='4',
+                    pfd_logic_tree_file='pfd_logic_tree_mammarella.xml')
+                rates.append(self.by_src()[0])
+            numpy.testing.assert_allclose(rates[1], rates[0], rtol=1e-6)
+
+    def test_case_10_source_ids_from_the_xml(self):
+        # applyToSources is checked against the source elements: the
+        # attributes of a source can come in any order, and a source in a
+        # comment is not a source (before, A was rejected with its name
+        # before its ID, and Ghost was accepted)
+        bset = 'branchSetID="bs_psr"'
+        dest = self.copy_case(case_10, {
+            'source_model.xml': [('id="A" name="Fault A"',
+                                  'name="Fault A" id="A"')],
+            'pfd_logic_tree.xml': [(bset, bset + ' applyToSources="A"')]})
+        self.run_calc(dest, 'job.ini')
+        ghost = '<!-- <simpleFaultSource id="Ghost" name="G"> -->'
+        dest = self.copy_case(case_10, {
+            'source_model.xml': [('</sourceGroup>',
+                                  ghost + '</sourceGroup>')],
+            'pfd_logic_tree.xml': [(bset, bset + ' applyToSources="Ghost"')]})
+        with self.assertRaises(InvalidFile) as ctx:
+            self.run_calc(dest, 'job.ini')
+        self.assertIn('no such source', str(ctx.exception))
+
+    def run_case_4_styles(self, values, p0):
+        # case_4 with a normal rupture (Mw 5) and a reverse one (Mw 6), and
+        # a FixedPrimarySR branch set per style, with the given values
+        old = ('<logicTreeBranchSet branchSetID="bs_1_primary_surf_rup"'
+               ' uncertaintyType="fdhaPrimarySRModel">')
+        bsets = ''.join(
+            '<logicTreeBranchSet branchSetID="bs_%s" uncertaintyType='
+            '"fdhaPrimarySRModel" applyToStyle="%s"><logicTreeBranch '
+            'branchID="SR_%s"><uncertaintyModel>[FixedPrimarySR]\n'
+            'value = %s</uncertaintyModel><uncertaintyWeight>1.0'
+            '</uncertaintyWeight></logicTreeBranch></logicTreeBranchSet>\n'
+            % (style, style, style, value) for style, value in values)
+        dest = self.copy_case(case_4, {'pfd_logic_tree.xml': [
+            (old, bsets + '<logicTreeBranchSet branchSetID="unused" '
+             'uncertaintyType="fdhaPrimarySRModel" applyToStyle='
+             '"strike-slip">'),
+            (' applyToBranches="B1_PRIMARY_SURF_RUP"', '')]})
+        with hdf5.File(os.path.join(dest, 'ssm.hdf5'), 'r+') as f:
+            f['1/rake'][:] = [-90., 90., 90.]
+            f['1/probs_occur'][:] = numpy.c_[p0, 1 - numpy.array(p0)]
+        self.run_calc(dest, 'job.ini')
+        return self.calc.datastore['mean_rates_by_src'][0, 0, :, 0]
+
+    def test_case_4_style_of_each_rupture(self):
+        # the style comes from the rake of each rupture, not from the source
+        # (a multi-fault source has none, i.e. strike-slip before). P(SR)
+        # multiplies the rate, so with 0.2 for the normal rupture and 0.6
+        # for the reverse one the rate is 0.2 lam0 + 0.6 lam1, lam0 and
+        # lam1 being the rates of each rupture alone with P(SR) = 1 (the
+        # other has P0 = 1)
+        both = [('normal', 1.), ('reverse', 1.)]
+        lam0 = self.run_case_4_styles(both, [.8, 1., .9])
+        lam1 = self.run_case_4_styles(both, [1., .7, .9])
+        self.assertGreater(lam1[-1], 10 * lam0[-1])
+        mixed = self.run_case_4_styles(
+            [('normal', .2), ('reverse', .6)], [.8, .7, .9])
+        numpy.testing.assert_allclose(mixed, .2 * lam0 + .6 * lam1,
+                                      rtol=1e-5)
+
+    def test_stat_curve_long_investigation_time(self):
+        # one level, two realizations: over a long investigation time the
+        # probability of the first one rounds to 1, and a rate recomputed
+        # from it saturates at 100 instead of 43.76
+        rates = numpy.array([[43.76, 0.5]])
+        weights = numpy.array([0.01, 0.99])
+        [mean] = get_stat_curve(rates, weights, mean_curve)
+        self.assertAlmostEqual(mean, -numpy.expm1(-(0.4376 + 0.495)))
+        [saturated] = to_probs(mean_curve(to_rates(to_probs(rates)).T,
+                                          weights))
+        self.assertGreater(saturated - mean, 0.1)
+
+    def test_case_3_weights_in_double_precision(self):
+        # the statistics use the weights of the realizations in double
+        # precision, as in the classical calculator: their float32 copy in
+        # the datastore moves a quantile at the cumulative weight of a
+        # realization (0.7 is stored as 0.69999999)
+        with mock.patch('openquake.calculators.displacement.get_stat_curve',
+                        wraps=get_stat_curve) as stat:
+            self.run_calc(case_3.__file__, 'job.ini')
+        weights = [rlz.weight[-1]
+                   for rlz in self.calc.full_lt.get_realizations()]
+        self.assertTrue(stat.call_args_list)
+        for call in stat.call_args_list:
+            self.assertEqual(call.args[1].dtype, numpy.float64)
+            numpy.testing.assert_array_equal(call.args[1], weights)
+
+    def run_case_4(self, probs_occur, **params):
+        # case_4 with other probabilities of occurrence of its 3 ruptures
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        dest = os.path.join(tmp, 'case_4')
+        shutil.copytree(os.path.dirname(case_4.__file__), dest)
+        with hdf5.File(os.path.join(dest, 'ssm.hdf5'), 'r+') as h5:
+            del h5['1/probs_occur']
+            h5['1/probs_occur'] = numpy.array(probs_occur, float)
+        # the source model declares the time of its probabilities, which
+        # must be the investigation time of the job
+        itime = params.get('investigation_time', '1.0')
+        ssm = os.path.join(dest, 'ssm.xml')
+        with open(ssm, encoding='utf-8') as f:
+            text = f.read()
+        with open(ssm, 'w', encoding='utf-8') as f:
+            f.write(text.replace('investigation_time="1.0"',
+                                 'investigation_time="%s"' % itime))
+        self.run_calc(os.path.join(dest, 'job.ini'), 'job.ini', **params)
+        dstore = self.calc.datastore
+        return (dstore['hcurves-rlzs'][0, 0, 0].astype(float),
+                dstore['mean_rates_by_src'][:])
+
+    def test_case_4_one_year(self):
+        # Same independent reference as test_case_4, before time scaling.
+        self.run_calc(case_4.__file__, 'job.ini')
+        ds = self.calc.datastore
+        expected = .0116108750233
+        numpy.testing.assert_allclose(ds['mean_rates_by_src'][0, 0, -1, 0],
+                                      expected, rtol=1e-6)
+        numpy.testing.assert_allclose(ds['hcurves-rlzs'][0, 0, 0, -1],
+                                      -numpy.expm1(-expected), rtol=1e-6)
+
+    def test_case_4_probabilities_of_occurrence(self):
+        # with infer_occur_rates = false (the default) the ruptures carry the
+        # distribution of the number of occurrences in the investigation
+        # time, used in full as in the classical calculator: P(no
+        # exceedance) = sum_k p(k) (1 - q)^k (before, zero hazard)
+        p0 = numpy.array([.8, .7, .9])  # P(no occurrence) of the ruptures
+        poisson, _ = self.run_case_4(numpy.c_[p0, 1 - p0],
+                                     infer_occur_rates='true')
+        # the Poisson distribution with the same P(no occurrence) gives the
+        # curve obtained by inferring the rates
+        k = numpy.arange(40)
+        lam = -numpy.log(p0)[:, None]
+        pmf = numpy.exp(-lam + k * numpy.log(lam) - numpy.cumsum(
+            numpy.log(numpy.maximum(k, 1))))
+        got, by_src = self.run_case_4(pmf, infer_occur_rates='false')
+        numpy.testing.assert_allclose(got, poisson, rtol=1e-6)
+        # exactly one and exactly two occurrences: no P(no occurrence) to
+        # infer a rate from, and P(no exceedance) is squared
+        one, by_src = self.run_case_4([[0., 1., 0.]] * 3,
+                                      infer_occur_rates='false')
+        two, _ = self.run_case_4([[0., 0., 1.]] * 3,
+                                 infer_occur_rates='false')
+        self.assertTrue((one > 0).all())
+        self.assertTrue(numpy.isfinite(by_src).all())
+        numpy.testing.assert_allclose(two, 1 - (1 - one) ** 2, rtol=1e-6)
+
+    def test_case_4_inferred_rates_investigation_time(self):
+        # the probabilities of occurrence refer to the investigation time:
+        # the same source over 50 years gives the same annual rates
+        p0 = numpy.array([.8, .7, .9])
+        curve1, by_src1 = self.run_case_4(numpy.c_[p0, 1 - p0],
+                                          infer_occur_rates='true')
+        p50 = p0 ** 50
+        curve50, by_src50 = self.run_case_4(
+            numpy.c_[p50, 1 - p50], infer_occur_rates='true',
+            investigation_time='50')
+        numpy.testing.assert_allclose(by_src50, by_src1, rtol=1e-6)
+        annual = -numpy.log1p(-curve1)
+        numpy.testing.assert_allclose(
+            curve50, -numpy.expm1(-50 * annual), rtol=1e-5)
+
+    def test_case_4_split_source(self):
+        # a multi-fault source with more ruptures than BLOCKSIZE is split in
+        # blocks "1:0", "1:1", which the tasks read from the datastore: a
+        # branch set with applyToSources="1" applies to them
+        bset = 'branchSetID="bs_1_primary_surf_rup"'
+        dest = self.copy_case(case_4, {'pfd_logic_tree.xml': [
+            (bset, bset + ' applyToSources="1"')]})
+        modes = []  # SWMR mode when the outputs are written
+        post_execute = DisplacementCalculator.post_execute
+
+        def spy(calc, *args):
+            modes.append(calc.datastore.hdf5.swmr_mode)
+            return post_execute(calc, *args)
+        with mock.patch('openquake.hazardlib.source.multi_fault.BLOCKSIZE', 2):
+            self.run_calc(case_4.__file__, 'job.ini')
+            ref = self.calc.datastore['hcurves-stats'][0, 0, 0]
+            with mock.patch.object(
+                    DisplacementCalculator, 'post_execute', spy):
+                self.run_calc(os.path.join(dest, 'job.ini'), 'job.ini')
+        ids = sorted(src.source_id for grp in self.calc.csm.src_groups
+                     for src in grp)
+        self.assertEqual(ids, ['1:0', '1:1'])
+        # the outputs are written after leaving the SWMR mode of the tasks
+        self.assertEqual(modes, [False])
+        numpy.testing.assert_allclose(
+            self.calc.datastore['hcurves-stats'][0, 0, 0], ref, rtol=1e-6)
+
+    def test_case_10_negative_binomial(self):
+        # fault A with a negative binomial TOM (rate 0.3, alpha 2): with q
+        # the probability that one event exceeds the level, the probability
+        # of no exceedance in the investigation time T is
+        # (1 + alpha * rate * T * q) ** (-1 / alpha); where q = 0 (off the
+        # trace, primary displacement only) there is no hazard at all
+        head = ('<characteristicFaultSource id="A" name="Fault A" '
+                'tectonicRegion="Active Shallow Crust">\n'
+                '        <incrementalMFD binWidth="0.1" minMag="6.0">\n'
+                '          <occurRates>1.0E-3</occurRates>')
+        sites = '10.0 45.1079186, 10.025 45.1079186'
+        poisson = self.copy_case(case_10, {'source_model_char.xml': [
+            (head, head.replace('1.0E-3', '0.3'))]})
+        negbinom = self.copy_case(case_10, {'source_model_char.xml': [
+            (head, head.replace('1.0E-3', '0.3').replace(
+                'tectonicRegion="Active Shallow Crust">',
+                'tectonicRegion="Active Shallow Crust" '
+                'tom="NegativeBinomialTOM" mu="0.3" alpha="2">', 1))]})
+
+        def run(path, **params):
+            self.run_calc(os.path.join(path, 'job_char.ini'), 'job_char.ini',
+                          sites=sites, **params)
+            on = numpy.argmin(numpy.abs(self.calc.sitecol.lons - 10.0))
+            curves = self.calc.datastore['hcurves-stats'][:, 0, 0]
+            return curves[on].astype(float), curves[1 - on]
+        poe, _ = run(poisson)
+        q = -numpy.log1p(-poe) / 0.3  # exceedance probability of one event
+        self.assertTrue((q > 0).all())
+        for itime in (1, 50):
+            got, off = run(negbinom, investigation_time=str(itime))
+            expected = 1 - (1 + 2 * 0.3 * itime * q) ** -.5
+            # the closed form is the series summed by the TOM itself
+            tom = NegativeBinomialTOM(itime, mu=0.3, alpha=2.)
+            numpy.testing.assert_allclose(
+                1 - tom.get_probability_no_exceedance(0.3, q[None])[0],
+                expected, rtol=1e-9)
+            numpy.testing.assert_allclose(got, expected, rtol=1e-5)
+            numpy.testing.assert_array_equal(off, 0.)
+
+    def test_case_4_nonfinite_probabilities(self):
+        # A NaN can pass the HDF5 PMF sum check and hide valid ruptures.
+        probs = [[numpy.nan, .2], [.7, .3], [.9, .1]]
+        with self.assertRaisesRegex(InvalidFile, 'Non-finite occurrence'):
+            self.run_case_4(probs, infer_occur_rates='false')
+
+    def test_case_4_single_precision_probabilities(self):
+        # the probabilities of occurrence stored in single precision do not
+        # sum to 1 exactly (0.9 + 0.1 = 0.99999998): they are normalized,
+        # and off the trace (primary displacement only, q = 0) the hazard
+        # is exactly 0
+        sites = '10.25 45.0, 10.25 45.015'
+        curves = {}
+        for dtype in ('float64', 'float32'):
+            dest = self.copy_case(case_4, {})
+            lt = os.path.join(dest, 'pfd_logic_tree.xml')
+            with open(lt, encoding='utf-8') as f:
+                text = f.read()
+            primary = text[:text.index(
+                '<logicTreeBranchSet branchSetID="bs_3_secondary_surf_rup"')]
+            with open(lt, 'w', encoding='utf-8') as f:
+                f.write(primary + '</logicTree>\n</nrml>\n')
+            with hdf5.File(os.path.join(dest, 'ssm.hdf5'), 'r+') as h5:
+                del h5['1/probs_occur']
+                h5['1/probs_occur'] = numpy.array(
+                    [[.9, .1], [.7, .3], [.9, .1]], dtype)
+            self.run_calc(os.path.join(dest, 'job.ini'), 'job.ini',
+                          sites=sites, infer_occur_rates='false')
+            on = numpy.argmin(numpy.abs(self.calc.sitecol.lats - 45.0))
+            hcurves = self.calc.datastore['hcurves-stats'][:, 0, 0]
+            curves[dtype] = hcurves[on], hcurves[1 - on]
+        for dtype, (on_trace, off_trace) in curves.items():
+            self.assertTrue((on_trace > 0).all())
+            numpy.testing.assert_array_equal(off_trace, 0.)
+        numpy.testing.assert_allclose(
+            curves['float32'][0], curves['float64'][0], rtol=1e-6)
+
+    def test_case_10_mutex_sources(self):
+        # the calculator does not use the weights of mutually exclusive
+        # sources: such a group is rejected
+        group = ('<sourceGroup name="faults" '
+                 'tectonicRegion="Active Shallow Crust">')
+        dest = self.copy_case(case_10, {'source_model_char.xml': [
+            ('id="A"', 'id="fault:0"'), ('id="B"', 'id="fault:1"'),
+            (group, group.replace(
+                '>', ' src_interdep="mutex" srcs_weights="0.25 0.75">'))]})
+        with self.assertRaises(InvalidFile) as ctx:
+            self.run_calc(os.path.join(dest, 'job_char.ini'), 'job_char.ini')
+        self.assertIn('mutually exclusive', str(ctx.exception))
+
+    def test_case_10_cluster_sources(self):
+        # the calculator does not use the occurrence rate of a cluster of
+        # sources: such a group is rejected
+        group = ('<sourceGroup name="faults" '
+                 'tectonicRegion="Active Shallow Crust">')
+        dest = self.copy_case(case_10, {'source_model_char.xml': [
+            (group, group.replace('>', ' cluster="true" tom="PoissonTOM" '
+                                  'occurrence_rate="0.1">'))]})
+        with self.assertRaises(InvalidFile) as ctx:
+            self.run_calc(os.path.join(dest, 'job_char.ini'), 'job_char.ini')
+        self.assertIn('cluster', str(ctx.exception))
+
+    def test_case_4_inferred_rate_from_zero_probability(self):
+        # infer_occur_rates = true needs P(no occurrence) > 0
+        # MultiFaultSource already rejects this during conversion.
+        with self.assertRaisesRegex(AssertionError, 'P0=0 for rupture 0'):
+            self.run_case_4([[0., 1.], [.7, .3], [.9, .1]],
+                            infer_occur_rates='true')
+
+
+def test_single_event():
+    # A 50-year Bernoulli forecast p=0.8, conditional exceedance q=0.5.
+    rate = explicit_rates([.2, .8], numpy.array([[.5]]))
+    numpy.testing.assert_allclose(-numpy.expm1(-rate), [[.4]], rtol=1e-14)
+    numpy.testing.assert_allclose(rate / 50, [[-numpy.log(.6) / 50]])
+
+
+def test_explicit_rates():
+    # exactly 20 occurrences: -log P(no exceedance) = -20 log(1 - q) in both
+    # tails (P(no exceedance) = 1e-20 at q = 0.9, where the probability of
+    # exceedance rounds to 1); at q = 1, the rate at the largest q below 1,
+    # 20 * 53 log 2, which is larger than -log 1e-45
+    probs = numpy.zeros(21)
+    probs[20] = 1.
+    q = numpy.array([[0., 1e-12, .9, .99, 1.]])
+    expected = [0., -20 * numpy.log1p(-1e-12), -20 * numpy.log(.1),
+                -20 * numpy.log(.01), 20 * 53 * numpy.log(2.)]
+    numpy.testing.assert_allclose(explicit_rates(probs, q)[0], expected,
+                                  rtol=1e-12)
+    # no floor on a positive probability of no exceedance: 40 occurrences
+    # at q = 0.99 give 1e-80, i.e. a rate of 184.2
+    probs = numpy.zeros(41)
+    probs[40] = 1.
+    numpy.testing.assert_allclose(
+        explicit_rates(probs, numpy.array([[.99]])), [[-40 * numpy.log(.01)]],
+        rtol=1e-12)
+    # P(no exceedance) below the smallest double, subnormal probabilities
+    # and subnormal q: the expected underflows do not raise in strict mode
+    probs = numpy.zeros(1001)
+    probs[1000] = 1.
+    poisson = stats.poisson.pmf(numpy.arange(60), 1e-6)
+    dense = stats.poisson.pmf(numpy.arange(1200), 10.)  # subnormal entries
+    with numpy.errstate(all='raise'):
+        many = explicit_rates(probs, numpy.array([[.9]]))
+        tiny = explicit_rates(poisson, numpy.array([[1e-300]]))
+        mean = explicit_rates(dense, numpy.array([[.1]]))
+        subq = explicit_rates([0., 1.], numpy.array([[1e-310]]))
+    numpy.testing.assert_allclose(many, [[-1000 * numpy.log(.1)]], rtol=1e-12)
+    numpy.testing.assert_allclose(tiny, [[1e-306]], rtol=1e-12)
+    numpy.testing.assert_allclose(mean, [[1.]], rtol=1e-12)  # 10 * 0.1
+    numpy.testing.assert_allclose(subq, [[1e-310]], rtol=1e-12)
+    # q = 1 with a positive probability of no occurrence
+    numpy.testing.assert_allclose(
+        explicit_rates([.3, .7], numpy.ones((1, 1))), [[-numpy.log(.3)]],
+        rtol=1e-12)
+    # probabilities stored in single precision: exactly 0 where q = 0
+    probs32 = numpy.array([.9, .1], numpy.float32)
+    assert explicit_rates(probs32, numpy.zeros((1, 3))).tolist() == [[0.] * 3]
+    # At nonzero q the small float32 normalization error is observable.
+    p0, p1 = probs32.astype(float)
+    numpy.testing.assert_allclose(
+        explicit_rates(probs32, numpy.array([[.5]])),
+        [[-numpy.log1p(-.5 * p1 / (p0 + p1))]], rtol=1e-12)
+
+
+def test_explicit_rates_certainty():
+    # at q = 1 only p(0) is left: the rate is -log max(p(0), 1e-45) (69.1
+    # for p(0) = 1e-30), and it does not decrease as the occurrence becomes
+    # more likely
+    p0s = [.5, 1e-17, 1e-30, 1e-46, 0.]
+    rates = [explicit_rates([p0, 1. - p0], numpy.ones((1, 1)))[0, 0]
+             for p0 in p0s]
+    numpy.testing.assert_allclose(
+        rates, -numpy.log(numpy.maximum(p0s, 1e-45)), rtol=1e-12)
+    # in single precision p(0) = 1e-46 is 0: the same rate
+    probs32 = numpy.array([1e-46, 1.], numpy.float32)
+    assert explicit_rates(probs32, numpy.ones((1, 1)))[0, 0] == rates[-1]
+    # and it grows with q: the largest double below 1, then 1
+    q = numpy.array([[numpy.nextafter(1., 0.), 1.]])
+    numpy.testing.assert_allclose(
+        explicit_rates([0., 1.], q), [[53 * numpy.log(2.), rates[-1]]],
+        rtol=1e-12)
+    # three or more certain occurrences: at q = 1, the rate at the largest q
+    # below 1 (53 log 2 per occurrence), since -log 1e-45 is lower, so that
+    # the rate never decreases as q grows (40 occurrences: 184.2 at 0.99)
+    probs = numpy.zeros(41)
+    probs[40] = 1.
+    q = numpy.array([[.99, numpy.nextafter(1., 0.), 1.]])
+    numpy.testing.assert_allclose(
+        explicit_rates(probs, q), [[-40 * numpy.log(.01),
+                                    40 * 53 * numpy.log(2.),
+                                    40 * 53 * numpy.log(2.)]], rtol=1e-12)
+    # exactly 2 occurrences, with the model of Petersen et al. (2011) at
+    # 0.1 mm (q = 1 where P(SR) = 1) and weights 0.99 and 0.01 on P(SR) = 0.2
+    # and 1: -log 1e-45 at q = 1, so the mean is 0.7719 (the 0.7119 of the
+    # model needs 1 - q from the model)
+    rates = [explicit_rates([0., 0., 1.], numpy.array([[q]]))[0, 0]
+             for q in (.2, 1.)]
+    numpy.testing.assert_allclose(
+        rates, [-2 * numpy.log(.8), -numpy.log(1e-45)], rtol=1e-12)
+    numpy.testing.assert_allclose(
+        get_stat_curve(numpy.array([rates]), numpy.array([.99, .01]),
+                       mean_curve), [.77190369], rtol=1e-7)
+    # the model of Petersen et al. (2011) gives q = 1 at 0.1 mm for M 7.5 at
+    # x/L = 0.517, where 1 - q is 3.7e-18: with weights 0.99 and 0.01 on
+    # P(SR) = 0.2 and 1 the mean is finite (0.7155, as before; the exact
+    # 0.463 needs 1 - q from the model), and so is the std (an infinite rate
+    # gave a mean of 1 and a NaN std)
+    rates = numpy.array([[-numpy.log(.8), -numpy.log(1e-45)]])  # (L, R)
+    weights = numpy.array([.99, .01])
+    numpy.testing.assert_allclose(
+        get_stat_curve(rates, weights, mean_curve), [.71551514], rtol=1e-7)
+    assert numpy.isfinite(get_stat_curve(rates, weights, std_curve)).all()
+    # a quantile at the cumulative weight of a realization, next to a large
+    # rate (1000 occurrences at q = 0.99): 0.2 with the weights in double
+    # precision, 0.20015 with their float32 copy in the datastore
+    rates = numpy.array([[-numpy.log(.8), -1000 * numpy.log(.01)]])
+    numpy.testing.assert_allclose(
+        get_stat_curve(rates, numpy.array([.7, .3]),
+                       functools.partial(quantile_curve, .7)), [.2],
+        rtol=1e-12)

@@ -18,10 +18,9 @@ interest for the design of infrastructure that crosses active faults
 How it works
 -------------
 
-The engine reads a standard fault source model (simple, complex or
-multi-fault sources). For each rupture at the surface (see below) and
-for each hazard site, it computes annual exceedance rates of
-displacement:
+The engine reads simple, complex, kite, characteristic, multi-fault and
+non-parametric sources. For Poisson occurrences, the annual exceedance
+rates at each site for a surface-reaching rupture are
 
 - the *principal* rate, for displacement on the fault trace itself,
   ``lambda_p = rate * P(SR) * P(D > d | SR) * W_p(r)``;
@@ -64,27 +63,54 @@ sources are given one by one: one whose top edge is deeper than the
 tolerance is skipped, without a warning (for a surface made of several
 sections, the top edge is the area-weighted mean of theirs).
 
+Occurrence probabilities
+************************
+
+For explicit probabilities of zero, one, two or more occurrences over
+the investigation time, let ``q`` be the conditional probability of
+exceeding a displacement level in one event, including the probability
+of surface rupture and the location weights. Each rupture contributes
+``P(no exceedance) = sum_k p(k) (1 - q)^k``. Independent ruptures
+combine by multiplication of these probabilities. Mutually exclusive
+source or rupture groups and clusters are rejected.
+
+For example, ``probs_occur="0.2 0.8"`` in a non-parametric source
+specifies at most one event. If ``q = 0.5``, the exceedance probability
+is 0.4. Supply the probabilities for the job's ``investigation_time``.
+The engine does not derive renewal probabilities from recurrence
+parameters. For a multi-fault source use ``infer_occur_rates = false``
+to retain the occurrence distribution. Setting it to true infers a
+Poisson rate from the probability of zero occurrences.
+
+For a negative binomial temporal occurrence model the probability of
+no exceedance is ``(1 + alpha * rate * T * q)^(-1 / alpha)``. The
+calculator uses the closed form to include the entire count distribution.
+
 .. warning::
 
-   PFD reads the geometry of explicit ruptures in non-parametric
-   sources but cannot yet compute annual rates from their occurrence
-   probabilities. For these ruptures, ``mean_rates_by_src`` can contain
-   NaNs. A job with only non-parametric sources can show zero hazard
-   curves even when occurrence probabilities are positive. Do not
-   interpret those zeros as evidence of zero hazard.
+   For explicit counts, a model can round ``q`` to 1 at small displacement
+   levels. At ``q = 1`` the exact rate is ``-log(p(0))``, infinite if
+   ``p(0) = 0``. To keep statistics finite and the rate nondecreasing,
+   the calculator uses the larger of ``-log(max(p(0), 1e-45))`` and the
+   rate at the largest floating-point value below 1. This approximation
+   can materially change weighted means and equivalent annual rates.
+   Check individual realizations when interpreting these levels.
 
 The faulting style (normal, reverse or strike-slip) of each
 rupture is derived from its rake: normal for -150 <= rake <= -30,
-reverse for 30 <= rake <= 150, strike-slip otherwise, and it is used
-to select the models that apply to the source.
+reverse for 30 <= rake <= 150, strike-slip otherwise, and it selects
+the branch sets with ``applyToStyle`` that apply to the rupture (the
+ruptures of a multi-fault source can have different styles); another
+value of ``applyToStyle`` is an error.
 
 The PFD models are epistemic-regression models ported from the
 `oq-pfdha <https://github.com/gem/oq-pfdha>`_ toolkit; the engine calls
 them through the rate kernel in
 :mod:`openquake.hazardlib.calc.displacement`. Unlike the ground-shaking
 machinery there are no ground motion prediction equations (GMPEs): the
-hazard levels are displacement thresholds in meters, and the kernel
-computes annual rates.
+hazard levels are displacement thresholds in meters. For explicit
+counts the calculator calls the kernel with a unit rate to obtain
+the per-event exceedance probability.
 
 Inputs
 -------
@@ -162,7 +188,13 @@ The PFD logic tree is also *source-oriented*: a
 branch set can carry the attributes ``applyToSources`` (a
 space-separated list of source IDs) and ``applyToStyle`` (normal,
 reverse or strike-slip), so that different model combinations can be
-applied to different sources or faulting styles. The total number of
+applied to different sources or faulting styles. As in the source model
+logic tree, ``applyToSources`` names sources of the source models, and a
+source that does not exist is an error. By the colon convention of the
+engine, sources with IDs ``fault:17`` and ``fault:18`` are fragments of
+the source ``fault``, which is the name to use; the copies of a source
+repeated in several source models and the blocks of a split multi-fault
+source belong to the source as well. The total number of
 realizations of a displacement calculation is the product of the
 number of source model realizations and the number of paths of the
 PFD logic tree.
@@ -274,20 +306,25 @@ measure levels:
 
 - hazard maps: set ``poes`` to get the displacement corresponding to
   each probability of exceedence; the export key is ``hmaps``
-- per-source rates: the mean annual rate contributed by each source,
+- per-source rates: each source's mean equivalent annual rate,
   as ``mean_rates_by_src`` (the export key is ``mean_rates_by_src``),
-  useful to see which fault drives the hazard at a site
+  useful to see which fault drives the hazard at a site; as in the
+  classical calculator, the fragments of a source (``fault:17``,
+  ``fault:18``) and its copies in several source models are added
+  together under its name (``fault``)
 - source information: ``source_info`` and ``source_data`` tables with
   the number of contexts, ruptures and the computation time per
   source
 
-As in the classical calculator, the hazard curves are probabilities of
-exceedence in the investigation time, :math:`1 - \exp(-\lambda\,T)`
-with :math:`\lambda` the annual rate and :math:`T` the
-``investigation_time``, and the hazard maps refer to the ``poes`` in
-that time (or to the ``return_periods``). With
-``investigation_time = 1.0`` the curves are close to the annual rates
-where these are small. ``mean_rates_by_src`` contains annual rates.
+Hazard curves report probabilities of exceedance over the investigation
+time T. The integrated rate is the negative logarithm of the probability
+of no exceedance. The calculator takes statistics over these integrated
+rates, then converts them to probabilities. The mean curve can therefore
+differ from a weighted arithmetic mean of realization probabilities.
+Use ``individual_rlzs = true`` for the individual probabilities.
+``mean_rates_by_src`` reports mean integrated rates divided by T.
+For non-Poisson models these are equivalent annual exceedance rates for
+this window. Changing T requires the corresponding occurrence inputs.
 
 Caveats
 --------
@@ -396,8 +433,7 @@ Models of the probability of principal surface rupture P(SR | M).
        overrides the corresponding value for matching sources and
        triggers a warning. Use ``applyToSources`` to limit an independent
        estimate of ``Zs_mu`` to the sources it describes. Setting
-       ``Zs_mu`` changes only the depth input. Annual rates for
-       non-parametric sources remain unavailable.
+       ``Zs_mu`` changes only the depth input.
    * - ``MammarellaEtAl2024PrimarySR``
      - Mammarella et al. (2024)
      - all
