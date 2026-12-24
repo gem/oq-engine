@@ -34,7 +34,6 @@ from openquake.hazardlib.geo import Point, Line
 from openquake.hazardlib.geo.geodetic import spherical_to_cartesian
 from openquake.hazardlib.geo.mesh import Mesh
 from openquake.hazardlib.geo.surface import SimpleFaultSurface
-from openquake.hazardlib.imt import PGA, SA
 from openquake.hazardlib.site import SiteCollection
 from openquake.hazardlib.source.rupture import BaseRupture
 from openquake.hazardlib.gsim.mgmpe import grid_adjusted_gmpe as mod

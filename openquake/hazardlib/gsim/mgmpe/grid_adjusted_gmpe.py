@@ -29,7 +29,7 @@ import numpy as np
 from numba import types, typeof
 from numba.typed import Dict
 
-from openquake.hazardlib import const, imt as imt_module
+from openquake.hazardlib import const
 from openquake.baselib.general import gen_slices
 from openquake.baselib.performance import compile
 from openquake.hazardlib.geo.geodetic import (
