@@ -6,6 +6,9 @@
     GridAdjustedGMPE via a new `clon_clat_cdep` distance variant.
 
   [Michele Simionato]
+  * Classical calculations: "updating pnes" is ~2.5x faster for parametric
+    ruptures, thanks to a vectorized kernel and to the contexts being sorted
+    by magnitude and site
   * Faster classical calculations with the Atkinson and Boore (2006),
     Pezeshk et al. (2011) and Silva et al. (2002) GMPEs and with
     NRCan15SiteTerm: the distance and site terms are computed once for

@@ -25,7 +25,7 @@ from openquake.baselib.general import cached_property, humansize
 from openquake.baselib.performance import compile
 from openquake.hazardlib.tom import get_pnes, PoissonTOM
 from openquake.hazardlib.contexts.collapse import collapse_ctx
-from openquake.hazardlib.contexts.computer import gen_poes
+from openquake.hazardlib.contexts.computer import gen_poes, gen_poes_by_mag
 from openquake.hazardlib.hazard_maps import (
     EPSILON as EPSILON, compute_hazard_maps, compute_hmaps as compute_hmaps,
     get_mean_curve as get_mean_curve, check_hmaps as check_hmaps,
@@ -218,6 +218,36 @@ def update_pmap_r(arr, poes, rates, probs_occur, sidxs, itime):
                     rate, probs, poe[:, g].astype(numpy.float64), itime))
 
 
+# NB: this is the critical kernel for the classical calculator: the levels
+# are contiguous both in the rates and in the PoEs, so the inner loop is
+# vectorized; skipping the zero PoEs is slower because of the branches.
+# The weights are in float64, so the only rounding to float32 is in the sum
+@compile("(float32[:, :, ::1], float32[:, :, ::1], float64[:], uint32[:],"
+         " int64)")
+def update_rates(ratesNGL, poesGnL, weights, sidxs, g0):
+    # ratesNGL[sidxs[n], g0 + g] += poesGnL[g, n] * weights[n]
+    G, n, L = poesGnL.shape
+    for i in range(n):
+        sidx = sidxs[i]
+        weight = weights[i]
+        for g in range(G):
+            for lvl in range(L):
+                ratesNGL[sidx, g0 + g, lvl] += poesGnL[g, i, lvl] * weight
+
+
+def _sort_by_mag_sid(ctx):
+    # Sort the contexts by magnitude (rounded to 3 digits) and site, so that
+    # each magnitude is a slice and the rates of a site are updated by
+    # consecutive rows, i.e. they stay in the CPU cache.
+    # Returns the sorted contexts and the limits of the slices
+    ctx.mag = numpy.round(ctx.mag, 3)  # as in gen_poes
+    mags, inv = numpy.unique(ctx.mag, return_inverse=True)
+    key = inv.astype(numpy.uint64) << numpy.uint64(32) | ctx.sids
+    counts = numpy.bincount(inv, minlength=len(mags))
+    stops = numpy.cumsum(counts)
+    return ctx[numpy.argsort(key, kind='stable')], zip(stops - counts, stops)
+
+
 @compile(sig_m)
 def update_pmap_m(arr, poes, rates, probs_occur, weights, sidxs, itime):
     _N, _L, G = arr.shape
@@ -288,7 +318,10 @@ class MapArray(object):
         and build the .sidx array
         """
         assert 0 <= value <= 1, value
-        self.array = numpy.empty(self.shape, F32)
+        # the shape is (N, L, G), but the levels are contiguous in memory, as
+        # in the PoEs, so that update_rates can be vectorized
+        N, L, G = self.shape
+        self.array = numpy.empty((N, G, L), F32).transpose(0, 2, 1)
         self.array.fill(value)
         return self
 
@@ -409,6 +442,10 @@ class MapArray(object):
             if len(groups) > 1:
                 _update_by_group(self, cmaker, ctx, groups)
                 return
+        if (self.rates and not rup_mutex and not cmaker.cluster and
+                ctx.probs_occur.shape[1:] == (0,)):
+            self._update_poisson(cmaker, ctx)
+            return
         # Independent ruptures accept float32 PoEs: parametric arithmetic uses
         # float64 rates, and nonparametric PoEs are converted before get_pnes.
         dtype = F64 if rup_mutex or cmaker.cluster else F32
@@ -423,6 +460,23 @@ class MapArray(object):
             else:
                 with cmaker.upd_mon:
                     self.update_indep(poes, ctxt, cmaker.tom.time_span)
+
+    # fast lane for the rates of parametric ruptures, i.e. the usual case
+    def _update_poisson(self, cmaker, ctx):
+        with cmaker.upd_mon:
+            ctx, slices = _sort_by_mag_sid(ctx)
+            # read the record fields only once, since it is slow
+            sidxs = self.sidx[ctx.sids]
+            weights = ctx.occurrence_rate * cmaker.tom.time_span
+            ratesNGL = self.array.transpose(0, 2, 1)
+        for start, stop in slices:  # one magnitude at the time
+            cmaker.cfactor[0] += stop - start
+            for poes, _mea, _sig, _tau, slc in gen_poes_by_mag(
+                    cmaker, ctx[start:stop]):
+                with cmaker.upd_mon:
+                    s = slice(start + slc.start, start + slc.stop)
+                    update_rates(ratesNGL, poes.transpose(2, 0, 1),
+                                 weights[s], sidxs[s], 0)
 
     def update_indep(self, poes, ctxt, itime, rates=None, gslc=slice(None)):
         """
@@ -439,6 +493,14 @@ class MapArray(object):
         # like update_indep, but taking the plain arrays of the fields
         # (faster, since numpy record field access is slow)
         sidxs = self.sidx[sids]
+        if self.rates and probs_occur.shape[1:] == (0,):  # parametric
+            ratesNGL = self.array.transpose(0, 2, 1)
+            poesGnL = poes.transpose(2, 0, 1)
+            if (ratesNGL.flags.c_contiguous and poesGnL.flags.c_contiguous
+                    and poes.dtype == F32):
+                update_rates(ratesNGL, poesGnL, rates * itime, sidxs,
+                             gslc.start or 0)
+                return
         arr = self.array[:, :, gslc]  # a view
         if self.rates:
             update_pmap_r(arr, poes, rates, probs_occur, sidxs, itime)
