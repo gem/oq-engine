@@ -3,6 +3,10 @@
   * Prevent event ID collisions when merging sparse HDF5 GMFs.
   * Correct GC2 distances for reversed bent fault traces.
 
+  [Mayar Ariss]
+  * Fixed the average connectivity losses of event based calculations
+    with full enumeration, which were inf or NaN.
+
   [Christopher Brooks]
   * Fixed ESHM20 BCHydro XVF taper validation to prevent silently
     ignored arguments and NaN predictions from invalid bounds;

@@ -70,6 +70,13 @@ class InfrastructureRiskTestCase(CalculatorTestCase):
         # positive-semidefinite
         self.run_calc(case_3.__file__, 'job_scenario.ini')
 
+    def test_case_3_event_based(self):
+        # event based with full enumeration (number_of_logic_tree_samples
+        # is 0): the average efficiency loss must be finite
+        self.run_calc(case_3.__file__, 'job_eb.ini')
+        avg = self.calc.datastore.read_df('infra-avg_loss')
+        assert numpy.isfinite(avg.to_numpy()).all(), avg
+
     def test_demand_supply(self):
         self.run_calc(demand_supply.__file__, 'job.ini')
         outputs_list = (
