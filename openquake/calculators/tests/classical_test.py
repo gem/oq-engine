@@ -763,9 +763,6 @@ class ClassicalTestCase(CalculatorTestCase):
         rates = numpy.array([[.02, .01, .005]]) * oq.investigation_time
         aac(autogrid.get_hmaps(rates, imtls, oq), [[[.2]]])
 
-    # the stop after the calibration does not depend on the sampling
-    @mock.patch('openquake.calculators.autogrid.random_filter',
-                new=lambda objs, _factor: objs)
     def test_calibration_only(self):
         # oq engine --calibrate job.ini: the calibration is stored and the
         # preclassical stops before the splitting of the sources
@@ -791,16 +788,47 @@ class ClassicalTestCase(CalculatorTestCase):
         self.assertLess(nctxs[1], nctxs[0] * .6)
         aac(hmaps[1], hmaps[0], rtol=.02, atol=.002)
 
+    # NB: calibrate_group must run in the current process, since the mock of
+    # random_filter does not see the calls performed in the workers
+    @mock.patch.dict('os.environ', {'OQ_DISTRIBUTE': 'no'})
+    def test_calibration_sampling(self):
+        # with a sample of the point sources the rates and the weights must
+        # be rescaled, or else the hazard and the errors are underestimated
+        run_calibration = autogrid.run_calibration
+
+        def reference(full_weight):
+            refs = []
+
+            def run(*args):
+                res = run_calibration(*args)
+                refs.append(res.get(autogrid.REFERENCE))
+                return res
+            with mock.patch.object(autogrid, 'FULL_WEIGHT', full_weight), \
+                    mock.patch.object(autogrid, 'run_calibration', run):
+                self.run_calc(case_43.__file__, 'job.ini',
+                              calculation_mode='preclassical',
+                              calibration_only='true', concurrent_tasks='4')
+            return refs[0]  # the reference is computed in the first round
+
+        full = reference(autogrid.FULL_WEIGHT)
+        with mock.patch.object(autogrid, 'random_filter',
+                               side_effect=autogrid.random_filter) as rf:
+            sample = reference(0)
+        rf.assert_called()
+        self.assertEqual(rf.call_args[0][1], autogrid.MIN_FRACTION)
+        # without rescaling the ratios would be around MIN_FRACTION
+        aac(sample['rates'].sum() / full['rates'].sum(), 1, atol=.1)
+        aac(sample['band'].sum() / full['band'].sum(), 1, atol=.1)
+        aac(sample['weight'] / full['weight'], 1, atol=.1)
+
     # 18 calibration batches of 15-101 sources; with MAX_PAIRS=1 there
     # was a batch per source (1042 batches) and the test was 2x slower
     @mock.patch('openquake.calculators.autogrid.MAX_PAIRS', 100_000)
-    # the full calibration, i.e. without the random sample, is checked here
-    @mock.patch('openquake.calculators.autogrid.random_filter',
-                new=lambda objs, _factor: objs)
     def test_case_43(self):
         # this is a test for pointsource_distance and ps_grid_spacing=auto
         # it also checks running a classical after a preclassical
         # Force separate source batches and check their accumulated rates.
+        # The model is small, so the calibration uses all the point sources.
         self.run_calc(case_43.__file__, 'job.ini',
                       calculation_mode='preclassical', concurrent_tasks='4')
         oq = self.calc.datastore['oqparam']
@@ -1735,6 +1763,33 @@ class CalibrateBatchTestCase(unittest.TestCase):
                 {}, {0: cm}, ref, None, [30, 45], [15, 25, 50, 75], None,
                 site_fraction=.02)
         self.assertEqual(best, (30, 50))
+
+    def test_sample_points(self):
+        # all the points below the limit, then a fraction inversely
+        # proportional to the weight, but not less than MIN_FRACTION
+        points = list(range(900))
+        with mock.patch.object(autogrid, '_grid_and_weight',
+                               lambda pts, *args: [(p, 10) for p in pts]):
+            for limit, fraction in [
+                    (9000, 1), (6750, .75), (90, autogrid.MIN_FRACTION)]:
+                sample, factor = autogrid._sample_points(
+                    points, None, 300., limit)
+                aac(len(sample) / 900, fraction, atol=.05)
+                aac(len(sample) * factor, 900)
+
+    def test_single_group_is_parallel(self):
+        # a Starmap with a single task runs also its subtasks sequentially,
+        # unless the number of tasks is unknown; the limit is per group
+        for ngroups in (1, 2):
+            ids = range(ngroups)
+            with mock.patch.object(autogrid.parallel, 'Starmap') as smap:
+                autogrid.run_calibration(
+                    [], {i: None for i in ids}, None, {i: None for i in ids},
+                    None)
+            args = smap.call_args[0][1]
+            self.assertEqual(hasattr(args, '__len__'), ngroups > 1)
+            self.assertEqual([a[-1] for a in args],
+                             [autogrid.FULL_WEIGHT / ngroups] * ngroups)
 
     def test_exceedance_stats(self):
         # Two perfectly correlated values per site count as one site.

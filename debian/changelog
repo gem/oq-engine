@@ -1,4 +1,8 @@
   [Christopher Brooks]
+  * Added closest-rupture-point ray origin as an alternative to the
+    epicentral default in GridAdjustedGMPE. The convention is picked
+    from the path_ray_origin attribute of the HDF5 grid file. When
+    set, the cell lengths sum to Rrup rather than Repi.
   * Added closest-point depth (cdep) to the closest-point context
     mechanism, propagated through collapse (kept distinct per ray
     origin) and minimum_distance (unclipped), with PointRupture
