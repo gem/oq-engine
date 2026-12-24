@@ -23,20 +23,20 @@ import numpy
 
 # Paired distance names expand to their component ctx columns.
 _PAIRED_DISTANCE_COLS = {
-    'clon_clat': ('clon', 'clat'),
+    'clon_clat': ('clon', 'clat', 'cdep'),
     'rx_ry0': ('rx', 'ry0'),
 }
 
 # True coordinates (angular lon/lat): grouped exactly so rays at
 # different origins stay distinct.
-EXACT_DISTANCE_COLS = frozenset({'clon', 'clat'})
+EXACT_DISTANCE_COLS = frozenset({'clon', 'clat', 'cdep'})
 
 # Fields skipped by minimum_distance clipping. The floor is only
 # meaningful for scalar distance magnitudes (rrup, rjb, rhypo, repi);
 # clipping angular lon/lat or the signed rx / ry0 would silently
 # corrupt the GMM's hanging-wall / on-strike branches. Log-binning on
 # rx / ry0 in collapse_ctx already preserves sign, so they stay there.
-UNCLIPPED_DISTANCE_COLS = frozenset({'clon', 'clat', 'rx', 'ry0'})
+UNCLIPPED_DISTANCE_COLS = frozenset({'clon', 'clat', 'cdep', 'rx', 'ry0'})
 
 
 def collapse_ctx(ctx, rparams, dparams, prec):

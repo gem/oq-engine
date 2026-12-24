@@ -111,4 +111,4 @@ class IMC(Enum):
 
 #: Distance parameters known to the GSIMs and the ContextMaker
 KNOWN_DISTANCES = frozenset('''rrup rx_ry0 rx ry0 rjb rhypo repi rcdpp azimuth
-azimuthcp rvolc clon_clat clon clat rtor x_l'''.split())
+azimuthcp rvolc clon_clat clon clat cdep rtor x_l'''.split())
