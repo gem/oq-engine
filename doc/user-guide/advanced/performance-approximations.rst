@@ -153,7 +153,7 @@ The calibration works as follows (in engine v3.27, it may change in the future):
 - The reference uses a ``pointsource_distance`` of 100 km to limit the cost
   for models with large maximum distances.
 - With automatic spacing, the engine tries 45, 30 and 15 km in that order.
-  At each spacing it tests point-source distances of 15, 25, 50 and 75 km.
+  At each spacing it tests point-source distances of 0, 25, 50 and 75 km.
   A spacing or distance specified in the job file stays fixed.
 - The engine divides the absolute difference in each hazard map value by
   ``0.002 + 0.02 * |reference|``, with accelerations in g. It stops at the

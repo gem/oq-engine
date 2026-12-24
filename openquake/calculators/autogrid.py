@@ -56,7 +56,7 @@ Candidate = namedtuple(
     'ps_grid_spacing pointsource_distance weight mean_err p99_err p99_norm')
 
 GRID_SPACINGS = [15., 30., 45.]  # candidate values in km
-PS_DISTANCES = [15., 25., 50., 75.]  # candidate values in km
+PS_DISTANCES = [0., 25., 50., 75.]  # candidate values in km
 # reference (ps_grid_spacing, pointsource_distance): no gridding and
 # pointsource_distance = 100 km; using 1000 km would be exact but too
 # expensive with large maximum distances (e.g. in AUS)
