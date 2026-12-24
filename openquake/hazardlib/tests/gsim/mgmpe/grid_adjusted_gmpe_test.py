@@ -20,14 +20,22 @@ import pickle
 import shutil
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest import mock, skipIf
 from pathlib import Path
+import h3
 import h5py
 import numpy as np
 
 from openquake.baselib import hdf5
 from openquake.hazardlib import valid
 from openquake.hazardlib.contexts import simple_cmaker
+from openquake.hazardlib.geo import Point, Line
+from openquake.hazardlib.geo.geodetic import spherical_to_cartesian
+from openquake.hazardlib.geo.mesh import Mesh
+from openquake.hazardlib.geo.surface import SimpleFaultSurface
+from openquake.hazardlib.site import SiteCollection
+from openquake.hazardlib.source.rupture import BaseRupture
 from openquake.hazardlib.gsim.mgmpe import grid_adjusted_gmpe as mod
 from openquake.hazardlib.gsim.mgmpe.grid_adjusted_gmpe import (
     GridAdjustedGMPE,
@@ -111,9 +119,13 @@ EXPECTED_PATH_SE_ADJ = [
 ]
 
 
-class GridAdjustedGMPETest(unittest.TestCase):
+class _GridAdjustedBase(unittest.TestCase):
+    """Shared helpers for every GridAdjustedGMPE test class.
 
-    ### HELPERS ###
+    Carries no ``test_*`` methods so the collector finds nothing to run
+    from the base itself.
+    """
+
     def _make_ctx(self, cmaker, **overrides):
         # Build the shared test context, allowing scenario-specific values.
         defaults = dict(mag=6.0, rake=0.0, hypo_depth=10.0, vs30=760.0,
@@ -134,7 +146,37 @@ class GridAdjustedGMPETest(unittest.TestCase):
         cmaker = simple_cmaker([base, adj], imts)
         return cmaker.get_mean_stds([self._make_ctx(cmaker)])
 
-    ### BASIC TESTS
+    def _grid_with_path_ray_origin(self, value):
+        # Return a copy of GRID_HDF5 with path_ray_origin set; registers
+        # tempdir and grid-cache cleanup via addCleanup.
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        dst = os.path.join(tmp, "grid.hdf5")
+        shutil.copy(GRID_HDF5, dst)
+        with h5py.File(dst, "a") as hf:
+            hf.attrs["path_ray_origin"] = value
+        mod._GRID_CACHE.clear()
+        self.addCleanup(mod._GRID_CACHE.clear)
+        return dst
+
+    def _integrated_length(self, hypo_lon, hypo_lat, origin_depth,
+                            site_lon, site_lat, site_depth=0.0):
+        # One res-0 cell at value -1 so adj = -1 * integrated_length_km.
+        cell = h3.latlng_to_cell(
+            0.5 * (hypo_lat + site_lat),
+            0.5 * (hypo_lon + site_lon), 0)
+        adj = raytrace_path_adj(
+            {cell: -1.0},
+            np.array([hypo_lon]), np.array([hypo_lat]),
+            np.array([site_lon]), np.array([site_lat]), [0],
+            origin_depths=np.array([origin_depth]),
+            site_depths=np.array([site_depth]))
+        return float(-adj[0])
+
+
+class GridLookupAndRaytraceTest(_GridAdjustedBase):
+    """Spatial helper functions: grid_lookup and raytrace_path_adj."""
+
     def test_grid_lookup(self):
         # Check correct values returned when searching loaded grid for
         # both a hypo-based term (dL2L) and a site-based term (dS2S)
@@ -165,6 +207,89 @@ class GridAdjustedGMPETest(unittest.TestCase):
             )
             aae(adjs, EXPECTED_PATH_ADJ[m], decimal=DP)
 
+    def test_raytrace_3d_cell_sum_equals_expected_chord(self):
+        # Vertical rays: cell-sum = (origin_depth - site_depth).
+        # Oblique ray: cell-sum = 3-D Cartesian chord.
+        cases = [
+            # (hypo_lon, hypo_lat, origin_depth, site_lon, site_lat,
+            #  site_depth, expected)
+            (0.0, 0.0, 30.0, 0.0, 0.0, 0.0, 30.0),
+            (0.0, 0.0, 30.0, 0.0, 0.0, 5.0, 25.0),
+        ]
+        xyz_o = spherical_to_cartesian(
+            np.array([0.0]), np.array([0.0]), np.array([30.0]))
+        xyz_s = spherical_to_cartesian(
+            np.array([1.0]), np.array([0.0]), np.array([0.0]))
+        cases.append((0.0, 0.0, 30.0, 1.0, 0.0, 0.0,
+                      float(np.linalg.norm(xyz_o - xyz_s))))
+        for *geom, expected in cases:
+            with self.subTest(geom=geom):
+                self.assertAlmostEqual(
+                    self._integrated_length(*geom), expected, places=4)
+
+    def test_raytrace_3d_multi_cell_sum_equals_geometric_chord(self):
+        # A buried oblique ray that crosses several res-6 cells. Build
+        # a grid covering every cell its midpoint samples visit, each at
+        # value -1; the cell-sum must equal the geometric 3-D chord
+        # (independent of the number of cells crossed).
+        hypo_lon, hypo_lat, hypo_dep = 0.0, 0.0, 30.0
+        site_lon, site_lat, site_dep = 1.0, 0.0, 0.0
+        lons, lats, _, _ = mod._chord_midpoint_samples(
+            np.array([site_lon]), np.array([site_lat]),
+            np.array([site_dep]),
+            np.array([hypo_lon]), np.array([hypo_lat]),
+            np.array([hypo_dep]), mod.NPTS)
+        res = 6
+        grid = {h3.latlng_to_cell(float(la), float(lo), res): -1.0
+                for lo, la in zip(lons[0], lats[0])}
+        self.assertGreater(len(grid), 1)  # confirms multiple cells
+        xyz_o = spherical_to_cartesian(
+            np.array([hypo_lon]), np.array([hypo_lat]),
+            np.array([hypo_dep]))
+        xyz_s = spherical_to_cartesian(
+            np.array([site_lon]), np.array([site_lat]),
+            np.array([site_dep]))
+        expected = float(np.linalg.norm(xyz_o - xyz_s))
+        adj = raytrace_path_adj(
+            grid, np.array([hypo_lon]), np.array([hypo_lat]),
+            np.array([site_lon]), np.array([site_lat]), [res],
+            origin_depths=np.array([hypo_dep]),
+            site_depths=np.array([site_dep]))
+        self.assertAlmostEqual(float(-adj[0]), expected, places=4)
+
+    def test_raytrace_3d_midpoint_sampling_converges(self):
+        # Fixed grid, distinct value per cell: raising NPTS must shrink
+        # the error toward the high-NPTS reference.
+        hypo_lon, hypo_lat, hypo_dep = 0.0, 0.0, 30.0
+        site_lon, site_lat, site_dep = 3.0, 0.0, 0.0
+        res = 5
+        ref_npts = 5000
+        lons_hi, lats_hi, _, _ = mod._chord_midpoint_samples(
+            np.array([site_lon]), np.array([site_lat]),
+            np.array([site_dep]),
+            np.array([hypo_lon]), np.array([hypo_lat]),
+            np.array([hypo_dep]), ref_npts)
+        cells = list(dict.fromkeys(
+            h3.latlng_to_cell(float(la), float(lo), res)
+            for lo, la in zip(lons_hi[0], lats_hi[0])))
+        self.assertGreater(len(cells), 2)
+        grid = {c: -(i + 1.0) for i, c in enumerate(cells)}
+        self.addCleanup(setattr, mod, 'NPTS', mod.NPTS)
+
+        def adj_at_npts(npts):
+            mod.NPTS = npts
+            return float(raytrace_path_adj(
+                grid,
+                np.array([hypo_lon]), np.array([hypo_lat]),
+                np.array([site_lon]), np.array([site_lat]), [res],
+                origin_depths=np.array([hypo_dep]),
+                site_depths=np.array([site_dep]))[0])
+        ref = adj_at_npts(ref_npts)
+        errs = [abs(adj_at_npts(n) - ref) for n in (100, 400, 1600)]
+        self.assertGreater(errs[0], errs[1])
+        self.assertGreater(errs[1], errs[2])
+        self.assertLess(errs[2], 0.001 * abs(ref))
+
     def test_raytrace_masks_are_exact(self):
         # The h3 lookups skipped thanks to the masks must all be misses,
         # so the results must be identical to the ones without masks
@@ -181,6 +306,178 @@ class GridAdjustedGMPETest(unittest.TestCase):
                 grids, hlo, hla, slo, sla, gd["h3_res"], masks)["mean"]
             self.assertGreater(np.count_nonzero(exp), 0)
             np.testing.assert_array_equal(got, exp)
+
+    def test_shared_lookup_fallback_and_zero_mean(self):
+        # A zero mean in a fine cell still selects its SE/sigma; a nearby
+        # point falls back to the parent, and an uncovered point gets zero.
+        fine = mod.h3.latlng_to_cell(10.0, 20.0, 4)
+        parent = mod.h3.cell_to_parent(fine, 2)
+        sibling = next(cell for cell in mod.h3.cell_to_children(parent, 4)
+                       if cell != fine)
+        lats, lons = np.array([
+            mod.h3.cell_to_latlng(fine), mod.h3.cell_to_latlng(sibling),
+            (-80.0, 170.0)]).T
+        grids = {"mean": {fine: 0.0, parent: 1.0},
+                 "mean_se": {fine: 0.1, parent: 0.2},
+                 "sig": {fine: 0.3, parent: 0.4}}
+        adjs = grid_lookup(grids, lats, lons, [2, 3, 4])
+        aae(adjs["mean"], [0.0, 1.0, 0.0])
+        aae(adjs["mean_se"], [0.1, 0.2, 0.0])
+        aae(adjs["sig"], [0.3, 0.4, 0.0])
+
+
+class PathRayOriginTest(_GridAdjustedBase):
+    """Path ray origin convention (epicentre vs closest_rupture)."""
+
+    def test_path_ray_origin_default_is_epicentre(self):
+        # No attr -> load as "epicentre" with hypo_lat/hypo_lon required.
+        gd = load_residual_grids(GRID_HDF5)
+        self.assertEqual(gd["path_ray_origin"], "epicentre")
+        adj = GridAdjustedGMPE(gmpe_name=BASE_GSIM,
+                               grid_hdf5_file=GRID_HDF5)
+        self.assertIn("hypo_lat", adj.REQUIRES_RUPTURE_PARAMETERS)
+        self.assertIn("hypo_lon", adj.REQUIRES_RUPTURE_PARAMETERS)
+        self.assertNotIn("clon_clat", adj.REQUIRES_DISTANCES)
+
+    def test_path_ray_origin_invalid_value_raises(self):
+        # Unrecognised attr is rejected at load, not silently defaulted.
+        dst = self._grid_with_path_ray_origin("wrong_value")
+        with self.assertRaises(ValueError) as cm:
+            load_residual_grids(dst)
+        self.assertIn("path_ray_origin", str(cm.exception))
+        self.assertIn("wrong_value", str(cm.exception))
+
+    def test_closest_rupture_declares_clon_clat_not_depth(self):
+        # Under closest_rupture the wrapper declares clon_clat but not
+        # rrup (the chord is computed geometrically from endpoints)
+        # and not 'depth' (SiteCollection carries that as a built-in
+        # geometric field).
+        dst = self._grid_with_path_ray_origin("closest_rupture")
+        adj = GridAdjustedGMPE(gmpe_name=BASE_GSIM, grid_hdf5_file=dst)
+        self.assertIn("clon_clat", adj.REQUIRES_DISTANCES)
+        self.assertNotIn("depth", adj.REQUIRES_SITES_PARAMETERS)
+        sites = SiteCollection.from_points(
+            [0.1, 0.2, 0.3], [0.0, 0.0, 0.0],
+            req_site_params=adj.REQUIRES_SITES_PARAMETERS)
+        self.assertIn('depth', sites.array.dtype.names)
+
+    def test_path_ray_coords_site_depth(self):
+        # With ctx.depth -> site_depths = ctx.depth; without it -> zeros.
+        grid_data = {"path_ray_origin": "closest_rupture"}
+        base = dict(clon=np.array([0.0, 0.0]),
+                    clat=np.array([0.0, 0.0]),
+                    cdep=np.array([30.0, 20.0]))
+        for extra, expected in [
+                ({'depth': np.array([5.0, 7.0])}, [5.0, 7.0]),
+                ({}, [0.0, 0.0])]:
+            with self.subTest(extra=extra):
+                _, _, _, site_depths = mod._path_ray_coords(
+                    grid_data, SimpleNamespace(**base, **extra))
+                aae(site_depths, expected)
+
+    def test_closest_rupture_requires_cdep_on_ctx(self):
+        # _resolve_adjs must reject ctx missing cdep or carrying NaN
+        # rather than silently computing a horizontal ray.
+        dst = self._grid_with_path_ray_origin("closest_rupture")
+        gd = load_residual_grids(dst)
+        cfg = gd["res_terms"]["adj_per_km"]
+        n = len(LONS)
+        base = dict(clon=np.zeros(n), clat=np.zeros(n),
+                    lon=LONS, lat=LATS)
+        for case, ctx_fields, msg in [
+                ("missing", {}, "cdep"),
+                ("nan", {"cdep": np.array([10, np.nan, 10, 10])},
+                 "non-finite")]:
+            with self.subTest(case=case):
+                ctx = SimpleNamespace(**base, **ctx_fields)
+                with self.assertRaises(ValueError) as cm:
+                    mod._resolve_adjs(gd, cfg, "adj_per_km", "PGA", ctx)
+                self.assertIn(msg, str(cm.exception))
+
+    def test_closest_rupture_compute_end_to_end(self):
+        # Full compute() under closest_rupture: mean[GRID] - mean[BASE]
+        # must equal dL2L + dS2S + the 3-D integrated path adjustment.
+        dst = self._grid_with_path_ray_origin("closest_rupture")
+        gd = load_residual_grids(dst)
+        base = valid.gsim(BASE_GSIM)
+        adj = GridAdjustedGMPE(gmpe_name=BASE_GSIM, grid_hdf5_file=dst)
+        cmaker = simple_cmaker([base, adj], IMTS)
+        # _init_sites exposes clon/clat/cdep/depth as recarray fields.
+        sites = SiteCollection.from_points(
+            LONS, LATS, req_site_params=adj.REQUIRES_SITES_PARAMETERS)
+        cmaker._init_sites(sites)
+        cdep = np.array([0.0, 15.0, 25.0, 40.0])
+        site_depth = np.zeros(len(LATS))
+        ctx = self._make_ctx(cmaker, clon=LONS, clat=LATS, cdep=cdep,
+                             depth=site_depth)
+        mea, _, _, _ = cmaker.get_mean_stds([ctx])
+        for m, imt in enumerate(IMTS):
+            path_adj = raytrace_path_adj(
+                gd["raytrace_grids"]["adj_per_km"][imt],
+                LONS, LATS, LONS, LATS, gd["h3_res"],
+                origin_depths=cdep, site_depths=site_depth)
+            expected = (DL2L_MEAN_PER_CELL[m][0]
+                        + DS2S_MEAN_PER_CELL[m] + path_adj)
+            aae(mea[GRID, m] - mea[BASE, m], expected, decimal=DP)
+
+    def test_closest_rupture_with_real_rupture_geometry(self):
+        # genctxs on a real dipping SimpleFaultSurface + buried
+        # SiteCollection: clon/clat/cdep must match the surface's own
+        # get_closest_points, their 3-D chord to each site must equal
+        # the unclipped rrup, and compute() must still match
+        # dL2L + dS2S + the integrated path adjustment.
+        surface = SimpleFaultSurface.from_fault_data(
+            fault_trace=Line([Point(0.0, -0.5), Point(0.0, 0.5)]),
+            upper_seismogenic_depth=10.0,
+            lower_seismogenic_depth=30.0,
+            dip=60.0, mesh_spacing=1.0)
+        rup = BaseRupture(mag=6.5, rake=0.0,
+                          tectonic_region_type='Active Shallow Crust',
+                          hypocenter=Point(0.0, 0.0, 20.0),
+                          surface=surface)
+        rup.rup_id = 0
+        dst = self._grid_with_path_ray_origin("closest_rupture")
+        gd = load_residual_grids(dst)
+        base = valid.gsim(BASE_GSIM)
+        adj = GridAdjustedGMPE(gmpe_name=BASE_GSIM, grid_hdf5_file=dst)
+        cmaker = simple_cmaker([base, adj], IMTS)
+        lons = np.array([0.1, 0.2, 0.3, 0.4])
+        lats = np.array([0.0, 0.1, 0.2, 0.3])
+        site_depths = np.array([0.0, 2.0, 5.0, 10.0])
+        sites = SiteCollection.from_points(
+            lons, lats, depths=site_depths,
+            req_site_params=adj.REQUIRES_SITES_PARAMETERS)
+        sites._set('vs30', 760.0)
+        cmaker._init_sites(sites)
+        ctx = cmaker.recarray(list(cmaker.genctxs([rup], sites, src_id=0)))
+        # Pin clon/clat/cdep to the surface's own closest-point calc.
+        cp = surface.get_closest_points(Mesh(lons, lats, site_depths))
+        aae(ctx.clon, cp.lons)
+        aae(ctx.clat, cp.lats)
+        aae(ctx.cdep, cp.depths)
+        # 3-D chord from closest point to site must equal unclipped rrup;
+        # also catches an incorrect ctx.depth since rrup uses the real
+        # site depths via the mesh.
+        xyz_c = spherical_to_cartesian(ctx.clon, ctx.clat, ctx.cdep)
+        xyz_s = spherical_to_cartesian(ctx.lon, ctx.lat, ctx.depth)
+        aae(np.linalg.norm(xyz_c - xyz_s, axis=1), ctx.rrup)
+        mea, _, _, _ = cmaker.get_mean_stds([ctx])
+        for m, imt in enumerate(IMTS):
+            dL2L = grid_lookup(gd["grids"][imt]["dL2L"],
+                               ctx.hypo_lat, ctx.hypo_lon,
+                               gd["h3_res"])["mean"]
+            dS2S = grid_lookup(gd["grids"][imt]["dS2S"],
+                               ctx.lat, ctx.lon, gd["h3_res"])["mean"]
+            path_adj = raytrace_path_adj(
+                gd["raytrace_grids"]["adj_per_km"][imt],
+                ctx.clon, ctx.clat, ctx.lon, ctx.lat, gd["h3_res"],
+                origin_depths=ctx.cdep, site_depths=ctx.depth)
+            aae(mea[GRID, m] - mea[BASE, m],
+                dL2L + dS2S + path_adj, decimal=DP)
+
+
+class MeanAndSigmaAdjustmentTest(_GridAdjustedBase):
+    """Central mean + sigma adjustments on the backbone output."""
 
     def test_mean_and_sigma(self):
         # Check expected values
@@ -286,24 +583,6 @@ class GridAdjustedGMPETest(unittest.TestCase):
                 for key, value in values.items():
                     aae(adjs[key], value, decimal=DP)
 
-    def test_shared_lookup_fallback_and_zero_mean(self):
-        # A zero mean in a fine cell still selects its SE/sigma; a nearby
-        # point falls back to the parent, and an uncovered point gets zero.
-        fine = mod.h3.latlng_to_cell(10.0, 20.0, 4)
-        parent = mod.h3.cell_to_parent(fine, 2)
-        sibling = next(cell for cell in mod.h3.cell_to_children(parent, 4)
-                       if cell != fine)
-        lats, lons = np.array([
-            mod.h3.cell_to_latlng(fine), mod.h3.cell_to_latlng(sibling),
-            (-80.0, 170.0)]).T
-        grids = {"mean": {fine: 0.0, parent: 1.0},
-                 "mean_se": {fine: 0.1, parent: 0.2},
-                 "sig": {fine: 0.3, parent: 0.4}}
-        adjs = grid_lookup(grids, lats, lons, [2, 3, 4])
-        aae(adjs["mean"], [0.0, 1.0, 0.0])
-        aae(adjs["mean_se"], [0.1, 0.2, 0.0])
-        aae(adjs["sig"], [0.3, 0.4, 0.0])
-
     def test_no_adjustment_for_missing_imt(self):
         # Check that no adjustment is applied to IMT without adjustments
         mea, sig, _, _ = self._get_mean_stds(["SA(3.0)"])
@@ -316,6 +595,10 @@ class GridAdjustedGMPETest(unittest.TestCase):
         with self.assertRaises(ValueError):
             GridAdjustedGMPE(
                 gmpe_name="Campbell2003", grid_hdf5_file=GRID_HDF5)
+
+
+class EpsilonsTest(_GridAdjustedBase):
+    """Per-term epsilon shifts on branch means and their validation."""
 
     def test_epsilons_shift_mean_by_eps_times_se(self):
         # Non-zero epsilon must shift the mean by epsilon * mean_se for
@@ -332,36 +615,6 @@ class GridAdjustedGMPETest(unittest.TestCase):
                     + EXPECTED_PATH_SE_ADJ[m])
                 aae(mea[GRID, m] - mea_cen[GRID, m], expected_shift,
                     decimal=DP)
-
-    def test_path_cap_clips_per_branch_total(self):
-        # Per-branch cap bounds (central + eps*SE) on path. Covers both
-        # the eps=0 central-only case and the eps!=0 branch case
-        cap = 0.5
-        for eps in (0.0, 1.732):
-            eps_dict = {"dL2L": 0.0, "dS2S": 0.0, "adj_per_km": eps}
-            mea, *_ = self._get_mean_stds(
-                IMTS, epsilons=eps_dict, path_cap=cap)
-            base_mea, *_ = self._get_mean_stds(IMTS)
-            for m in range(len(IMTS)):
-                capped_total = np.clip(
-                    EXPECTED_PATH_ADJ[m] + eps * EXPECTED_PATH_SE_ADJ[m],
-                    -cap, cap)
-                expected_diff = (DL2L_MEAN_PER_CELL[m][0]
-                                 + DS2S_MEAN_PER_CELL[m] + capped_total)
-                aae(mea[GRID, m] - base_mea[BASE, m], expected_diff,
-                    decimal=DP)
-
-    def test_path_cap_is_a_noop_when_non_binding(self):
-        # An empty cap or a cap above the largest uncapped total must leave
-        # the mean identical to the uncapped run
-        eps_dict = {"dL2L": 0.0, "dS2S": 0.0, "adj_per_km": 1.732}
-        mea_ref, *_ = self._get_mean_stds(IMTS, epsilons=eps_dict)
-        for cap in ('', 10.0):
-            mea, *_ = self._get_mean_stds(
-                IMTS, epsilons=eps_dict, path_cap=cap)
-            # A numeric cap takes a different arithmetic path (adds
-            # capped_total - mean_adj) so rounding differs at ~1e-16
-            np.testing.assert_array_almost_equal(mea, mea_ref, decimal=14)
 
     def test_epsilons_missing_se_raises(self):
         # Non-zero epsilon for a term whose mean_se dataset is absent
@@ -393,6 +646,59 @@ class GridAdjustedGMPETest(unittest.TestCase):
         with self.assertRaises(ValueError):
             GridAdjustedGMPE(gmpe_name=BASE_GSIM, grid_hdf5_file=GRID_HDF5,
                              epsilons={"dL2L": 1.0, "nope": 0.5})
+
+
+class PathCapTest(_GridAdjustedBase):
+    """Per-ray path cap applied to the summed central + eps*SE total."""
+
+    def test_path_cap_clips_per_branch_total(self):
+        # Per-branch cap bounds (central + eps*SE) on path. Covers both
+        # the eps=0 central-only case and the eps!=0 branch case
+        cap = 0.5
+        for eps in (0.0, 1.732):
+            eps_dict = {"dL2L": 0.0, "dS2S": 0.0, "adj_per_km": eps}
+            mea, *_ = self._get_mean_stds(
+                IMTS, epsilons=eps_dict, path_cap=cap)
+            base_mea, *_ = self._get_mean_stds(IMTS)
+            for m in range(len(IMTS)):
+                capped_total = np.clip(
+                    EXPECTED_PATH_ADJ[m] + eps * EXPECTED_PATH_SE_ADJ[m],
+                    -cap, cap)
+                expected_diff = (DL2L_MEAN_PER_CELL[m][0]
+                                 + DS2S_MEAN_PER_CELL[m] + capped_total)
+                aae(mea[GRID, m] - base_mea[BASE, m], expected_diff,
+                    decimal=DP)
+
+    def test_path_cap_is_a_noop_when_non_binding(self):
+        # An empty cap or a cap above the largest uncapped total must leave
+        # the mean identical to the uncapped run
+        eps_dict = {"dL2L": 0.0, "dS2S": 0.0, "adj_per_km": 1.732}
+        mea_ref, *_ = self._get_mean_stds(IMTS, epsilons=eps_dict)
+        for cap in ('', 10.0):
+            mea, *_ = self._get_mean_stds(
+                IMTS, epsilons=eps_dict, path_cap=cap)
+            # A numeric cap takes a different arithmetic path (adds
+            # capped_total - mean_adj) so rounding differs at ~1e-16
+            np.testing.assert_array_almost_equal(mea, mea_ref, decimal=14)
+
+    def test_path_cap_differs_across_cap_values(self):
+        # Different caps on the same ctx share the central part but still
+        # produce distinct means (clip is applied in apply_epsilons)
+        base = valid.gsim(BASE_GSIM)
+        tight = GridAdjustedGMPE(gmpe_name=BASE_GSIM,
+                                 grid_hdf5_file=GRID_HDF5, path_cap=0.5)
+        loose = GridAdjustedGMPE(gmpe_name=BASE_GSIM,
+                                 grid_hdf5_file=GRID_HDF5, path_cap=10.0)
+        self.assertEqual(tight.central_key, loose.central_key)
+        cmaker = simple_cmaker([base, tight, loose], IMTS)
+        out = cmaker.get_mean_stds([self._make_ctx(cmaker)])
+        # Different caps must produce different mean predictions
+        self.assertFalse(np.array_equal(out[0, 1], out[0, 2]))
+
+
+class GridLoaderAndSharingTest(_GridAdjustedBase):
+    """File loading, logic-tree round trips, pickling, grid sharing,
+    and wrapping by ModifiableGMPE."""
 
     def test_pathlib_grid_file(self):
         # A pathlib filename must give the same results as a string
@@ -470,7 +776,6 @@ class GridAdjustedGMPETest(unittest.TestCase):
         np.testing.assert_array_equal(
             cmaker.get_mean_stds([self._make_ctx(cmaker)]), expected)
 
-    ### SHARING OF THE CENTRAL PART TESTS ###
     @skipIf(sys.platform == 'win32', 'the cache is not working(?)')
     def test_grid_replacement(self):
         # A new instance must use the updated HDF5 at the same path, while
@@ -560,20 +865,6 @@ class GridAdjustedGMPETest(unittest.TestCase):
         cmaker = simple_cmaker([base, wrapper], IMTS)
         out = cmaker.get_mean_stds([self._make_ctx(cmaker)])
         aae(out, self._get_mean_stds(IMTS))
-
-    def test_path_cap_differs_across_cap_values(self):
-        # Different caps on the same ctx share the central part but still
-        # produce distinct means (clip is applied in apply_epsilons)
-        base = valid.gsim(BASE_GSIM)
-        tight = GridAdjustedGMPE(gmpe_name=BASE_GSIM,
-                                 grid_hdf5_file=GRID_HDF5, path_cap=0.5)
-        loose = GridAdjustedGMPE(gmpe_name=BASE_GSIM,
-                                 grid_hdf5_file=GRID_HDF5, path_cap=10.0)
-        self.assertEqual(tight.central_key, loose.central_key)
-        cmaker = simple_cmaker([base, tight, loose], IMTS)
-        out = cmaker.get_mean_stds([self._make_ctx(cmaker)])
-        # Different caps must produce different mean predictions
-        self.assertFalse(np.array_equal(out[0, 1], out[0, 2]))
 
 
 class GridAdjustedGMPERealizationTest(unittest.TestCase):
@@ -944,4 +1235,5 @@ class GridAdjustedGMPEJointPosteriorTest(unittest.TestCase):
         with self.assertRaises(ValueError) as cm:
             load_residual_grids(self.hdf5, realization_index=0)
         self.assertIn("rows", str(cm.exception))
+
 

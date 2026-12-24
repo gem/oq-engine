@@ -32,8 +32,13 @@ from numba.typed import Dict
 from openquake.hazardlib import const
 from openquake.baselib.general import gen_slices
 from openquake.baselib.performance import compile
-from openquake.hazardlib.geo.geodetic import npoints_between, geodetic_distance
+from openquake.hazardlib.geo.geodetic import (
+    npoints_between, geodetic_distance, spherical_to_cartesian)
+from openquake.hazardlib.geo.utils import cartesian_to_spherical
 from openquake.hazardlib.gsim.base import GMPE, registry
+
+
+SUPPORTED_RAY_ORIGINS = frozenset({"epicentre", "closest_rupture"})
 
 
 def load_sigma_for_term(grp, term, imt_str, location, sig_action,
@@ -217,6 +222,16 @@ def _load_grids(hdf5_path, index, shared):
     with h5py.File(hdf5_path, "r") as hf:
         res_terms = (shared["res_terms"] if shared else
                      json.loads(hf.attrs["res_terms"]))
+        if shared:
+            path_ray_origin = shared["path_ray_origin"]
+        else:
+            path_ray_origin = hf.attrs.get("path_ray_origin", "epicentre")
+            if isinstance(path_ray_origin, bytes):
+                path_ray_origin = path_ray_origin.decode()
+            if path_ray_origin not in SUPPORTED_RAY_ORIGINS:
+                raise ValueError(
+                    f"Invalid path_ray_origin {path_ray_origin!r} in "
+                    f"{hdf5_path}")
         for term, cfg in res_terms.items():
             location = cfg["location"]
             sig_action = cfg.get("sig_adjustment", "none")
@@ -261,7 +276,8 @@ def _load_grids(hdf5_path, index, shared):
     if not shared:
         shared = {"sig_scalars": sig_scalars,
                   "raytrace_se_grids": raytrace_se_grids, "raytrace_masks": {},
-                  "h3_res": sorted(resolutions), "res_terms": res_terms}
+                  "h3_res": sorted(resolutions), "res_terms": res_terms,
+                  "path_ray_origin": path_ray_origin}
     return dict(shared, grids=grids, raytrace_grids=raytrace_grids)
 
 
@@ -283,9 +299,9 @@ def get_residual_grids(hdf5_path, realization_index=None):
 
 
 def raytrace_path_adj(grid, hypo_lons, hypo_lats, site_lons, site_lats,
-                      h3_res):
+                      h3_res, origin_depths=None, site_depths=None):
     """
-    For each epicentre-to-site path (travel path) apply an adjustment based
+    For each origin-to-site path (travel path) apply an adjustment based
     on the distance traversed through each (h3) grid cell. A conventional
     example would be if the user had a grid with an attenuation rate per km
     within each grid cell. The function will compute the distance through
@@ -295,9 +311,10 @@ def raytrace_path_adj(grid, hypo_lons, hypo_lats, site_lons, site_lats,
     :param grid:
         {cell_id: per_km_adj_value} for a single term and given imt
     :param hypo_lons:
-        Array of hypocentre longitudes
+        Array of origin longitudes (epicentre, or closest-rupture-point
+        under the ``closest_rupture`` convention)
     :param hypo_lats:
-        Array of hypocentre latitudes
+        Array of origin latitudes
     :param site_lons:
         Array of site longitudes
     :param site_lats:
@@ -305,12 +322,21 @@ def raytrace_path_adj(grid, hypo_lons, hypo_lats, site_lons, site_lats,
     :param h3_res:
         Sorted list of h3 resolution levels (coarse to fine) present
         in the stored grid; iterated finest-to-coarsest at lookup.
+    :param origin_depths:
+        Per-record origin depths (km); triggers the 3-D branch sampling
+        along the straight Cartesian chord between site and origin, with
+        cell-sum equal to that geometric chord length. ``None`` keeps
+        the 2-D surface-arc path (cell-sum = great-circle distance).
+    :param site_depths:
+        Per-record site depths (km); defaults to zero. Only used with
+        ``origin_depths``.
     :returns:
         adjustment_vals array of shape (len(hypo_lons),)
     """
     return _raytrace_path_adjs(
         {"mean": grid}, hypo_lons, hypo_lats, site_lons, site_lats,
-        h3_res)["mean"]
+        h3_res, origin_depths=origin_depths,
+        site_depths=site_depths)["mean"]
 
 
 # Number of points used to discretise each path
@@ -449,8 +475,27 @@ def _path_sums(rows, values):
 # The h3 lookups are performed only for the points which may be in a
 # stored cell, according to the masks (see _build_masks), since the
 # other lookups would miss: the result is the same.
+def _chord_midpoint_samples(lon1, lat1, dep1, lon2, lat2, dep2, npts):
+    # NPTS midpoint samples along the straight Cartesian chord between
+    # (lon1, lat1, dep1) and (lon2, lat2, dep2). Returns ((lons, lats,
+    # depths) of shape (N, npts) and the chord length of shape (N,)).
+    # Midpoint quadrature so each sample's weight (chord / npts) sums
+    # to the chord length.
+    xyz1 = spherical_to_cartesian(lon1, lat1, dep1)  # (N, 3)
+    xyz2 = spherical_to_cartesian(lon2, lat2, dep2)
+    delta = xyz2 - xyz1
+    chord = np.linalg.norm(delta, axis=1)
+    t = (np.arange(npts) + 0.5) / npts  # (npts,)
+    xyz = xyz1[:, None, :] + t[None, :, None] * delta[:, None, :]
+    n = xyz1.shape[0]
+    lld = cartesian_to_spherical(xyz.reshape(n * npts, 3))
+    return (lld[0].reshape(n, npts), lld[1].reshape(n, npts),
+            lld[2].reshape(n, npts), chord)
+
+
 def _raytrace_path_adjs(grids, hypo_lons, hypo_lats, site_lons, site_lats,
-                        h3_res, masks=None):
+                        h3_res, masks=None, origin_depths=None,
+                        site_depths=None):
     # Set some stores
     n_paths = len(hypo_lons)
     ra_per_path = {key: np.zeros(n_paths) for key in grids}
@@ -476,14 +521,25 @@ def _raytrace_path_adjs(grids, hypo_lons, hypo_lats, site_lons, site_lats,
                             dtype=np.float32)
               for key, grid in grids.items()}
     h3_res = np.array(h3_res, np.int64)
+    use_3d = origin_depths is not None or site_depths is not None
+    if origin_depths is None:
+        origin_depths = np.zeros(n_paths)
+    if site_depths is None:
+        site_depths = np.zeros(n_paths)
     for slc in gen_slices(0, n_paths, PATH_BLOCKSIZE):
-        # Discretise the lines in batches, keeping the original endpoints.
-        lons, lats, _ = npoints_between(
-            site_lons[slc], site_lats[slc], 0.,
-            hypo_lons[slc], hypo_lats[slc], 0., NPTS)
-        # Distance between consecutive discretised points along the path
-        spacing = geodetic_distance(
-            lons[:, 0], lats[:, 0], lons[:, 1], lats[:, 1], dtype=float)
+        # 3-D: midpoints of the Cartesian chord; cell-sum = chord length.
+        # 2-D: surface great-circle, spacing = arc / (NPTS - 1).
+        if use_3d:
+            lons, lats, _, chord = _chord_midpoint_samples(
+                site_lons[slc], site_lats[slc], site_depths[slc],
+                hypo_lons[slc], hypo_lats[slc], origin_depths[slc], NPTS)
+            spacing = chord / NPTS
+        else:
+            lons, lats, _ = npoints_between(
+                site_lons[slc], site_lats[slc], site_depths[slc],
+                hypo_lons[slc], hypo_lats[slc], origin_depths[slc], NPTS)
+            spacing = geodetic_distance(
+                lons[:, 0], lats[:, 0], lons[:, 1], lats[:, 1], dtype=float)
         # Get the cumulative correction based on distance traversed per
         # grid cell and the associated distance-based adjustment terms.
         # Each sample point resolves to one stored cell via finest-to-
@@ -576,6 +632,21 @@ def adjust_sigma(sig_vals, cfg, sig_action, sig, tau, phi, found=None):
         sig[:] = np.sqrt(tau ** 2 + phi ** 2)
 
 
+def _path_ray_coords(grid_data, ctx):
+    # (origin_lons, origin_lats, origin_depths, site_depths); depths are
+    # None under "epicentre" and arrays under "closest_rupture".
+    if grid_data.get("path_ray_origin") == "closest_rupture":
+        if not hasattr(ctx, "cdep"):
+            raise ValueError(
+                "path_ray_origin='closest_rupture' requires ctx.cdep; "
+                "declare 'clon_clat' in REQUIRES_DISTANCES")
+        if not np.all(np.isfinite(ctx.cdep)):
+            raise ValueError("ctx.cdep has non-finite values")
+        site_depths = getattr(ctx, "depth", np.zeros_like(ctx.cdep))
+        return ctx.clon, ctx.clat, ctx.cdep, site_depths
+    return ctx.hypo_lon, ctx.hypo_lat, None, None
+
+
 # Resolve central mean, optional SE and per-cell sigma in one spatial search.
 def _resolve_adjs(grid_data, cfg, term, imt, ctx):
     # Path-based terms are stored in the raytrace grids. Mean / SE
@@ -593,9 +664,16 @@ def _resolve_adjs(grid_data, cfg, term, imt, ctx):
         if (term, imt) not in cache:
             cache[term, imt] = _build_masks(grid, grid_data["h3_res"])
         masks = cache[term, imt]
+        lons, lats, origin_depths, site_depths = _path_ray_coords(
+            grid_data, ctx)
+        # Cell-sum equals the geometric 3-D chord length between the
+        # endpoints - which coincides with unclipped Rrup under the
+        # closest_rupture convention, not with any minimum_distance-
+        # clipped ctx.rrup.
         return _raytrace_path_adjs(
-            grids, ctx.hypo_lon, ctx.hypo_lat, ctx.lon, ctx.lat,
-            grid_data["h3_res"], masks)
+            grids, lons, lats, ctx.lon, ctx.lat,
+            grid_data["h3_res"], masks, origin_depths=origin_depths,
+            site_depths=site_depths)
 
     # Hypo/site terms are stored as cell_id -> value dicts
     entry = grid_data["grids"].get(imt, {}).get(term, {})
@@ -684,6 +762,61 @@ def compute_central(gsim, ctx: np.recarray, imts, mean_stds):
     return adj
 
 
+def _check_epsilons_known(epsilons, known_terms):
+    """
+    Raise if ``epsilons`` contains terms not declared in the HDF5
+    ``res_terms``. Rejects typos rather than silently using 0.0.
+    """
+    unknown = set(epsilons or {}) - set(known_terms)
+    if unknown:
+        raise ValueError(
+            f"Unknown term(s) in epsilons: {sorted(unknown)}. "
+            f"Known terms: {sorted(known_terms)}.")
+
+
+def _required_parameters(res_terms, path_ray_origin):
+    """
+    Return the rupture/site/distance parameter sets the GSIM needs to
+    declare, given the term locations and the ray origin convention.
+    """
+    locations = {cfg["location"] for cfg in res_terms.values()}
+    invalid = locations - {"hypo", "site", "path"}
+    if invalid:
+        raise ValueError(
+            f"Invalid location type(s) {sorted(invalid)} in res_terms "
+            f"(must be 'hypo', 'site' or 'path').")
+    rupture, distance, site = set(), set(), set()
+    if locations & {"hypo"} or (
+            "path" in locations and path_ray_origin == "epicentre"):
+        rupture |= {'hypo_lat', 'hypo_lon'}
+    if "path" in locations and path_ray_origin == "closest_rupture":
+        # clon_clat populates ctx.clon / clat / cdep; the chord is
+        # computed from those and ctx.lon / lat / depth, no rrup.
+        distance |= {'clon_clat'}
+    if locations & {"site", "path"}:
+        site |= {'lat', 'lon'}
+    return rupture, distance, site
+
+
+def _check_sigma_adjustment_compat(res_terms, supported_std_dev_types):
+    """
+    Raise if any term requests a tau/phi adjustment but the underlying
+    GSIM does not expose random-effects standard deviations.
+    """
+    needs_random = any(
+        cfg.get("sig_adjustment", "none") != "none"
+        and cfg.get("sig_comp_modified") in ("tau", "phi")
+        for cfg in res_terms.values())
+    if not needs_random:
+        return
+    required = {const.StdDev.INTER_EVENT, const.StdDev.INTRA_EVENT}
+    if not required.issubset(supported_std_dev_types):
+        raise ValueError(
+            "Adjustments to tau and/or phi have been specified "
+            "but the underlying GSIM does not support "
+            "random-effects residuals.")
+
+
 def apply_epsilons(gsim, ctx, imts, mean_stds, adj, epsilons, path_cap):
     """
     Add this branch's eps * mean_se shift to the central mean.
@@ -695,12 +828,11 @@ def apply_epsilons(gsim, ctx, imts, mean_stds, adj, epsilons, path_cap):
     :param mean_stds: mean, sig, tau and phi arrays of shape (M, N)
     """
     mean = mean_stds[0]
-    # The option is '' when the caller omits it
     epsilons = epsilons or {}
-    # Rows without mean data hold zeros, so they contribute nothing to the
-    # central mean. For path terms with path_cap set, clip the per-branch
-    # total (central + eps*SE) so no single LT realisation's path
-    # contribution can exceed the physical bound
+    # Rows without mean data hold zeros, so they contribute nothing to
+    # the central mean. For path terms with path_cap set, clip the
+    # per-branch total (central + eps*SE) so no single LT realisation's
+    # path contribution can exceed the physical bound.
     for term, (mean_adj, se_adj, no_se) in adj.items():
         eps = epsilons.get(term, 0.0)
         if eps != 0.0 and no_se.any():
@@ -712,7 +844,7 @@ def apply_epsilons(gsim, ctx, imts, mean_stds, adj, epsilons, path_cap):
         cfg = gsim.grid_data["res_terms"][term]
         if cfg["location"] == "path" and path_cap:
             # mean_adj was already added uncapped in compute_central;
-            # replace it with the capped (central + eps*SE) total
+            # replace it with the capped (central + eps*SE) total.
             shift = np.clip(mean_adj + shift,
                             -path_cap, path_cap) - mean_adj
         mean += shift
@@ -907,43 +1039,24 @@ class GridAdjustedGMPE(GMPE):
         self.path_cap = path_cap
 
         # Per-term epsilons for epistemic SE shift (default 0.0 = central)
-        unknown = set(epsilons or {}) - set(self.grid_data["res_terms"])
-        if unknown:
-            # Reject typos rather than silently falling back to default
-            raise ValueError(
-                f"Unknown term(s) in epsilons: {sorted(unknown)}. "
-                f"Known terms: {sorted(self.grid_data['res_terms'])}.")
+        _check_epsilons_known(epsilons, self.grid_data["res_terms"])
 
-        # Validate location assignments and expand the required
-        # rupture/site parameter sets accordingly
-        locations = {cfg["location"]
-                     for cfg in self.grid_data["res_terms"].values()}
-        invalid = locations - {"hypo", "site", "path"}
-        if invalid:
-            raise ValueError(
-                f"Invalid location type(s) {sorted(invalid)} in res_terms "
-                f"(must be 'hypo', 'site' or 'path').")
-        # Add hypo lon/lat for hypo-based lookups and raytracing endpoints
-        if locations & {"hypo", "path"}:
-            self.REQUIRES_RUPTURE_PARAMETERS = frozenset(
-                self.REQUIRES_RUPTURE_PARAMETERS | {'hypo_lat', 'hypo_lon'})
-        # Add site lat/lon for site-based lookups and raytracing endpoints
-        if locations & {"site", "path"}:
-            self.REQUIRES_SITES_PARAMETERS = frozenset(
-                self.REQUIRES_SITES_PARAMETERS | {'lat', 'lon'})
+        # Expand REQUIRES_* parameter sets from term locations and ray
+        # origin. Absent path_ray_origin attr falls back to "epicentre".
+        path_ray_origin = self.grid_data.get(
+            "path_ray_origin", "epicentre")
+        rupture, distance, site = _required_parameters(
+            self.grid_data["res_terms"], path_ray_origin)
+        self.REQUIRES_RUPTURE_PARAMETERS = frozenset(
+            self.REQUIRES_RUPTURE_PARAMETERS | rupture)
+        self.REQUIRES_DISTANCES = frozenset(
+            self.REQUIRES_DISTANCES | distance)
+        self.REQUIRES_SITES_PARAMETERS = frozenset(
+            self.REQUIRES_SITES_PARAMETERS | site)
 
-        # Ensure inter/intra-event std devs are computed by the base GSIM
-        if any(cfg.get("sig_adjustment", "none") != "none"
-               and cfg.get("sig_comp_modified") in ("tau", "phi")
-               for cfg in self.grid_data["res_terms"].values()):
-            required = {const.StdDev.INTER_EVENT, const.StdDev.INTRA_EVENT}
-            # Raise error if not a random-effects GSIM
-            if not required.issubset(
-                    self.DEFINED_FOR_STANDARD_DEVIATION_TYPES):
-                raise ValueError(
-                    "Adjustments to tau and/or phi have been specified "
-                    "but the underlying GSIM does not support "
-                    "random-effects residuals.")
+        _check_sigma_adjustment_compat(
+            self.grid_data["res_terms"],
+            self.DEFINED_FOR_STANDARD_DEVIATION_TYPES)
 
     apply_adj = apply_epsilons
 
