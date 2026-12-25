@@ -393,49 +393,28 @@ class BaseSurface(metaclass=abc.ABCMeta):
         :returns:
             Numpy array of distances in km.
         """
-        top_edge = self.mesh[0:1]
-        dists = []
-        ia = 0
-        ib = top_edge.lons.shape[1] - 2
-        if self.__class__.__name__ == 'KiteSurface':
-            idxs = numpy.nonzero(numpy.isfinite(top_edge.lons[0, :]))[0]
-            ia = min(idxs)
-            ib = sorted(idxs)[-2]
-        if top_edge.lons.shape[1] < 3:
-            p1, p2 = _get_p1_p2(self.__class__.__name__, top_edge, i=0)
-            azimuth = p1.azimuth(p2)
-            dists.append(geodetic.distance_to_arc(
-                p1.longitude, p1.latitude,
-                azimuth, mesh.lons, mesh.lats))
+        lons, lats = self.mesh.lons[0], self.mesh.lats[0]  # top edge
+        num_segments = len(lons) - 1
+        if num_segments < 2:
+            p1, p2 = _get_p1_p2(self.__class__.__name__, self.mesh[0:1], i=0)
+            dst = geodetic.distance_to_arc(
+                p1.longitude, p1.latitude, p1.azimuth(p2),
+                mesh.lons, mesh.lats)
         else:
-            for i in range(top_edge.lons.shape[1] - 1):
-                try:
-                    p1, p2 = _get_p1_p2(self.__class__.__name__, top_edge, i)
-                except ValueError:
-                    continue
-                # Swapping
-                if i == 0:
-                    p1, p2 = p2, p1
-                # Computing azimuth and distance
-                if i == ia or i == ib:
-                    azimuth = p1.azimuth(p2)
-                    dst = geodetic.distance_to_semi_arc(
-                        p1.longitude, p1.latitude,
-                        azimuth, mesh.lons, mesh.lats)
-                else:
-                    dst = geodetic.min_distance_to_segment(
-                        numpy.array([p1.longitude, p2.longitude]),
-                        numpy.array([p1.latitude, p2.latitude]),
-                        mesh.lons, mesh.lats)
-                # Correcting the sign of the distance
-                if i == 0:
-                    dst *= -1
-                dists.append(dst)
-
-        # Computing distances
-        dists = numpy.array(dists)
-        iii = numpy.abs(dists).argmin(axis=0)
-        dst = dists[iii, numpy.arange(dists.shape[1])]
+            # NB: a KiteSurface can contain NaNs
+            finite, = numpy.nonzero(numpy.isfinite(lons))
+            segments = numpy.array(
+                [lons[:-1], lats[:-1], lons[1:], lats[1:]], float).T
+            # the first and last segments are extended to infinity
+            semi = numpy.zeros(num_segments, int)
+            semi[[finite[0], finite[-2]]] = 1
+            # the first one goes in the opposite direction
+            segments[0] = segments[0, [2, 3, 0, 1]]
+            semi[0] = -1
+            ok = numpy.isfinite(segments).all(axis=1)
+            dst = geodetic.min_distance_to_trace(
+                segments[ok], semi[ok], numpy.float64(mesh.lons),
+                numpy.float64(mesh.lats))
         if numpy.any(numpy.isnan(dst)):
             raise ValueError('NaN in Rx')
         return dst

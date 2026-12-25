@@ -1,4 +1,6 @@
   [Michele Simionato]
+  * Computed the `rx` distance orders of magnitude faster, thus building the
+    contexts of the simple faults up to 5 times faster
   * Added an experimental parameter `magnitude_rounding` to reduce the
     magnitudes of the point sources and of the simple, complex and kite faults
   * Computed the PoEs 3-5 times faster for the GMPEs with a variable sigma and

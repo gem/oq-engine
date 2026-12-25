@@ -259,6 +259,93 @@ def min_distance_to_segment(seglons, seglats, lons, lats):
     return dists
 
 
+@compile("f8[:](f8[:, :], i8[:], f8[:], f8[:])")
+def min_distance_to_trace(segments, semi, lons, lats):
+    """
+    Signed distance from each site to the closest segment of a trace.
+
+    :param segments:
+        array of shape (S, 4) with fields lon1, lat1, lon2, lat2 in degrees
+    :param semi:
+        array of S integers: 0 for the regular segments, 1 for the segments
+        to be extended to infinity in the direction from the first point to
+        the second one, -1 if they are opposite to the direction of the trace
+    :param lons, lats:
+        coordinates of the N sites in degrees
+    :returns:
+        N distances in km, positive on the right of the trace
+
+    It is equivalent to calling min_distance_to_segment (or
+    distance_to_semi_arc for the extended segments) for each segment and
+    taking the distance which is the smallest in absolute value, but orders
+    of magnitude faster, since the azimuths are not needed. If x is the
+    position of the site on the unit sphere, u the direction of the segment in
+    its first point and r the direction on the right, the site is ahead of
+    the first point if x.u > 0 and the sine of its distance from the great
+    circle is x.r; the same direction, with the same azimuth, is used to see
+    if the site is behind the second point.
+    """
+    S, N = len(segments), len(lons)
+    p1, p2, u1, u2, r1 = (np.zeros((S, 3)), np.zeros((S, 3)), np.zeros((S, 3)),
+                          np.zeros((S, 3)), np.zeros((S, 3)))
+    for s in range(S):
+        lon1, lat1, lon2, lat2 = np.radians(segments[s])
+        azim = np.arctan2(
+            np.sin(lon2 - lon1) * np.cos(lat2),
+            np.cos(lat1) * np.sin(lat2) -
+            np.sin(lat1) * np.cos(lat2) * np.cos(lon2 - lon1))
+        sin, cos = np.sin(azim), np.cos(azim)
+        for lon, lat, p, u in [(lon1, lat1, p1, u1), (lon2, lat2, p2, u2)]:
+            p[s, 0] = np.cos(lat) * np.cos(lon)
+            p[s, 1] = np.cos(lat) * np.sin(lon)
+            p[s, 2] = np.sin(lat)
+            # cos * north + sin * east
+            u[s, 0] = -cos * np.sin(lat) * np.cos(lon) - sin * np.sin(lon)
+            u[s, 1] = -cos * np.sin(lat) * np.sin(lon) + sin * np.cos(lon)
+            u[s, 2] = cos * np.cos(lat)
+        # cos * east - sin * north
+        r1[s, 0] = -cos * np.sin(lon1) + sin * np.sin(lat1) * np.cos(lon1)
+        r1[s, 1] = cos * np.cos(lon1) + sin * np.sin(lat1) * np.sin(lon1)
+        r1[s, 2] = -sin * np.cos(lat1)
+    out = np.zeros(N)
+    for i in range(N):
+        lon, lat = np.radians(lons[i]), np.radians(lats[i])
+        x = np.cos(lat) * np.cos(lon)
+        y = np.cos(lat) * np.sin(lon)
+        z = np.sin(lat)
+        best = np.inf
+        sign = np.nan
+        for s in range(S):
+            right = x * r1[s, 0] + y * r1[s, 1] + z * r1[s, 2]
+            if abs(right) < 1E-14:
+                # the site is on the trace (within .1 micron): without this
+                # the sign would be random, while the GMPEs consider the sites
+                # with rx=0 on the hanging wall
+                right = 0.
+            ahead = x * u1[s, 0] + y * u1[s, 1] + z * u1[s, 2] >= 0
+            if ahead and (semi[s] or x * u2[s, 0] + y * u2[s, 1] +
+                          z * u2[s, 2] <= 0):
+                # distance from the great circle
+                dist = np.arcsin(min(abs(right), 1.))
+            else:  # distance from the closest vertex
+                d2 = ((x - p1[s, 0]) ** 2 + (y - p1[s, 1]) ** 2 +
+                      (z - p1[s, 2]) ** 2)
+                if semi[s]:
+                    dist = 2 * np.arcsin(min(np.sqrt(d2) / 2, 1.))
+                else:
+                    # NB: along the chord, as in min_geodetic_distance
+                    dist = np.sqrt(min(d2, (x - p2[s, 0]) ** 2 +
+                                       (y - p2[s, 1]) ** 2 +
+                                       (z - p2[s, 2]) ** 2))
+            if dist < best:
+                best = dist
+                sign = -1. if right < 0 else 1.
+                if semi[s] < 0:  # the right is the left of the trace
+                    sign = -sign
+        out[i] = sign * best * EARTH_RADIUS
+    return out
+
+
 def _reshape(array, orig_shape):
     if orig_shape:
         return array.reshape(orig_shape)
