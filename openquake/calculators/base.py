@@ -19,7 +19,6 @@ import io
 import os
 import sys
 import abc
-import json
 import time
 import inspect
 import logging
@@ -27,7 +26,6 @@ import operator
 import tempfile
 import getpass
 from datetime import datetime
-from shapely import wkt
 import h5py
 import psutil
 import numpy
@@ -42,9 +40,8 @@ from openquake.baselib import parallel
 from openquake.baselib.performance import Monitor
 from openquake.qa_tests_data import mosaic
 from openquake.hazardlib import (
-    InvalidFile, site, logictree, source_reader)
+    InvalidFile, logictree, source_reader)
 from openquake.hazardlib.gsim_lt import GsimLogicTree
-from openquake.hazardlib.gsim.base import check_sites
 from openquake.hazardlib.site_amplification import (
     Amplifier, AmplificationFunction)
 from openquake.hazardlib.amp_lt import AmplificationLogicTree
@@ -52,13 +49,13 @@ from openquake.hazardlib.calc.filters import SourceFilter, getdefault
 from openquake.hazardlib.source import rupture, multi_fault
 from openquake.hazardlib.source_group import WEIGHT
 from openquake.hazardlib.geo.geodetic import geodetic_distance
-from openquake.risklib import riskinput, riskmodels, reinsurance
+from openquake.risklib import riskinput, riskmodels
 from openquake.commonlib import readinput, datastore, logs, gmf_io
 from openquake.commonlib.model_provenance import copy_model_provenance
 from openquake.calculators.export import export as exp
 from openquake.calculators import getters, postproc
 from openquake.calculators.exposure_agg import save_agg_values
-from openquake.calculators.shakemap import store_gmfs_from_shakemap
+from openquake.calculators.input_reader import InputReader
 
 get_taxonomy = operator.attrgetter('taxonomy')
 get_weight = operator.attrgetter('weight')
@@ -68,22 +65,13 @@ calculators = general.CallableDict(operator.attrgetter('calculation_mode'))
 U8 = numpy.uint8
 U16 = numpy.uint16
 U32 = numpy.uint32
-# datasets depending on the site IDs: a child calculation reading them
-# from its parent cannot change the sites, see check_child_sites
-SITE_KEYED = ('gmf_data', 'station_data', 'avg_gmf', 'rup', '_rates',
-              'hcurves-rlzs', 'hcurves-stats')
 F32 = numpy.float32
 TWO16 = 2 ** 16
 TWO32 = 2 ** 32
-EBDOC = ('https://docs.openquake.org/oq-engine/master/manual/user-guide/'
-         'advanced/advanced-calculations.html#understanding-the-hazard')
-
 stats_dt = numpy.dtype([('mean', F32), ('std', F32),
                         ('min', F32), ('max', F32),
                         ('len', U16)])
 
-ASSOC_DIST = 8  # acceptable distance to associate the site params to the site
-# NB: event_based/case_27 is sensitive to ASSOC_DIST
 USER = getpass.getuser()
 MB = 1024 ** 2
 
@@ -531,20 +519,6 @@ class BaseCalculator(metaclass=abc.ABCMeta):
         return '<%s#%d>' % (self.__class__.__name__, self.datastore.calc_id)
 
 
-def check_time_event(oqparam, occupancy_periods):
-    """
-    Check the `time_event` parameter in the datastore, by comparing
-    with the periods found in the exposure.
-    """
-    time_event = oqparam.time_event
-    if time_event not in (None, 'avg') and (
-            time_event not in occupancy_periods):
-        raise ValueError(
-            'time_event is %s in %s, but the exposure contains %s' %
-            (time_event, oqparam.inputs['job_ini'],
-             ', '.join(occupancy_periods)))
-
-
 def check_amplification(ampl_df, sitecol):
     """
     Make sure the amplification codes in the site collection match the
@@ -666,9 +640,8 @@ class HazardCalculator(BaseCalculator):
                 logging.warning(msg)
             else:
                 raise MemoryError('You have only %.1f GB available' % avail)
-        self._read_risk1()
-        self._read_risk2()
-        self._read_risk3()
+        self.load_crmodel()  # must be called first
+        self.set_inputs(self.input_reader().read())
         self._set_amplifier()
 
         if (oq.calculation_mode == 'event_based' and
@@ -778,7 +751,9 @@ class HazardCalculator(BaseCalculator):
             haz_sitecol = readinput.get_site_collection(
                 oq, self.datastore.hdf5)
             self.load_crmodel()  # must be after get_site_collection
-            self.read_exposure(haz_sitecol)  # define .assets_by_site
+            reader = self.input_reader()
+            reader.read_exposure(haz_sitecol)
+            self.set_inputs(reader)
             _mesh, pmap = readinput.get_pmap_from_csv(
                 oq, oq.inputs['hazard_curves'])
             df = (~pmap).to_dframe()
@@ -900,82 +875,26 @@ class HazardCalculator(BaseCalculator):
             return 1
         return len(get_weights(self.oqparam, self.datastore))
 
-    def read_exposure(self, haz_sitecol):  # after load_crmodel
+    def input_reader(self):
         """
-        Read the exposure, the risk models and update the attributes
-        .sitecol, .assetcol
+        :returns: an InputReader; to be called after load_crmodel
         """
-        oq = self.oqparam
-        inp_types = set(self.crmodel.loss_types) - {'injured', 'affectedpop'}
-        self.sitecol, self.assetcol, discarded, exposure = \
-            readinput.get_sitecol_assetcol(
-                oq, haz_sitecol, inp_types, self.datastore)
+        return InputReader(
+            self.oqparam, self.datastore, self.crmodel, self.monitor)
 
-        # this is overriding the sitecol in test_case_miriam
-        self.datastore['sitecol'] = self.sitecol
-        if len(discarded):
-            self.datastore['discarded'] = discarded
-            if 'scenario' in oq.calculation_mode:
-                # this is normal for the case of scenario from rupture
-                if not oq.calculation_mode.startswith('scenario'):
-                    logging.info('%d assets were discarded because too far '
-                                 'from the rupture; use `oq show discarded` '
-                                 'to show them and `oq plot_assets` to plot '
-                                 'them' % len(discarded))
-            elif not oq.discard_assets:  # raise an error
-                self.datastore['assetcol'] = self.assetcol
-                raise RuntimeError(
-                    '%d assets were discarded; use `oq show discarded` to'
-                    ' show them and `oq plot_assets` to plot them' %
-                    len(discarded))
-        if 'insurance' in oq.inputs:
-            self.load_insurance_data(oq.inputs['insurance'].items())
-        elif 'reinsurance' in oq.inputs:
-            self.load_insurance_data(oq.inputs['reinsurance'].items())
-        return exposure
-
-    def load_insurance_data(self, lt_fnames):
+    def set_inputs(self, reader):
         """
-        Read the insurance files and populate the policy_df
+        Set the sites, the exposure and the risk model on the calculator.
+        The missing inputs are not set, except the sites, which can be None
         """
-        oq = self.oqparam
-        policy_acc = general.AccumDict(accum=[])
-        # here is an example of policy_idx: {'?': 0, 'B': 1, 'A': 2}
-        if 'reinsurance' in oq.inputs:
-            loss_type = list(lt_fnames)[0][0]
-            policy_df, treaty_df, fieldmap = readinput.get_reinsurance(
-                oq, self.assetcol)
-            treaties = set(treaty_df.id)
-            assert len(treaties) == len(treaty_df), 'Not unique treaties'
-            self.datastore.create_df('treaty_df', treaty_df,
-                                     field_map=json.dumps(fieldmap))
-            self.treaty_df = treaty_df
-            # add policy_grp column
-            for _, pol in policy_df.iterrows():
-                grp = reinsurance.build_policy_grp(pol, treaty_df)
-                policy_acc['policy_grp'].append(grp)
-            for col in policy_df.columns:
-                policy_acc[col].extend(policy_df[col])
-            policy_acc['loss_type'].extend([loss_type] * len(policy_df))
-        else:  # insurance
-            policy_idx = self.assetcol.tagcol.policy_idx
-            for loss_type, fname in lt_fnames:
-                #  `deductible` and `insurance_limit` as fractions
-                policy_df = pandas.read_csv(fname, keep_default_na=False)
-                policy_df['policy'] = [
-                    policy_idx[pol] for pol in policy_df.policy]
-                for col in ['deductible', 'insurance_limit']:
-                    reinsurance.check_fractions(
-                        [col], [policy_df[col].to_numpy()], fname)
-                for col in policy_df.columns:
-                    policy_acc[col].extend(policy_df[col])
-                policy_acc['loss_type'].extend([loss_type] * len(policy_df))
-        assert policy_acc
-        self.policy_df = pandas.DataFrame(policy_acc)
-        self.datastore.create_df('policy', self.policy_df)
+        self.sitecol = reader.sitecol
+        for name in reader.names:
+            value = getattr(reader, name)
+            if value is not None:
+                setattr(self, name, value)
 
     def load_crmodel(self):
-        # to be called before read_exposure
+        # to be called before input_reader
         # NB: this is called even if there is no risk model
         """
         Read the risk models and set the attribute .crmodel.
@@ -1024,270 +943,6 @@ class HazardCalculator(BaseCalculator):
         fig_path = 'png/assets.png'
         logging.info(f'Saving {fig_path} into the datastore')
         self.datastore[fig_path] = Image.open(bio)
-
-    def _read_no_exposure(self, haz_sitecol):
-        oq = self.oqparam
-        if oq.hazard_calculation_id:
-            child = readinput.get_site_collection(oq, self.datastore.hdf5)
-            check_child_sites(oq, child, self.datastore.parent)
-            # associate the child sitecol (if any) to the parent sitecol
-            # NB: this is tested in event_based case_27 and case_31
-            assoc_dist = (oq.region_grid_spacing * 1.414
-                          if oq.region_grid_spacing else ASSOC_DIST)
-            # keep the sites of the parent close to the sites of the child
-            # this is called by mosaic_for_ses/job_sites.csv
-            if 'site_model' not in oq.inputs:
-                child.assoc(haz_sitecol.array, assoc_dist, 'warn')
-            self.sitecol = child
-            self.datastore['sitecol'] = child
-        else:  # base case
-            self.sitecol = haz_sitecol
-        if self.sitecol and oq.imtls:
-            logging.info('Read N=%d hazard sites and L=%d hazard levels',
-                         len(self.sitecol), oq.imtls.size)
-        manysites = (oq.calculation_mode == 'event_based'
-                     and oq.ground_motion_fields
-                     and len(self.sitecol) > oq.max_sites_disagg)
-        if manysites and not oq.minimum_magnitude:
-            oq.raise_invalid('missing minimum_magnitude, suggested 5')
-        if manysites and not oq.minimum_intensity:
-            oq.raise_invalid('missing minimum_intensity, suggested .05')
-
-    def _read_risk1(self):
-        # read the risk model (if any) and then the site collection,
-        # possibly extracted from the exposure
-        oq = self.oqparam
-        self.load_crmodel()  # must be called first
-        if (not oq.imtls and 'shakemap' not in oq.inputs and 'ins_loss'
-                not in oq.inputs and oq.ground_motion_fields):
-            raise InvalidFile('There are no intensity measure types in %s' %
-                              oq.inputs['job_ini'])
-        elif oq.hazard_calculation_id:
-            haz_sitecol = read_parent_sitecol(oq, self.datastore)
-        else:
-            if 'gmfs' in oq.inputs and oq.inputs['gmfs'][0].endswith('.hdf5'):
-                haz_sitecol, _ = site.merge_sitecols(
-                    oq.inputs['gmfs'], oq.mosaic_model, check_gmfs=True)
-            else:
-                haz_sitecol = readinput.get_site_collection(
-                    oq, self.datastore.hdf5)
-
-        oq_hazard = (datastore.get_oq(self.datastore.parent)
-                     if self.datastore.parent else None)
-        # if 'exposure' in oq.inputs and 'assetcol' not in self.datastore.parent:
-        if 'exposure' in oq.inputs:
-            exposure = self.read_exposure(haz_sitecol)
-            self.datastore['assetcol'] = self.assetcol
-            self.datastore['exposure'] = exposure
-            if hasattr(exposure, 'exposures'):
-                self.datastore.getitem('assetcol')['exposures'] = numpy.array(
-                    exposure.exposures, hdf5.vstr)
-        elif 'assetcol' in self.datastore.parent:
-            logging.info('Reusing hazard exposure')
-            haz_sitecol = read_parent_sitecol(oq, self.datastore)
-            assetcol = self.datastore.parent['assetcol']
-            assetcol.update_tagcol(oq.aggregate_by)
-            if oq.region:
-                region = wkt.loads(oq.region)
-                self.sitecol = haz_sitecol.within(region)
-            if oq.shakemap_id or 'shakemap' in oq.inputs or oq.shakemap_uri:
-                # this also sets and stores self.sitecol and self.assetcol
-                store_gmfs_from_shakemap(self, haz_sitecol, assetcol)
-            elif hasattr(self, 'sitecol') and general.not_equal(
-                    self.sitecol.sids, haz_sitecol.sids):
-                self.assetcol = assetcol.reduce(self.sitecol)
-                self.datastore['assetcol'] = self.assetcol
-                logging.info('Extracted %d/%d assets',
-                             len(self.assetcol), len(assetcol))
-            else:
-                self.assetcol = assetcol
-                self.sitecol = haz_sitecol
-                if ('site_id' in oq.aggregate_by and 'site_id' not
-                        in assetcol.tagcol.tagnames):
-                    assetcol.tagcol.add_tagname('site_id')
-                    assetcol.tagcol.site_id.extend(range(self.N))
-        else:  # no exposure
-            self._read_no_exposure(haz_sitecol)
-        if hasattr(self, 'assetcol'):
-            # the occupants are computed only for the exposure time events
-            oq.set_time_events(self.assetcol.occupancy_periods)
-            self.datastore['oqparam'] = oq
-        if (oq.calculation_mode.startswith(('event_based', 'ebrisk')) and
-                oq.ground_motion_fields and self.N > 1000 and
-                len(oq.min_iml) == 0):
-            oq.raise_invalid(f'minimum_intensity must be set, see {EBDOC}')
-
-        if oq_hazard:
-            parent = self.datastore.parent
-            if 'assetcol' in parent:
-                check_time_event(oq, parent['assetcol'].occupancy_periods)
-            elif oq.job_type == 'risk' and 'exposure' not in oq.inputs:
-                raise ValueError('Missing exposure both in hazard and risk!'
-                                 f' [hc_id={oq.hazard_calculation_id}]')
-            # None or avg in the hazard mean that all the times are stored
-            if oq.time_event and oq_hazard.time_event not in (
-                    None, 'avg', oq.time_event):
-                raise ValueError(
-                    'The risk configuration file has time_event=%s but the '
-                    'hazard was computed with time_event=%s' % (
-                        oq.time_event, oq_hazard.time_event))
-
-    def _read_risk2(self):
-        oq = self.oqparam
-        if oq.job_type == 'risk':
-            if not hasattr(self, 'assetcol'):
-                oq.raise_invalid('missing exposure')
-
-            taxidx = self.assetcol.get_taxidx()
-            # i.e. {'Concrete1': 1, 'Wood1': 2}
-            tmap_df = readinput.taxonomy_mapping(oq, taxidx)
-            self.crmodel.set_tmap(tmap_df, taxidx)
-            risk_ids = set(tmap_df.risk_id)
-
-            # check that we are covering all the taxonomies in the exposure
-            # (exercised in EventBasedRiskTestCase::test_missing_taxonomy)
-            missing = risk_ids - self.crmodel.riskids
-            msg = f'tmap.risk_id {missing} not in the CompositeRiskModel'
-            if self.crmodel and missing:
-                # in scenario_damage/case_14 the fragility model contains
-                # 'CR+PC/LDUAL/HBET:8.19/m ' with a trailing space while
-                # tmap.risk_id is extracted from the exposure and has no space
-                raise RuntimeError(msg)
-
-            self.crmodel.check_risk_ids(oq.inputs)
-
-            if len(self.crmodel.riskids) > len(risk_ids):
-                logging.info(
-                    'Reducing risk model from %d to %d risk functions',
-                    len(self.crmodel.riskids), len(risk_ids))
-                self.crmodel = self.crmodel.reduce(risk_ids)
-                self.crmodel.tmap_df = tmap_df
-
-            # read interpendencies if any
-            if 'interdependencies' in oq.inputs: # we are in the child
-                self.interdep_df = readinput.get_interdependencies(oq)
-                
-                # check if source_damage_state is valid
-                valid_states = set(self.crmodel.damage_states) | {'non_operational'}
-                interdep_states = self.interdep_df.source_damage_state.unique()
-                for state in interdep_states:
-                    if state not in valid_states:
-                        raise InvalidFile(
-                            f'{oq.inputs["interdependencies"]}\n'
-                            f'source_damage_state={state!r} not in the fragili'
-                            f'ty functions {self.crmodel.damage_states}')
-                
-                # check if source_asset_ids exist
-                parent_assetcol = self.datastore.parent['assetcol']
-                asset2id = {
-                    general.decode(asset_id): i
-                    for i, asset_id in enumerate(parent_assetcol['id'])
-                }
-                interdep_assets = set(self.interdep_df.source_asset_id.unique())
-                missing_assets = interdep_assets - set(asset2id)
-                if missing_assets:
-                    raise InvalidFile(
-                        f'{oq.inputs["interdependencies"]}\n'
-                        f'source_asset_id(s) {sorted(missing_assets)!r} do not'
-                        f' exist in the source exposure model')                
-                
-                # check if target_asset_ids exist
-                interdep_assets_child = set(self.interdep_df.target_asset_id.unique())
-                target_asset_ids = {
-                    general.decode(asset_id)
-                    for asset_id in self.assetcol['id']
-                }
-                missing_assets = interdep_assets_child - target_asset_ids
-                if missing_assets:
-                    raise InvalidFile(
-                        f'{oq.inputs["interdependencies"]}\n'
-                        f'target_asset_id(s) {sorted(missing_assets)!r} do not exist '
-                        f'in the target exposure model'
-                    )
-                
-    # Prepare the hazard grid once and rebuild the selected rows from it.
-    def _associate_site_model(self, station_sids):
-        oq = self.oqparam
-        sitecol = self.sitecol
-        complete = sitecol.complete
-        sm = readinput.get_site_model(oq, self.datastore.hdf5)
-        if oq.impact:
-            # The grid sites have no parameters yet.
-            params = set(sm.dtype.names) | set(oq.req_site_params)
-            for name in sorted(params):
-                if name in site.site_param_dt:
-                    complete.add_col(name, site.site_param_dt[name])
-        if oq.prefer_global_site_params and not numpy.isnan(
-                oq.reference_vs30_value):
-            complete.set_global_params(oq, oq.req_site_params)
-        else:
-            dist = (oq.region_grid_spacing * 1.414
-                    if oq.region_grid_spacing else ASSOC_DIST)
-            # AELO may also associate distant parameters.
-            mode = 'warn' if oq.region_grid_spacing or oq.siteid else 'strict'
-            complete.assoc(sm, dist, mode, station_sids=station_sids)
-        self.sitecol = sitecol.select_sids(sitecol.sids)
-
-    # Override vs30, z1pt0 and z2pt5. A single value is set on the complete
-    # site collection, keeping the site IDs; multiple values multiply all
-    # the sites, also the ones with a vs30 from the site model, which get
-    # new site IDs
-    def _override_vs30(self):
-        oq = self.oqparam
-        sites = self.sitecol
-        values = oq.override_vs30
-        if len(values) == 1:
-            updated = sites.complete
-            updated.add_col('vs30', site.site_param_dt['vs30'])
-            updated.array['vs30'] = values[0]
-        elif 'gmfs' in oq.inputs:
-            raise InvalidFile('GMFs from files can only use a single '
-                              'override_vs30 value')
-        else:
-            # tested in classical/case_08 and classical/case_38
-            updated = sites.multiply(values)
-        if 'z1pt0' in updated.names:
-            updated.calculate_z1pt0()
-        if 'z2pt5' in updated.names:
-            updated.calculate_z2pt5()
-        self.sitecol = (updated.select_sids(sites.sids) if len(values) == 1
-                        else updated)
-
-    def _read_risk3(self):
-        oq = self.oqparam
-        station_sids = set()
-        if 'station_data' in oq.inputs:
-            logging.info('Reading station data from %s',
-                         oq.inputs['station_data'])
-            # NB: get_station_data is extending the complete sitecol
-            # which then is associated to the site parameters below
-            self.station_data, self.observed_imts = \
-                readinput.get_station_data(oq, self.sitecol,
-                                           duplicates_strategy='avg')
-            self.datastore.create_df('station_data', self.station_data)
-            oq.observed_imts = self.observed_imts
-            if hasattr(self.station_data, 'site_id'):
-                station_sids = set(self.station_data['site_id'].values)
-
-        if hasattr(self, 'sitecol') and self.sitecol:
-            if 'site_model' in oq.inputs or oq.impact:
-                self._associate_site_model(station_sids)
-
-            if oq.override_vs30:
-                self._override_vs30()
-                # the copies of each site must have unique custom_site_id
-                self.sitecol.check_custom_site_id()
-
-            # NaN check on core params after final site-model association:
-            # catches silent zero hazard from missing z1pt4 and similar
-            self.sitecol.check_nan(
-                [p for p in site.CORE_SITE_PARAMS
-                 if p in oq.req_site_params])
-            # check the site parameters are in the range of the GSIMs
-            gsims = readinput.get_gsim_lt(oq).values.values()
-            check_sites(sum(gsims, []), self.sitecol)
-
-            self.datastore['sitecol'] = self.sitecol
 
     def _set_amplifier(self):
         """
@@ -1596,44 +1251,6 @@ def _check_assets(dstore, sitecol):
         raise ValueError(
             '%s: %d assets farther than %d km from their site, up to %d km'
             % (dstore.filename, far.sum(), maxdist, dists.max()))
-
-
-def check_child_sites(oq, child, parent):
-    """
-    A child calculation can have sites different from the parent sites
-    only if the parent contains just ruptures, since the other parent
-    datasets refer to the parent site IDs. Raise an InvalidFile otherwise.
-    """
-    keyed = [key for key in SITE_KEYED if key in parent]
-    if not keyed or child is None:
-        return
-    grid = parent['sitecol'].complete
-    if not (len(child) == len(grid) and
-            numpy.allclose(child.lons, grid.lons, atol=1E-5) and
-            numpy.allclose(child.lats, grid.lats, atol=1E-5)):
-        raise InvalidFile(
-            '%s: the sites are different from the sites of the parent '
-            'calculation #%d, which has %s' % (
-                oq.inputs['job_ini'], parent.calc_id, ', '.join(keyed)))
-
-
-def read_parent_sitecol(oq, dstore):
-    """
-    :returns: the hazard site collection in the parent calculation
-    """
-    if readinput.is_fake_hc(oq):  # set by oq check_input
-        return readinput.get_site_collection(oq, dstore.hdf5)
-    with datastore.read(oq.hazard_calculation_id) as parent:
-        if 'sitecol' in parent:
-            haz_sitecol = parent['sitecol']
-        else:
-            haz_sitecol = readinput.get_site_collection(oq, dstore.hdf5)
-        if (oq.has_amplification and
-                'ampcode' not in haz_sitecol.array.dtype.names):
-            complete = haz_sitecol.complete
-            complete.add_col('ampcode', site.ampcode_dt)
-            haz_sitecol = haz_sitecol.select_sids(haz_sitecol.sids)
-    return haz_sitecol
 
 
 def create_risk_by_event(calc):
