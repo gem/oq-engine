@@ -776,19 +776,26 @@ class ClassicalTestCase(CalculatorTestCase):
         self.assertEqual(oq.ps_grid_levels, 0)
         self.assertNotIn('source_info', self.calc.datastore)
 
+    # NB: using few sites, points and candidates to be fast; the full list
+    # of candidates is checked in test_calibration_only
+    @mock.patch.object(autogrid, 'NSITES', 20)
+    @mock.patch.object(autogrid, 'GRID_SPACINGS', [45.])
+    @mock.patch.object(autogrid, 'PS_DISTANCES', [25., 50.])
+    @mock.patch.object(autogrid, 'DISTANCES_LEVELS', [(25., 0), (50., 2)])
     def test_calibration_levels(self):
         # the levels are calibrated only if neither ps_grid_levels nor
         # pointsource_distance are set
         def calib(**kw):
             self.run_calc(case_43.__file__, 'job.ini',
                           calculation_mode='preclassical',
+                          area_source_discretization='30',
                           calibration_only='true', concurrent_tasks='4', **kw)
             df = self.calc.datastore.read_df('calibration')
             return self.calc.datastore['oqparam'], df
         oq, df = calib()
         self.assertEqual(set(df.ps_grid_levels), {0, 2})
         # the levels are not convenient, since with few sites and points
-        # every 20 km there is little to gain from splitting the cells
+        # every 30 km there is little to gain from splitting the cells
         self.assertEqual(oq.ps_grid_levels, 0)
 
         # SPLIT_COST affects only the candidates with levels
