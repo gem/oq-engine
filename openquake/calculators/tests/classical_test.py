@@ -915,7 +915,7 @@ class ClassicalTestCase(CalculatorTestCase):
                       calculation_mode='preclassical', concurrent_tasks='4')
         oq = self.calc.datastore['oqparam']
         self.assertEqual(oq.ps_grid_spacing, 30.)
-        self.assertEqual(oq.pointsource_distance['default'], 25.)
+        self.assertEqual(oq.pointsource_distance['default'], 0.)
         # All five candidates fail at 45 km, so the 30 km grid is tried.
         calib = self.calc.datastore.read_df('calibration')
         self.assertEqual(len(calib), 10)
@@ -995,25 +995,21 @@ class ClassicalTestCase(CalculatorTestCase):
         aac(dst[1], expect[:, 1], atol=.05)  # site 1
 
         # This test shows in detail what happens to the distances
-        # in presence of a pointsource_distance
-        self.run_calc(case_48.__file__, 'job.ini', pointsource_distance='50')
+        # in presence of a pointsource_distance: the 2 hypodepths are averaged
+        # for all the magnitudes, since the distance is the same for all
+        self.run_calc(case_48.__file__, 'job.ini', pointsource_distance='10')
 
-        # 15 approx rrup distances for site 0 and site 1 respectively
+        # 10 approx rrup distances for site 0 and site 1 respectively
         approx = numpy.array([[54.2, 109.7],
                               [53.8, 109.3],
                               [53.3, 108.8],
                               [52.7, 108.2],
                               [51.9, 107.5],
-                              [50.5, 106.1],
-                              [50.4, 106.0],
+                              [50.5, 106.0],
                               [47.8, 103.2],
-                              [47.7, 103.1],
-                              [43.7, 98.8],
-                              [43.6, 98.6],
-                              [38.2, 92.0],
-                              [38.0, 91.9],
-                              [33.0, 82.3],
-                              [32.8, 82.2]])
+                              [43.7, 98.7],
+                              [38.1, 92.0],
+                              [32.9, 82.3]])
 
         # approx distances from site 0 and site 1 respectively
         dst = get_dists(self.calc.datastore)

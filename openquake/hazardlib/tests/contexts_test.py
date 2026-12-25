@@ -796,6 +796,24 @@ class PsGridLevelsTestCase(unittest.TestCase):
         self.assertLess(max(err), .13)
         self.assertLess(max(err), err[0] * 1.2)
 
+    def test_switching_radii(self):
+        # the radius of the largest magnitude in range, up to 50 km
+        func = contexts.point._get_switching_radii
+        magdist = {5.: 100., 6.: 200., 7.: 300., 8.: 0.}
+        aac(func([2., 8., 30., 100.], magdist)[:3], [30., 30., 30.])
+        magdist[8.] = 300.
+        aac(func([2., 8., 30., 100.], magdist), [50., 50., 50., 100.])
+
+    def test_close_sites(self):
+        # the small magnitudes must not use the mean ruptures near the source
+        npd = PMF([(.5, NodalPlane(0., 90., 0.)),
+                   (.5, NodalPlane(90., 90., 0.))])
+        srcs = grid_point_sources(self.make_points(7.5, npd), 40.)
+        _, ctx, _ = self.calc(srcs, 0., 0)
+        n = {mag: (ctx.mag == mag).sum() for mag in numpy.unique(ctx.mag)}
+        # there are the same contexts for all the magnitudes
+        self.assertEqual(len(set(n.values())), 1)
+
     def test_magnitude_9(self):
         # the ruptures of the largest magnitude have a radius of hundreds of
         # km, but the levels must still be effective, see MAX_RADIUS
