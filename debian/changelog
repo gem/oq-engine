@@ -1,4 +1,7 @@
   [Michele Simionato]
+  * Improved the precision of the `pointsource_distance` approximation, with
+    or without `ps_grid_spacing`, by using the same distance for all the
+    magnitudes of a point source
   * Computed the `rx` distance orders of magnitude faster, thus building the
     contexts of the simple faults up to 5 times faster
   * Removed the experimental parameter `collapse_precision`, superseded by

@@ -37,8 +37,8 @@ PLANES_RADIUS = 5.
 # hazard decreases with the distance faster and faster
 STRIKE_POWER = 2.
 STRIKE_DIST = 40.
-# limit in km to the rupture radius used to determine the close sites with
-# ps_grid_levels. The radius of the largest magnitude is used for all the
+# limit in km to the rupture radius used to determine the close sites, see
+# _get_switching_radii and _split_sites. The radius of the largest magnitude is used for all the
 # magnitudes: without a limit a rare magnitude 9 (with a radius of hundreds of
 # km) would make close all the sites, even if moving such a large rupture
 # inside a cell has little effect on the distances. The strikes of the
@@ -148,6 +148,19 @@ def _sextets_single(cmaker, src, magdist, ks, sites):
             yield ks, m, mag, magdist[mag], pla, sites
 
 
+# The sites are close to a source or far from it depending on the radius of the
+# largest rupture, for all the magnitudes. By using the radius of each
+# magnitude, the sites a bit over the distance of the small magnitudes would use
+# the mean ruptures even if they are near the source, with errors up to 20% on
+# the hazard maps; moreover, the magnitude rounding would be wrong there.
+# The limit MAX_RADIUS is needed for the sources with magnitude 9, otherwise
+# all the sites would be close; the larger ruptures use their own radius
+def _get_switching_radii(radii, magdist):
+    maxradius = max([radius for radius, mdist in zip(radii, magdist.values())
+                     if mdist > 0], default=0)
+    return numpy.maximum(radii, min(maxradius, MAX_RADIUS))
+
+
 # sextets for the sources with several nodal planes/hypocenters (including
 # the collapsed point sources): for each magnitude the sites far from the
 # source use the mean rupture, while the close sites use all the ruptures;
@@ -164,18 +177,7 @@ def _sextets_multi(cmaker, src, magdist, ks, sites, cd, psdists, radii):
     kept = getattr(src, 'mag_rates', None)  # see round_sources
     means = src.get_planar(iruptures=True, mags=kept)
     allmags = list(magdist)  # the radii refer to all the magnitudes
-    # NB: the switching distance is the one of the largest magnitude for all
-    # the magnitudes. If it was depending on the magnitude, the sites a bit
-    # over the distance of the small magnitudes would use the mean ruptures
-    # even if they are close to the source, with errors up to 20% on the
-    # hazard maps; moreover, the magnitude rounding would be wrong there
-    last = max(mag for mag in allmags if magdist[mag] > 0)
-    psdist = numpy.array([
-        src.get_psdist(allmags.index(last), last, psd, magdist, radii)
-        for psd in psdists])
-    # a site of band i, i.e. psdist[i-1] < cd <= psdist[i], is far
-    # for the distances before i and close for the others
-    bands = numpy.searchsorted(psdist, cd)
+    radii = _get_switching_radii(radii, magdist)
     for m, mag in enumerate(allmags):
         if mag > maxmag or mag < minmag or mag not in means:
             continue
@@ -184,6 +186,11 @@ def _sextets_multi(cmaker, src, magdist, ks, sites, cd, psdists, radii):
         # far sites use the mean rupture,
         # close sites use all the nodal planes/hypocenters
         # NB: having a good psdist is essential for performance!
+        psdist = numpy.array([src.get_psdist(m, mag, psd, magdist, radii)
+                              for psd in psdists])
+        # a site of band i, i.e. psdist[i-1] < cd <= psdist[i], is far
+        # for the distances before i and close for the others
+        bands = numpy.searchsorted(psdist, cd)
         if (bands < len(ks)).any():  # some site is close
             if planardict is None:
                 with cmaker.ir_mon:
@@ -348,8 +355,8 @@ def _average_strikes(ctx, planar, mags):
 # and only the sites which are close at the last level use all the
 # ruptures. Yields triples (source, sites, pointsource distance), being the
 # distance 0 or infinite, i.e. there are only far sites or only close sites.
-# NB: as in _sextets_multi, the switching distance is the one of the largest
-# magnitude, but with the radius limited by MAX_RADIUS
+# NB: the switching distance is the one of the largest magnitude, with the
+# radius limited by MAX_RADIUS, even for the ruptures larger than that
 def _split_sites(src, sites, cmaker, psdist, levels):
     magdist = _get_magdist(cmaker, src)
     allmags = list(magdist)
@@ -527,15 +534,9 @@ def estimate_nctxs(cmaker, srcs, sitecol):
         mesh = Mesh.from_points_list([src.location for src in group])
         magdist = {mag: cmaker.maximum_distance(mag) for mag in mags}
         previous_mdist = None
-        # switching distance of the largest magnitude, see _sextets_multi
-        last = max([m for m, mag in enumerate(mags) if magdist[mag] > 0],
-                   default=None)
-        if last is None:
-            continue
         if nphc > 1:
-            psdist = group[0].get_psdist(
-                last, mags[last], cmaker.pointsource_distance, magdist, radii)
-        for mag in mags:
+            radii = _get_switching_radii(radii, magdist)
+        for m, mag in enumerate(mags):
             mdist = magdist[mag]
             if mdist <= 0:  # also excludes magnitudes outside the range
                 continue
@@ -546,6 +547,8 @@ def estimate_nctxs(cmaker, srcs, sitecol):
             if nphc == 1:
                 nctxs += mcnt.sum()
                 continue
+            psdist = group[0].get_psdist(
+                m, mag, cmaker.pointsource_distance, magdist, radii)
             # Count pairs within the magnitude and pointsource distances.
             pcnt = (mcnt if psdist >= mdist else
                     sitecol.count_close(mesh, psdist))
