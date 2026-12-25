@@ -772,7 +772,8 @@ class ClassicalTestCase(CalculatorTestCase):
         oq = self.calc.datastore['oqparam']
         self.assertEqual(oq.ps_grid_spacing, 30.)
         calib = self.calc.datastore.read_df('calibration')
-        self.assertEqual(len(calib), 8)
+        self.assertEqual(len(calib), 10)
+        self.assertEqual(oq.ps_grid_levels, 0)
         self.assertNotIn('source_info', self.calc.datastore)
 
     def test_calibration_levels(self):
@@ -786,24 +787,28 @@ class ClassicalTestCase(CalculatorTestCase):
             return self.calc.datastore['oqparam'], df
         oq, df = calib()
         self.assertEqual(set(df.ps_grid_levels), {0, 2})
-        # the chosen levels are stored and passed to the ContextMakers
-        for cmaker in self.calc.cmakers.to_array():
-            self.assertEqual(cmaker.ps_grid_levels, oq.ps_grid_levels)
-        # for the same spacing and distance the levels reduce the contexts,
-        # so without the cost of the splitting the weight is smaller
+        # the levels are not convenient, since the switching distance is the
+        # one of the largest magnitude (8.25, with a radius of 145 km)
+        self.assertEqual(oq.ps_grid_levels, 0)
+
+        # SPLIT_COST affects only the candidates with levels
         with mock.patch.object(autogrid, 'SPLIT_COST', 0):
             _, free = calib()
         key = ['ps_grid_spacing', 'pointsource_distance', 'ps_grid_levels']
         free = free.set_index(key).weight
-        for psgs in set(df.ps_grid_spacing):
-            self.assertLess(free[psgs, 50., 2], free[psgs, 50., 0])
-        # SPLIT_COST affects only the candidates with levels
         full = df.set_index(key).weight
-        for k in full.index.intersection(free.index):
+        for k in full.index:
             if k[2]:
                 self.assertGreater(full[k], free[k])
             else:
                 self.assertAlmostEqual(full[k], free[k])
+
+        # the chosen levels are stored and passed to the ContextMakers
+        with mock.patch.object(autogrid, 'DISTANCES_LEVELS', [(50., 2)]):
+            oq, _ = calib()
+        self.assertEqual(oq.ps_grid_levels, 2)
+        for cmaker in self.calc.cmakers.to_array():
+            self.assertEqual(cmaker.ps_grid_levels, 2)
 
         # keeping the levels of the user
         for levels in (0, 1):
@@ -882,9 +887,10 @@ class ClassicalTestCase(CalculatorTestCase):
         oq = self.calc.datastore['oqparam']
         self.assertEqual(oq.ps_grid_spacing, 30.)
         self.assertEqual(oq.pointsource_distance['default'], 25.)
-        # All four distances fail at 45 km, so the 30 km grid is tried.
+        # All five candidates fail at 45 km, so the 30 km grid is tried.
         calib = self.calc.datastore.read_df('calibration')
-        self.assertEqual(len(calib), 8)
+        self.assertEqual(len(calib), 10)
+        self.assertEqual(oq.ps_grid_levels, 0)
         hc_id = str(self.calc.datastore.calc_id)
         self.run_calc(case_43.__file__, 'job.ini',
                       hazard_calculation_id=hc_id, concurrent_tasks='4')
