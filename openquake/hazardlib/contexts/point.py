@@ -164,11 +164,18 @@ def _sextets_multi(cmaker, src, magdist, ks, sites, cd, psdists, radii):
     kept = getattr(src, 'mag_rates', None)  # see round_sources
     means = src.get_planar(iruptures=True, mags=kept)
     allmags = list(magdist)  # the radii refer to all the magnitudes
-    if kept:
-        last = max(mag for mag in allmags if magdist[mag] > 0)
-        maxpsdist = numpy.array([
-            src.get_psdist(allmags.index(last), last, psd, magdist, radii)
-            for psd in psdists])
+    # NB: the switching distance is the one of the largest magnitude for all
+    # the magnitudes. If it was depending on the magnitude, the sites a bit
+    # over the distance of the small magnitudes would use the mean ruptures
+    # even if they are close to the source, with errors up to 20% on the
+    # hazard maps; moreover, the magnitude rounding would be wrong there
+    last = max(mag for mag in allmags if magdist[mag] > 0)
+    psdist = numpy.array([
+        src.get_psdist(allmags.index(last), last, psd, magdist, radii)
+        for psd in psdists])
+    # a site of band i, i.e. psdist[i-1] < cd <= psdist[i], is far
+    # for the distances before i and close for the others
+    bands = numpy.searchsorted(psdist, cd)
     for m, mag in enumerate(allmags):
         if mag > maxmag or mag < minmag or mag not in means:
             continue
@@ -177,17 +184,6 @@ def _sextets_multi(cmaker, src, magdist, ks, sites, cd, psdists, radii):
         # far sites use the mean rupture,
         # close sites use all the nodal planes/hypocenters
         # NB: having a good psdist is essential for performance!
-        if kept:
-            # use the distance of the largest magnitude for all: otherwise the
-            # close sites would depend on the magnitude, and the rounding
-            # would be wrong at the boundary
-            psdist = maxpsdist
-        else:
-            psdist = numpy.array([src.get_psdist(m, mag, psd, magdist, radii)
-                                  for psd in psdists])
-        # a site of band i, i.e. psdist[i-1] < cd <= psdist[i], is far
-        # for the distances before i and close for the others
-        bands = numpy.searchsorted(psdist, cd)
         if (bands < len(ks)).any():  # some site is close
             if planardict is None:
                 with cmaker.ir_mon:
@@ -352,9 +348,8 @@ def _average_strikes(ctx, planar, mags):
 # and only the sites which are close at the last level use all the
 # ruptures. Yields triples (source, sites, pointsource distance), being the
 # distance 0 or infinite, i.e. there are only far sites or only close sites.
-# NB: contrarily to _sextets_multi, the switching distance is the one of the
-# largest magnitude even without rounding the magnitudes, with the radius
-# limited by MAX_RADIUS
+# NB: as in _sextets_multi, the switching distance is the one of the largest
+# magnitude, but with the radius limited by MAX_RADIUS
 def _split_sites(src, sites, cmaker, psdist, levels):
     magdist = _get_magdist(cmaker, src)
     allmags = list(magdist)
@@ -532,7 +527,15 @@ def estimate_nctxs(cmaker, srcs, sitecol):
         mesh = Mesh.from_points_list([src.location for src in group])
         magdist = {mag: cmaker.maximum_distance(mag) for mag in mags}
         previous_mdist = None
-        for m, mag in enumerate(mags):
+        # switching distance of the largest magnitude, see _sextets_multi
+        last = max([m for m, mag in enumerate(mags) if magdist[mag] > 0],
+                   default=None)
+        if last is None:
+            continue
+        if nphc > 1:
+            psdist = group[0].get_psdist(
+                last, mags[last], cmaker.pointsource_distance, magdist, radii)
+        for mag in mags:
             mdist = magdist[mag]
             if mdist <= 0:  # also excludes magnitudes outside the range
                 continue
@@ -543,8 +546,6 @@ def estimate_nctxs(cmaker, srcs, sitecol):
             if nphc == 1:
                 nctxs += mcnt.sum()
                 continue
-            psdist = group[0].get_psdist(
-                m, mag, cmaker.pointsource_distance, magdist, radii)
             # Count pairs within the magnitude and pointsource distances.
             pcnt = (mcnt if psdist >= mdist else
                     sitecol.count_close(mesh, psdist))
