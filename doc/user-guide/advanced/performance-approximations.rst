@@ -163,7 +163,9 @@ The calibration works as follows (in engine v3.27, it may change in the future):
 - The engine divides the absolute difference in each hazard map value by
   ``0.002 + 0.02 * |reference|``, with accelerations in g. It stops at the
   first spacing where the 99th percentile of this normalized error
-  (``p99_norm``) is at most 1 for at least one distance.
+  (``p99_norm``) is at most 1 for at least one distance. The candidates with
+  ``p99_norm`` above 2 are not tried again with the smaller spacings, unless
+  all of them are.
 - At that spacing the engine chooses the cheapest qualifying candidate. The
   cost with ``ps_grid_levels=2`` includes the splitting of the grid cells,
   which is relevant only with few sites per cell.

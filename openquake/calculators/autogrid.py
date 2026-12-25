@@ -102,6 +102,9 @@ NSITES = 300  # size of the sample of sites
 # up to 10% larger than the smallest one are considered equivalent
 # Also cap the allowance for sampling uncertainty at 10% of the tolerance.
 CLOSE = .1
+# The pairs (pointsource_distance, ps_grid_levels) with an error more than
+# HOPELESS times the tolerance are not tried again with a smaller spacing
+HOPELESS = 2.
 # the points of a cell are within a diagonal from the location of the
 # collapsed point source, which is inside the cell
 DIAGONAL = numpy.sqrt(2) * max(GRID_SPACINGS)
@@ -492,6 +495,11 @@ def select_candidate(sgs, cmakers, sites, oq, spacings, pairs, h5,
                 marginal.append(row)
         if strict:
             break
+        # NB: the error decreases slowly with the spacing (in ALS from 4.1 to
+        # 3.2 for psd=0 and from 2.4 to 1.9 for psd=25 going from 45 to 30 km)
+        failed = {row[1:3] for row in rows
+                  if row.ps_grid_spacing == psgs and row.p99_norm > HOPELESS}
+        pairs = [pair for pair in pairs if pair not in failed] or pairs
     _log_rows(rows, len(sites))
     if h5:  # store the candidates, see `oq show calibration`
         h5.create_df('calibration', pandas.DataFrame(rows), nsites=len(sites))
