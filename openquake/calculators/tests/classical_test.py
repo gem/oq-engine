@@ -1804,19 +1804,24 @@ class CalibrateBatchTestCase(unittest.TestCase):
             return dict(rates=rates, weight=weight)
 
         coarse = {autogrid.REFERENCE: dict(rates=ref, band=ref),
-                  (45, 50): result(1, 14, 1.02)}
-        fine = {(30, 15): result(2, 14, 1.12),
-                (30, 25): result(3, 40, 1.02),
-                (30, 50): result(4, 14, 1.02),
-                (30, 75): result(5, 9, 1.02)}
+                  (45, 50, 0): result(1, 14, 1.02),
+                  (45, 15, 0): result(1, 14, 2.5)}
+        fine = {(30, 15, 0): result(2, 14, 1.12),
+                (30, 25, 0): result(3, 40, 1.02),
+                (30, 50, 0): result(4, 14, 1.02),
+                (30, 75, 0): result(5, 9, 1.02)}
         with mock.patch.object(autogrid, 'run_calibration',
-                               side_effect=[coarse, fine]), \
+                               side_effect=[coarse, fine]) as run, \
                 mock.patch.object(autogrid, 'get_hmaps',
                                   side_effect=lambda r, im, oq: r):
             best = autogrid.select_candidate(
-                {}, {0: cm}, ref, None, [30, 45], [15, 25, 50, 75], None,
+                {}, {0: cm}, ref, None, [30, 45],
+                [(15, 0), (25, 0), (50, 0), (75, 0)], None,
                 site_fraction=.02)
-        self.assertEqual(best, (30, 50))
+        self.assertEqual(best, (30, 50, 0))
+        # with an error of 2.5 at 45 km, 15 km is not tried at 30 km
+        self.assertEqual(run.call_args_list[1][0][0],
+                         [(30, 25, 0), (30, 50, 0), (30, 75, 0)])
 
     def test_sample_points(self):
         # all the points below the limit, then a fraction inversely
@@ -1858,7 +1863,7 @@ class CalibrateBatchTestCase(unittest.TestCase):
     def test_no_contexts(self):
         cmaker = mock.Mock()
         cmaker.imtls.size = 3
-        keys = [(45., 50.), autogrid.REFERENCE]
+        keys = [(45., 50., 0), autogrid.REFERENCE]
         cmaker.from_srcs.return_value = {50.: [], 100.: []}
         out = autogrid._calibrate_batch([], [0, 1], cmaker, keys)
         for key in keys:
