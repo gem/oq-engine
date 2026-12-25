@@ -86,22 +86,19 @@ def lon_lat_bins(lon, lat, size_km, coord_bin_width):
     return lon_bins, lat_bins
 
 
-def _build_bin_edges(oq, sitecol):
+def _build_bin_edges(oq, sitecol, mags_by_trt):
     # return [mag, dist, lon, lat, eps] edges
 
     maxdist = filters.upper_maxdist(oq.maximum_distance)
     truncation_level = oq.truncation_level
-    mags_by_trt = oq.mags_by_trt
 
     # build mag_edges
     if 'mag' in oq.disagg_bin_edges:
         mag_edges = oq.disagg_bin_edges['mag']
     else:
         mags = set()
-        trts = []
-        for trt, _mags in mags_by_trt.items():
+        for _mags in mags_by_trt.values():
             mags.update(float(mag) for mag in _mags)
-            trts.append(trt)
         mags = sorted(mags)
         min_mag = mags[0]
         max_mag = mags[-1]
@@ -145,19 +142,27 @@ def _build_bin_edges(oq, sitecol):
     return [mag_edges, dist_edges, lon_edges, lat_edges, eps_edges]
 
 
-def get_edges_shapedic(oq, sitecol, num_tot_rlzs=None):
+def get_edges_shapedic(oq, sitecol, num_tot_rlzs=None, mags_by_trt=None):
     """
+    :param oq: object containing the calculation parameters
+    :param sitecol: a SiteCollection
+    :param num_tot_rlzs: total number of realizations, if any
+    :param mags_by_trt:
+        dictionary trt -> magnitudes in the sources, or the `source_mags`
+        group in the datastore; if missing, use `oq.mags_by_trt`
     :returns: (mag dist lon lat eps trt) edges and shape dictionary
     """
-    assert oq.mags_by_trt
-    trts = list(oq.mags_by_trt)
+    if mags_by_trt is None:  # used in scripts
+        mags_by_trt = oq.mags_by_trt
+    assert mags_by_trt
+    trts = list(mags_by_trt)
 
     if oq.rlz_index is None:
         Z = oq.num_rlzs_disagg or num_tot_rlzs
     else:
         Z = len(oq.rlz_index)
 
-    edges = _build_bin_edges(oq, sitecol)
+    edges = _build_bin_edges(oq, sitecol, mags_by_trt)
     shapedic = {}
     for i, name in enumerate(BIN_NAMES):
         if name in ('lon', 'lat'):
@@ -851,7 +856,6 @@ def disaggregation(
             truncation_level=truncation_level,
             investigation_time=tom.time_span,
             maximum_distance=source_filter.integration_distance,
-            mags_by_trt=mags_by_trt,
             num_epsilon_bins=n_epsilons,
             mag_bin_width=mag_bin_width,
             distance_bin_width=dist_bin_width,
@@ -868,7 +872,8 @@ def disaggregation(
         oq.maximum_distance = filters.IntegrationDistance.new(str(max(dists)))
 
     # Build bin edges
-    bin_edges, dic = get_edges_shapedic(oq, sitecol)
+    bin_edges, dic = get_edges_shapedic(
+        oq, sitecol, mags_by_trt=mags_by_trt)
 
     # Compute disaggregation per TRT
     matrix = numpy.zeros([dic['mag'], dic['dist'], dic['lon'], dic['lat'],

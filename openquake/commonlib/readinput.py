@@ -1349,7 +1349,6 @@ def get_composite_source_model(oqparam, dstore=None):
     with gc_disabled():
         csm = source_reader.get_csm(oqparam, full_lt, dstore)
         _check_csm(csm, oqparam, dstore)
-        oqparam.mags_by_trt = csm.get_mags_by_trt(oqparam.maximum_distance)
     return csm
 
 

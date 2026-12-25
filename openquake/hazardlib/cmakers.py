@@ -24,7 +24,6 @@ from collections.abc import Sequence
 import numpy
 
 from openquake.baselib import InvalidFile
-from openquake.baselib.general import decode
 from openquake.hazardlib.contexts import ContextMaker
 from openquake.hazardlib.contexts.maker import TWO24
 from openquake.hazardlib.map_array import MapArray
@@ -204,8 +203,6 @@ def read_cmakers(dstore, full_lt=None):
     :returns: an array of ContextMaker instances, one per source group
     """
     oq = dstore['oqparam']
-    oq.mags_by_trt = {
-        k: decode(v[:]) for k, v in dstore['source_mags'].items()}
     all_trt_smrs = dstore['trt_smrs'][:]
     if not full_lt:
         full_lt = dstore['full_lt'].init()

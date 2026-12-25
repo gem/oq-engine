@@ -218,7 +218,6 @@ class ContextMaker(object):
             # this happens when instantiating RuptureData in extract.py
             param = oq
             oq = Oq(**param)
-            self.mags = param.get('mags', ())  # list of strings %.2f
             self.total_residual_correlation_model = param.get(
                 'total_residual_correlation_model',
                 param.get('cross_correl'))
@@ -237,12 +236,6 @@ class ContextMaker(object):
             else:
                 self.total_residual_correlation_model = resolver()
             self.imtls = oq.imtls
-            try:
-                self.mags = oq.mags_by_trt[trt]
-            except AttributeError:
-                self.mags = ()
-            except KeyError:  # missing TRT but there is only one
-                [(_, self.mags)] = oq.mags_by_trt.items()
 
         if oq.with_betw_ratio:
             betw_ratio = {'with_betw_ratio': oq.with_betw_ratio}

@@ -1691,9 +1691,8 @@ def extract_disagg_layer(dstore, what):
     sitecol = dstore['sitecol']
     poes_disagg = oq.poes_disagg or (None,)
     full_lt = dstore['full_lt'].init()
-    oq.mags_by_trt = dstore['source_mags']
     edges, shapedic = disagg.get_edges_shapedic(
-        oq, sitecol, len(full_lt.weights))
+        oq, sitecol, len(full_lt.weights), dstore['source_mags'])
     dt = _disagg_output_dt(shapedic, kinds, oq.imtls, poes_disagg)
     out = numpy.zeros(len(sitecol), dt)
     hmap3 = dstore['hmap3'][:]  # shape (N, M, P)
@@ -1726,9 +1725,9 @@ class RuptureData(object):
     Container for information about the ruptures of a given
     tectonic region type.
     """
-    def __init__(self, trt, gsims, mags):
+    def __init__(self, trt, gsims):
         self.trt = trt
-        self.cmaker = ContextMaker(trt, gsims, {'imtls': {}, 'mags': mags})
+        self.cmaker = ContextMaker(trt, gsims, {'imtls': {}})
         self.params = sorted(self.cmaker.REQUIRES_RUPTURE_PARAMETERS -
                              set('mag strike dip rake hypo_depth'.split()))
         self.dt = numpy.dtype([
@@ -1842,11 +1841,7 @@ def extract_rupture_info(dstore, what):
         for trt_smr, proxies in general.groupby(
                 allproxies, lambda p: p.rec['trt_smr']).items():
             trt = full_lt.trts[trt_smr // TWO24]
-            if 'source_mags' not in dstore:  # ruptures import from CSV
-                mags = numpy.unique(rups['mag'])
-            else:
-                mags = dstore[f'source_mags/{trt}'][:]
-            rdata = RuptureData(trt, rlzs_by_gsim[trt_smr], mags)
+            rdata = RuptureData(trt, rlzs_by_gsim[trt_smr])
             arr = rdata.to_array(proxies)
             for r in arr:
                 if source_id is None:

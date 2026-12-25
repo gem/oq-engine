@@ -223,12 +223,11 @@ def main(dstore, csm, imts, imls_by_sid):
                               (oq.inputs['job_ini'], imt))
 
     parent = dstore.parent or dstore
-    oq.mags_by_trt = {trt: general.decode(dset[:])
-                      for trt, dset in parent['source_mags'].items()}
     sitecol = parent['sitecol']
     sites = [site for site in sitecol if site.id in imls_by_sid]
     src_mutex = [sg.src_interdep == 'mutex' for sg in csm.src_groups]
-    edges, shp = disagg.get_edges_shapedic(oq, sitecol)
+    edges, shp = disagg.get_edges_shapedic(
+        oq, sitecol, mags_by_trt=parent['source_mags'])
     smap, rel_ids_by_imt, src2idx = submit_sources(
         dstore, csm, edges, shp, imts, imls_by_sid, oq, sites)
     out = collect_results(
