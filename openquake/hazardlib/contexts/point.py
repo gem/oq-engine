@@ -46,6 +46,14 @@ PSD_EXACT = 1000  # km, pointsource_distance considered exact (see autogrid)
 CLOSEST_KEYS = frozenset({'clon', 'clat', 'cdep', 'clon_clat'})
 
 
+# maximum distance for each magnitude of the source; it is 0 for the magnitudes
+# outside the range. NB: maximum_distance is a scipy interpolator, so it is
+# important to call it only once
+def _get_magdist(cmaker, src):
+    mags = [mag for mag, _rate in src.get_annual_occurrence_rates()]
+    return dict(zip(mags, cmaker.maximum_distance(mags).tolist()))
+
+
 # estimate of the contexts that the point sources underlying a gridded
 # source would generate without gridding and without the pointsource
 # distance approximation: for each magnitude, nphc contexts for each site
@@ -70,8 +78,7 @@ def _count_nogrid(src, cdist, magdist):
 # pointsource_distance (see autogrid) the contexts for several distances
 # are built at once, sharing the planars and the contexts
 def _sextets(cmaker, src, sitecol, psdists):
-    magdist = {mag: cmaker.maximum_distance(mag)
-               for mag, _rate in src.get_annual_occurrence_rates()}
+    magdist = _get_magdist(cmaker, src)
     # cmaker.maximum_distance(mag) can be 0 if outside the mag range, and
     # it is 0 for all the magnitudes if the source has no magnitude inside
     # the range, which can happen since for the sources modified by the
@@ -142,12 +149,8 @@ def _sextets_multi(cmaker, src, magdist, ks, sites, cd, psdists, radii):
     # building them upfront was taking 1/3 of the total runtime)
     planardict = None
     kept = getattr(src, 'mag_rates', None)  # see set_mag_rates
+    means = src.get_planar(iruptures=True, mags=kept)
     allmags = list(magdist)  # the radii refer to all the magnitudes
-    planes_mag = numpy.inf
-    if cmaker.ps_grid_levels:
-        planes_mag = min([mag for mag, radius in zip(allmags, radii)
-                          if radius > PLANES_RADIUS], default=numpy.inf)
-    means = src.get_planar(iruptures=True, mags=kept, planes_mag=planes_mag)
     if kept:
         last = max(mag for mag in allmags if magdist[mag] > 0)
         maxpsdist = numpy.array([
@@ -194,6 +197,31 @@ def _sextets_multi(cmaker, src, magdist, ks, sites, cd, psdists, radii):
             close = sites.filter(bands == i)
             if close is not None:
                 yield ks[i:], m, mag, mdist, allpla, close
+
+
+# used with ps_grid_levels, when the sites are all far or all close (see
+# _split_sites) and then they are the same for all the magnitudes, which are
+# yielded at once, since the overhead for each context array is large; there
+# is a magnitude and a maximum distance for each rupture
+def _sextets_levels(cmaker, src, sites, far):
+    magdist = _get_magdist(cmaker, src)
+    kept = getattr(src, 'mag_rates', None)  # see set_mag_rates
+    with cmaker.ir_mon:
+        if far:
+            radii = src._get_rupture_projection_radii()
+            planes_mag = min([mag for mag, radius in zip(magdist, radii)
+                              if radius > PLANES_RADIUS], default=numpy.inf)
+            dic = src.get_planar(iruptures=True, mags=kept,
+                                 planes_mag=planes_mag)
+        else:
+            dic = src.get_planar(cmaker.shift_hypo, mags=kept)
+    items = [(mag, pla) for mag, [pla] in dic.items() if magdist[mag] > 0]
+    if items:
+        nums = [len(pla) for _mag, pla in items]
+        mags = numpy.repeat([mag for mag, _pla in items], nums)
+        mdists = numpy.repeat([magdist[mag] for mag, _pla in items], nums)
+        planar = numpy.concatenate([pla for _mag, pla in items])
+        yield (0,), 0, mags, mdists, [planar.view(numpy.recarray)], sites
 
 
 # helper used to populate contexts for planar ruptures
@@ -275,26 +303,29 @@ def _get_ctx_planar(cmaker, builder, mag, mrate, magi, planar, sites,
 # so they are replaced with a single rupture at the average distance,
 # giving more weight to the small distances (see STRIKE_POWER)
 # NB: rx and ry0 are the ones of the first strike, since they matter
-# only for the hanging wall effect, i.e. for the sites close to the rupture
-def _average_strikes(ctx, planar):
-    U = len(planar)
-    ctx = ctx.reshape(U, -1)  # shape (U, N)
-    _, inv = numpy.unique(planar.sdr[:, 1:], axis=0, return_inverse=True)
+# only for the hanging wall effect, i.e. for the sites close to the rupture.
+# Returns the averaged contexts and the indices of the ruptures kept.
+def _average_strikes(ctx, planar, mags):
+    # NB: using regular arrays, since the recarrays have a large overhead
+    ctx = ctx.view(numpy.ndarray).reshape(len(planar), -1)  # shape (U, N)
+    keys = numpy.column_stack([mags, planar['sdr'][:, 1:]])
+    _, first, inv = numpy.unique(
+        keys, axis=0, return_index=True, return_inverse=True)
     inv = inv.reshape(-1)  # for numpy 2.0
-    out = []
-    for i in range(inv.max() + 1):
-        group = ctx[inv == i]
-        res = group[0].copy()
-        rates = group['occurrence_rate']
-        res['occurrence_rate'] = tot = rates.sum(axis=0)
-        for par in ('rrup', 'rjb'):
-            if par in ctx.dtype.names:
-                dist = numpy.maximum(group[par], 1.)
-                power = STRIKE_POWER + dist.mean(axis=0) / STRIKE_DIST
-                res[par] = ((dist ** -power * rates).sum(axis=0) / tot) ** (
-                    -1 / power)
-        out.append(res)
-    return numpy.concatenate(out).view(numpy.recarray)
+    out = ctx[first]
+    dists = {par: numpy.maximum(ctx[par], 1.) for par in ('rrup', 'rjb')
+             if par in ctx.dtype.names}
+    rates = ctx['occurrence_rate']
+    for i in range(len(first)):
+        ok = inv == i
+        if ok.sum() == 1:  # nothing to average
+            continue
+        out['occurrence_rate'][i] = tot = rates[ok].sum(axis=0)
+        for par, dist in dists.items():
+            power = STRIKE_POWER + dist[ok].mean(axis=0) / STRIKE_DIST
+            out[par][i] = ((dist[ok] ** -power * rates[ok]).sum(axis=0) /
+                           tot) ** (-1 / power)
+    return out.reshape(-1).view(numpy.recarray), first
 
 
 # Used when ps_grid_levels is set. The sites are split by distance: the far
@@ -308,8 +339,7 @@ def _average_strikes(ctx, planar):
 # NB: contrarily to _sextets_multi, the switching distance is the one of the
 # largest magnitude even without rounding the magnitudes
 def _split_sites(src, sites, cmaker, psdist, levels):
-    magdist = {mag: cmaker.maximum_distance(mag)
-               for mag, _rate in src.get_annual_occurrence_rates()}
+    magdist = _get_magdist(cmaker, src)
     allmags = list(magdist)
     last = max([mag for mag in allmags if magdist[mag] > 0], default=None)
     if last is None:  # the source is irrelevant
@@ -347,8 +377,7 @@ def count_levels(src, sitecol, cmaker):
     It is used to weight the sources in preclassical, since splitting
     the cells there is expensive.
     """
-    magdist = {mag: cmaker.maximum_distance(mag)
-               for mag, _rate in src.get_annual_occurrence_rates()}
+    magdist = _get_magdist(cmaker, src)
     mags = [mag for mag in magdist if magdist[mag] > 0]
     if not mags:
         return 0
@@ -379,10 +408,21 @@ def genctxs_Pp(src, sitecol, cmaker, prec=0, psdists=()):
     """
     if not psdists and use_levels(src, cmaker):
         with cmaker.ir_mon:
-            triples = list(_split_sites(
-                src, sitecol, cmaker, cmaker.pointsource_distance,
-                cmaker.ps_grid_levels))
+            # discard the sites too far from the source
+            magdist = _get_magdist(cmaker, src)
+            cdist = sitecol.get_cdist(src.location)
+            maxdist = max(magdist.values())
+            mask = cdist <= maxdist + src.max_radius(maxdist)
+            sites = sitecol.filter(mask)
+            triples = [] if sites is None or maxdist == 0 else list(
+                _split_sites(src, sites, cmaker, cmaker.pointsource_distance,
+                             cmaker.ps_grid_levels))
+        if triples and getattr(src, 'count_nogrid', False):
+            # see classical.store_grid
+            cmaker.cfactor[4] += _count_nogrid(src, cdist[mask], {
+                mag: dist for mag, dist in magdist.items() if dist > 0})
         for sub, sites, psdist in triples:
+            sub.count_nogrid = getattr(src, 'count_nogrid', False)
             yield from _genctxs(sub, sites, cmaker, prec, [psdist])
     else:
         yield from _genctxs(src, sitecol, cmaker, prec,
@@ -411,8 +451,11 @@ def _genctxs(src, sitecol, cmaker, prec, psdists):
     if hasattr(src, 'mag_rates'):  # see set_mag_rates
         mfactor = len(mrate) / len(src.mag_rates)
         mrate = src.mag_rates
-    for ks, magi, mag, magdist, planars, sites in _sextets(
-            cmaker, src, sitecol, psdists):
+    if numpy.isinf(psdists[0]):  # see _split_sites
+        sextets = _sextets_levels(cmaker, src, sitecol, psdists[0] < 0)
+    else:
+        sextets = _sextets(cmaker, src, sitecol, psdists)
+    for ks, magi, mag, magdist, planars, sites in sextets:
         if not planars:
             continue
         elif len(planars) > 1:  # when using ps_grid_spacing, case_43
@@ -429,10 +472,11 @@ def _genctxs(src, sitecol, cmaker, prec, psdists):
                                   pla, sites, src, tom, siteparams,
                                   ruptparams)
         if batched:
+            if average and len(pla) > 1:
+                with cmaker.ctx_mon:
+                    ctx, idxs = _average_strikes(ctx, pla, mag)
+                    magdist = magdist[idxs]
             magdist = numpy.repeat(magdist, len(sites))
-            cmaker.ctx_mon.counts += len(mag) - 1
-        elif average and len(pla) > 1:
-            ctx = _average_strikes(ctx, pla)
         ctxt = ctx[ctx.rrup < magdist]
         if getattr(src, 'count_nogrid', False):
             cmaker.cfactor[2] += len(ctxt) * mfactor

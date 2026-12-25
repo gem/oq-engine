@@ -276,13 +276,18 @@ class PointSource(ParametricSeismicSource):
             magd = [(r, mag) for mag, r in self.get_annual_occurrence_rates()]
         if isinstance(self.magnitude_scaling_relationship, PointMSR):
             return numpy.zeros(len(magd))
+        # NB: this is called for each cell with ps_grid_levels, so it must be
+        # fast; all the planes are considered equivalent to the last one
+        _prob, np = self.nodal_plane_distribution.data[-1]
+        mags = numpy.array([mag for _rate, mag in magd])
+        areas = numpy.broadcast_to(
+            self.magnitude_scaling_relationship.get_median_area(
+                mags, np.rake), mags.shape)
         radii = numpy.zeros(len(magd))
-        usd = self.upper_seismogenic_depth
-        lsd = self.lower_seismogenic_depth
-        for m, planin in enumerate(self.get_planin(magd)):
+        for m, mag in enumerate(mags):
             rup_length, rup_width, _ = get_rupdims(
-                usd, lsd, self.get_aspect_ratio(magd[m][1]),
-                planin.area[-1], planin.dip[-1])
+                self.upper_seismogenic_depth, self.lower_seismogenic_depth,
+                self.get_aspect_ratio(mag), areas[m], np.dip)
             radii[m] = math.sqrt(rup_length ** 2 + rup_width ** 2) / 2.0
         return radii
 
