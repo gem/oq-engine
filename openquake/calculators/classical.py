@@ -1093,8 +1093,17 @@ class ClassicalCalculator(base.HazardCalculator):
         """
         after, removed, gridded, saved, _nogrid = self.cfactor
         before = after + removed
-        # reduction by collapse_precision and magnitude_rounding
+        # reduction by collapse_precision and magnitude_rounding (NB: the
+        # rounding is counted only for the point sources, since the faults
+        # are rounded in preclassical)
         collapse = before / after
+        oq = self.oqparam
+        if oq.magnitude_rounding and oq.collapse_precision:
+            label = 'rounding and collapse'
+        elif oq.magnitude_rounding:
+            label = 'rounding'
+        else:
+            label = 'collapse'
         # NB: the estimates are zero when not computed, see CTX_EST
         psdist, exact, grid = 0, 0, 0
         if 'nctxs' in self.datastore:
@@ -1107,26 +1116,26 @@ class ClassicalCalculator(base.HazardCalculator):
             # the others
             psd = exact / psdist
             logging.info('cfactor = {:_d}, reduction factor {:.2f} '
-                         '(psdist {:.2f} x collapse {:.2f})'.format(
-                             int(after), psd * collapse, psd, collapse))
+                         '(psdist {:.2f} x {} {:.2f})'.format(
+                             int(after), psd * collapse, psd, label,
+                             collapse))
         elif estimated:
             # Replace only the gridded sources' original context count;
             # other sources and their precision reduction remain included.
             factor = (before + max(float(exact) - gridded, 0.)) / before
-            if (self.oqparam.collapse_precision or
-                    self.oqparam.magnitude_rounding):
+            if oq.collapse_precision or oq.magnitude_rounding:
                 logging.info('cfactor = {:_d}, estimated reduction factor '
-                             '{:.2f} (gridding {:.2f} x collapse {:.2f})'
+                             '{:.2f} (gridding {:.2f} x {} {:.2f})'
                              .format(int(after), factor * collapse, factor,
-                                     collapse))
+                                     label, collapse))
             else:
                 logging.info('cfactor = {:_d}, estimated reduction factor '
                              '{:.2f} (gridding)'.format(int(after), factor))
         else:
             logging.info('cfactor = {:_d}, reduction factor {:.2f}'.format(
                 int(after), collapse))
-        if (self.oqparam.collapse_precision and removed < .1 * before and
-                not self.oqparam.magnitude_rounding):
+        if (oq.collapse_precision and removed < .1 * before and
+                not oq.magnitude_rounding):
             logging.warning(
                 'collapse_precision removed only %.1f%% of contexts; '
                 'collapse_precision should be turned off',

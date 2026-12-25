@@ -4,7 +4,7 @@ Performance Approximations
 ==========================
 
 The engine implements a few approximations to speed up the classical calculations: the point source gridding,
-the ``pointsource_distance`` approximation, the choice of the ``ps_grid_spacing``, the ``collapse_precision``
+the ``pointsource_distance`` approximation, the choice of the ``ps_grid_spacing``, the ``magnitude_rounding``
 approximation, plus the variant sources optimization, which does not change the results. This page describes them,
 shows how to measure their effect and gives a worked example.
 
@@ -207,48 +207,42 @@ following fields, which are useful to understand how much the approximations red
   classical calculation;
 - ``psd100``: when the calculation is not gridded, the estimated number of contexts with the ``pointsource_distance``
   of the calculation, which gives the reduction logged by the engine;
-- ``gridded``: the number of contexts of the gridded point sources before ``collapse_precision``;
-- ``collapsed``: the number of contexts after ``collapse_precision``, shown only if ``collapse_precision`` is nonzero;
+- ``gridded``: the number of contexts of the gridded point sources before the ``magnitude_rounding``; with the rounding
+  it is only an estimate;
+- ``collapsed``: the number of contexts actually computed;
 - ``separate``: the number of contexts without the variant sources optimization (see :ref:`variant-sources`), i.e. if
   the variants of the sources were computed separately; it is equal to ``collapsed`` when the optimization is not used.
 
-If ``ps_grid_spacing`` or ``collapse_precision`` is set, the ``exact`` field is the number of contexts before
-``collapse_precision``, counted for all the source types, when no estimate was computed. The ``exact``, ``psd100`` and
-``gridded`` fields are zero when they have not been computed. The fields can be displayed with
-``oq show context_reduction <calc_id>``, which also displays the reduction factor of the variant sources optimization.
+If ``ps_grid_spacing`` is set, the ``exact`` field is the number of contexts before the reduction, counted for all the
+source types, when no estimate was computed. The ``exact``, ``psd100`` and ``gridded`` fields are zero when they have
+not been computed. The fields can be displayed with ``oq show context_reduction <calc_id>``, which also displays the
+reduction factor of the variant sources optimization.
 
-For the ``job_vs30.ini`` file of the ``performance.zip`` archive, run with ``ps_grid_spacing=25``,
-``pointsource_distance=15`` and ``collapse_precision=.03`` (engine version 3.27), the ``nctxs`` dataset contains::
+For the ``job_vs30.ini`` file of the ``performance.zip`` archive, run with ``ps_grid_spacing=auto`` (current master),
+the calibration chooses ``ps_grid_spacing=45`` and ``pointsource_distance=0``, and ``oq show context_reduction``
+displays::
 
-	exact      psd100     gridded    collapsed  separate
-	993298176  297900530  48062426   44932370   44932370
+	| field           | contexts    |
+	|-----------------+-------------|
+	| exact           | 992_493_300 |
+	| psd100          | 0           |
+	| gridded         | 26_529_870  |
+	| collapsed       | 26_529_870  |
+	| separate        | 26_529_870  |
+	| variants factor | 1.00        |
 
-Here ``psd100`` is computed with a ``pointsource_distance`` of 100 km (this estimate is not computed for gridded
-calculations, where the field is zero), and the gridding reduces the contexts by a factor of 993298176 / 48062426 = 20.67, the value logged as "estimated reduction
-factor". The collapse_precision reduces them further, from 48062426 to 44932370, a factor of 1.07, so that the total
-reduction logged as "estimated reduction factor" is 22.11 (gridding 20.67 x collapse 1.07).
+Without rounding ``collapsed`` is equal to ``gridded``. The gridding reduces the contexts by a factor of
+992493300 / 26529870 = 37.41, which is the value logged as::
 
-For the same file run with ``ps_grid_spacing=auto`` and no ``collapse_precision`` (current master), the calibration chooses ``ps_grid_spacing=50`` and ``pointsource_distance=15``, and the ``nctxs``
-dataset contains::
+	cfactor = 26_529_870, estimated reduction factor 37.41 (gridding)
 
-	exact      psd100     gridded    collapsed  separate
-	993298176  297900530  43815054   43815054   43815054
+With ``magnitude_rounding=0.3`` added the contexts become 12,476,276 and the engine logs::
 
-Since ``collapse_precision`` is zero, ``collapsed`` is equal to ``gridded``. The gridding reduces the contexts by a
-factor of 993298176 / 43815054 = 22.67, which is the value logged as::
+	cfactor = 12_476_276, estimated reduction factor 79.55 (gridding 28.41 x rounding 2.80)
 
-	cfactor = 43_815_054, estimated reduction factor 22.67 (gridding)
-
-With ``collapse_precision=0.03`` added (same ``ps_grid_spacing=auto`` run, same calibration), the ``nctxs`` dataset
-contains::
-
-	exact      psd100     gridded    collapsed  separate
-	993298176  297900530  43815054   27488651   27488651
-
-The collapse reduces the contexts from 43815054 to 27488651, a factor of 43815054 / 27488651 = 1.59, so that the
-total reduction is 993298176 / 27488651 = 36.13, logged as::
-
-	cfactor = 27_488_651, estimated reduction factor 36.13 (gridding 22.67 x collapse 1.59)
+The total reduction factor is 992493300 / 12476276 = 79.55, while its two parts are only indicative, since the number of
+contexts without the rounding is estimated: by comparing the two calculations the rounding reduces the contexts by a
+factor of 26529870 / 12476276 = 2.13. The time spent in the classical tasks goes from 104 to 53 seconds.
 
 If you want to explore other values, you can run a sensitivity analysis. The command ``oq sensitivity_analysis``
 prints a bash script which creates one calculation for each combination of the parameters, given in TOML syntax::
@@ -267,62 +261,6 @@ release, so only the results at a fixed release are meaningful and you should no
 performance across releases even if the model and the parameters are the same.
 
 **********************************************************************
-The collapse_precision approximation
-**********************************************************************
-
-In version 3.27 we introduce an additional approximation which is able to collapse ruptures coming
-from generic poissonian sources (i.e. not point sources).
-
-The ``collapse_precision`` parameter merges the contexts of the same
-site which differ only by a small change of distance. Two contexts are
-merged when they have the same site, the same rupture parameters and
-distances equal within the given relative precision: the distances are
-grouped by rounding ``sign(d) * log(1 + |d|)`` divided by
-``collapse_precision``; the sign is kept because some distances, such
-as ``rx`` and ``ry0``, are signed (they are positive on one side of
-the rupture and negative on the other), while ``rrup`` is always
-positive. The merged context has the sum of the occurrence rates and
-the average distance, weighted by the rates. The dip, strike, rake and
-width are compared after rounding to one decimal place, while the
-other rupture parameters must be equal.
-
-The GSIMs are grouped by the rupture parameters and the distances they
-require. The contexts are collapsed once per group, using only the
-parameters required by that group, and the probabilities of each group
-are computed with the GSIMs of the group. Therefore the GSIMs requiring
-fewer parameters collapse more, at the cost of collapsing the contexts
-once per group.
-
-For instance, in a logic tree where one GSIM requires the ``hypo_depth``
-parameter in addition to the magnitude and the rake, the contexts are
-collapsed twice: once with all the parameters for the GSIM which needs
-``hypo_depth``, and once without ``hypo_depth`` for the other GSIMs.
-
-The approximation is used only by the ``classical`` calculator, for the Poissonian sources: the nonparametric
-sources and the non-Poissonian temporal occurrence models are never collapsed. The default is
-``collapse_precision = 0``, meaning no collapsing, and a typical value is ``0.02`` or ``0.03``::
-
-	collapse_precision = 0.03
-
-Collapsing is useful only if many ruptures of a source are at similar distances from the same site, which is the case
-for the far away sites and for the sources with few rupture parameters. It is not useful when the ruptures have many
-different parameters: for instance, along a long fault two ruptures with the same magnitude are at different positions,
-so their parameters almost never match, and GMPEs with many distance terms (such as the ones with rupture distance and
-hanging-wall effects) make the contexts of different ruptures differ. In these cases the collapse removes few contexts
-and it can even make the calculation slower, because of the extra work.
-
-The effect of the collapse is logged in the ``cfactor`` line, which reports the reduction factor with the
-collapse part as in::
-
-	cfactor = 9_732, reduction factor 2.14 (psdist 1.63 x collapse 1.32)
-
-If the contexts removed by the collapse are less than 10% of the contexts, the engine warns that
-``collapse_precision`` should be turned off. Always check the runtime, since the collapse has a cost of its own.
-
-For instance, on the ``performance.zip`` archive with ``ps_grid_spacing=30`` and engine version 3.27, the collapse removes
-about 16% of the contexts (from 50,182,457 to 42,110,255, a reduction factor of 1.19).
-
-**********************************************************************
 The magnitude_rounding approximation
 **********************************************************************
 
@@ -333,8 +271,9 @@ approximated with fewer magnitudes. This is an experimental feature, enabled by 
 
 The magnitudes in each interval are replaced with the central one. The rates are corrected by the factor
 ``10 ** (0.6 * (mag - central_mag))``, otherwise the hazard would be overestimated. Unlike ``width_of_mfd_bin``, this
-parameter does not change the range of the magnitudes and works for all kinds of MFDs. Unlike ``collapse_precision``,
-it reduces the contexts before building them, so its cost is negligible.
+parameter does not change the range of the magnitudes and works for all kinds of MFDs. The contexts are reduced
+before building them, so all the phases of the calculation become faster: building the contexts, calling the GMPEs and
+computing the probabilities.
 
 The approximation applies to the Poissonian point sources, including the ones coming from the area and multipoint sources,
 and to the simple, complex and kite faults, but not to the sources modified by the logic tree. For the faults the width of
@@ -343,6 +282,40 @@ are not merged if the number of ruptures changes abruptly between them, i.e. whe
 of the fault. It is disabled if there are at most ``max_sites_disagg`` sites. The
 coefficient 0.6 was determined for truncated Gutenberg-Richter MFDs: with a different kind of MFD you should check the
 precision by comparing with a calculation without rounding.
+
+The following table shows the effect on two calculations derived from the demos with a simple fault (with magnitudes
+from 5 to 7.4) and with a complex fault, using four GMPEs. The error is the 99th percentile over the sites of the
+difference on the hazard maps, divided by the tolerance used in the calibration of the ``ps_grid_spacing``, i.e. it is
+acceptable if smaller than 1:
+
+.. list-table::
+   :header-rows: 1
+
+   * - source
+     - magnitude_rounding
+     - classical CPU time (s)
+     - contexts
+     - error
+   * - simple fault
+     - 0
+     - 140
+     - 13.0 M
+     - 0
+   * - simple fault
+     - 0.3
+     - 67
+     - 4.6 M
+     - 0.51
+   * - complex fault
+     - 0
+     - 116
+     - 4.0 M
+     - 0
+   * - complex fault
+     - 0.3
+     - 55
+     - 1.4 M
+     - 0.27
 
 **********************************************************************
 The precision of the gridding
@@ -369,11 +342,12 @@ and the reduction factor with respect to the exact calculation, i.e. with ``ps_g
 
 - the reduction due to the point-source gridding (``gridding``) or to the ``pointsource_distance`` approximation
   (``psdist``), and
-- the reduction due to ``collapse_precision`` (``collapse``).
+- the reduction due to ``magnitude_rounding`` (``rounding``), counted only for the point sources, since the magnitudes of
+  the faults are rounded before the classical phase.
 
 For instance, a line like::
 
-	cfactor = 56_527_540, estimated reduction factor 17.52 (gridding 17.52 x collapse 1.00)
+	cfactor = 56_527_540, estimated reduction factor 17.52 (gridding)
 
 means that the gridded calculation computes about 17.5 times fewer contexts than the exact one. The factors
 marked as ``estimated`` are computed from a fast estimate of the number of contexts, which is accurate to a few percent
@@ -390,36 +364,26 @@ https://downloads.openquake.org/jobs/performance.zip. The calculations were run 
 
    * - pointsource_distance
      - ps_grid_spacing
-     - collapse_precision
      - classical time (s)
      - cfactor (contexts)
      - reduction factor
    * - 1000
      - 0
-     - none
      - 1011
      - 1,006,014,489
      - 1.00
    * - 100
      - 0
-     - none
      - 326
      - 300,941,271
      - 3.34 (psdist)
    * - 25
      - 25
-     - none
      - 58
      - 56,527,540
      - 17.52 (gridding, estimated)
-   * - 25
-     - 25
-     - 0.03
-     - 64
-     - 50,848,933
-     - 19.48 (gridding, estimated)
 
-Note that the efficiency of the collapse of the ruptures and of the ``pointsource_distance`` approximation depends very
+Note that the efficiency of the gridding and of the ``pointsource_distance`` approximation depends very
 much on the version of the engine: the numbers above are valid for the engine version 3.27 and they will change in
 other versions, as well as they will depend on the hardware. They are meant to show how to read the logs, not
 as a benchmark.

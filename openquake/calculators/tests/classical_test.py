@@ -1711,7 +1711,15 @@ class ContextReductionTestCase(unittest.TestCase):
         with self.assertLogs(level='INFO') as logs:
             self.calc.log_cfactor()
         self.assertEqual(len(logs.output), 1)
-        self.assertIn('(gridding 4.00 x collapse 2.00)', logs.output[0])
+        self.assertIn('(gridding 4.00 x rounding 2.00)', logs.output[0])
+
+        # with both parameters the two reductions cannot be separated
+        self.calc.oqparam = mock.Mock(
+            magnitude_rounding=.3, collapse_precision=.03)
+        with self.assertLogs(level='INFO') as logs:
+            self.calc.log_cfactor()
+        self.assertIn('(gridding 4.00 x rounding and collapse 2.00)',
+                      logs.output[0])
 
     def test_store_grid(self):
         self.calc.oqparam = mock.Mock(
