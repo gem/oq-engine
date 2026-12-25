@@ -125,21 +125,6 @@ def downsample_trace(mesh, tol=1.0):
         return numpy.column_stack([mesh.lons[0, idx], mesh.lats[0, idx]])
 
 
-def _get_p1_p2(clsname, top_edge, i):
-    # returns two points used in get_rx_distance
-    if (clsname == 'KiteSurface' and
-            numpy.isnan(top_edge.lons[0, i]) or
-            numpy.isnan(top_edge.lons[0, i + 1])):
-        raise ValueError('Rx calculation has less than two points')
-    p1 = Point(top_edge.lons[0, i],
-               top_edge.lats[0, i],
-               top_edge.depths[0, i])
-    p2 = Point(top_edge.lons[0, i + 1],
-               top_edge.lats[0, i + 1],
-               top_edge.depths[0, i + 1])
-    return p1, p2
-
-    
 class BaseSurface(metaclass=abc.ABCMeta):
     """
     Base class for a surface in 3D-space.
@@ -396,10 +381,9 @@ class BaseSurface(metaclass=abc.ABCMeta):
         lons, lats = self.mesh.lons[0], self.mesh.lats[0]  # top edge
         num_segments = len(lons) - 1
         if num_segments < 2:
-            p1, p2 = _get_p1_p2(self.__class__.__name__, self.mesh[0:1], i=0)
+            azimuth = geodetic.azimuth(lons[0], lats[0], lons[1], lats[1])
             dst = geodetic.distance_to_arc(
-                p1.longitude, p1.latitude, p1.azimuth(p2),
-                mesh.lons, mesh.lats)
+                lons[0], lats[0], azimuth, mesh.lons, mesh.lats)
         else:
             # NB: a KiteSurface can contain NaNs
             finite, = numpy.nonzero(numpy.isfinite(lons))

@@ -144,71 +144,32 @@ class TestDistance(unittest.TestCase):
         assert_aeq(distance, 65.0295143)
 
 
-class MinDistanceToSegmentTest(unittest.TestCase):
+class MinDistanceToTraceTest(unittest.TestCase):
+    def check(self, segment, semi, lon, lat, expected):
+        dist, = geodetic.min_distance_to_trace(
+            numpy.array([segment]), numpy.array([semi]),
+            numpy.array([lon]), numpy.array([lat]))
+        numpy.testing.assert_allclose(dist, expected, rtol=1E-6)
 
-    def setUp(self):
-        self.slons = numpy.array([-1.2, 1.4])
-        self.slats = numpy.array([-0.3, 0.5])
+    def test_segment(self):
+        segment = [-1.2, -0.3, 1.4, 0.5]
+        # right and left side, within the segment
+        self.check(segment, 0, 0., -2., 219.90986712)
+        self.check(segment, 0, 0., 2., -205.18959626)
+        # right and left side, outside the segment
+        self.check(segment, 0, 3., 0., 186.38785969)
+        self.check(segment, 0, -2., .5, -125.8000481)
 
-    def test_one(self):
-        # Positive distance halfspace - within segment
-        dist, = geodetic.min_distance_to_segment(
-            self.slons, self.slats, lons=numpy.array([0.0]),
-            lats=numpy.array([-2.0]))
-        assert_aeq(dist, 219.90986712)
-
-    def test_two(self):
-        # Negative distance halfspace - within segment
-        dist, = geodetic.min_distance_to_segment(
-            self.slons, self.slats, lons=numpy.array([0.0]),
-            lats=numpy.array([2.0]))
-        assert_aeq(dist, -205.18959626)
-
-    def test_three(self):
-        # Positive distance halfspace - outside segment
-        dist, = geodetic.min_distance_to_segment(
-            self.slons, self.slats, lons=numpy.array([3.0]),
-            lats=numpy.array([0.0]))
-        assert_aeq(dist, 186.38785969)
-
-    def test_four(self):
-        # Negative distance halfspace - outside segment
-        dist, = geodetic.min_distance_to_segment(
-            self.slons, self.slats,
-            lons=numpy.array([-2.0]),
-            lats=numpy.array([0.5]))
-        assert_aeq(dist, -125.8000481)
-
-    def test_five(self):
-        # Seglons with three elements
-        self.assertRaises(AssertionError,
-                          geodetic.min_distance_to_segment,
-                          numpy.array([0., 0., 0.]),
-                          self.slats,
-                          lons=numpy.array([-2.0]),
-                          lats=numpy.array([0.5]))
-
-
-class DistanceToSemiArcTest(unittest.TestCase):
-    # values in this test are based on the tests used for the
-    # DistanceToArcTest
-    def test_one_point(self):
-        dist, = geodetic.distance_to_semi_arc(
-            12.3, 44.5, 39.4, plons=13.4, plats=46.9)
-        assert_aeq(dist, -105.12464364)
-        dist = geodetic.distance_to_arc(
-            12.3, 44.5, 219.4, plons=13.4, plats=46.9)
-        assert_aeq(dist, +105.12464364)
-        dist = geodetic.distance_to_semi_arc(
-            12.3, 44.5, 39.4, plons=13.4, plats=44.9)
-        assert_aeq(dist, 38.34459954)
-        # This tests the distance to a point in the y-negative halfspace in a
-        # reference system which uses as the origin the reference point
-        # (i.e. (12.3; 44.5)) and the y direction as the direction with
-        # azimuth = 39.4)
-        dist = geodetic.distance_to_semi_arc(
-            12.3, 44.5, 39.4, plons=11.3, plats=44.5)
-        assert_aeq(dist, -79.3093368)
+    def test_semi_arc(self):
+        # segment extended to infinity with azimuth 39.4 degrees
+        lon, lat = geodetic.point_at(12.3, 44.5, 39.4, 10.)
+        segment = [12.3, 44.5, lon, lat]
+        self.check(segment, 1, 13.4, 46.9, -105.12464364)
+        self.check(segment, 1, 13.4, 44.9, 38.34459954)
+        # point behind the origin of the semi arc
+        self.check(segment, 1, 11.3, 44.5, -79.3093368)
+        # opposite direction of the trace
+        self.check(segment, -1, 13.4, 46.9, 105.12464364)
 
 
 class DistanceToArcTest(unittest.TestCase):

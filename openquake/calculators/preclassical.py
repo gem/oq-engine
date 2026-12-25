@@ -26,7 +26,8 @@ from openquake.hazardlib import pmf, geo, valid, source_weight
 from openquake.baselib.general import AccumDict, groupby
 from openquake.hazardlib.cmakers import get_cmakers, read_unc_ts_sets
 from openquake.hazardlib.contexts.point import PSD_EXACT, count_psdist
-from openquake.hazardlib.contexts.magnitudes import round_faults, set_mag_rates
+from openquake.hazardlib.contexts.magnitudes import (
+    round_sources, POINTS, FAULTS)
 from openquake.hazardlib.source.point import grid_point_sources
 from openquake.hazardlib.source.base import get_code2cls
 from openquake.hazardlib.source_group import (
@@ -228,9 +229,7 @@ def filter_weight(srcs, sf, cmaker, secparams, monitor):
     if not splits:
         return {}
 
-    if cmaker.magnitude_rounding and N > oq.max_sites_disagg:
-        # NB: with few sites all the ruptures are kept for the disaggregation
-        set_mag_rates(splits, cmaker.magnitude_rounding)
+    splits = _round(splits, POINTS, cmaker, N)
     source_weight.set_weight(cmaker, splits, sf)
     dic = {splits[0].grp_id: splits}
     psd = max_psdist(cmaker.pointsource_distance)
@@ -262,6 +261,18 @@ def _warn_ungridded(src_groups, ps_grid_spacing):
 # filter_weight subtasks; in CHN the weighting of HimalayanThrust
 # (870_149 ruptures) took 383 s in a single subtask, while the other
 # subtasks took 30 s
+def _round(srcs, codes, cmaker, N):
+    # apply the magnitude_rounding to the sources with the given codes, but not
+    # with few sites, since all the ruptures are kept for the disaggregation,
+    # and not in event based, since it would change the ruptures
+    oq = cmaker.oq
+    if (not cmaker.magnitude_rounding or N <= oq.max_sites_disagg or
+            'event_based' in oq.calculation_mode):
+        return srcs
+    min_mag = getdefault(oq.minimum_magnitude, srcs[0].tectonic_region_type)
+    return round_sources(srcs, codes, cmaker.magnitude_rounding, min_mag)
+
+
 def _split_big_faults(srcs):
     out = []
     for src in srcs:
@@ -298,17 +309,9 @@ def preclassical(sources, sf, cmaker, secparams, num_tasks, monitor=None):
                 src.count_nogrid = True
     else:
         srcs = sources
-    oq = cmaker.oq
-    N = len(sf.sitecol) if sf.sitecol else 0
-    if (cmaker.split_sources and cmaker.magnitude_rounding and
-            N > oq.max_sites_disagg and 'event_based' not in
-            oq.calculation_mode):
-        # NB: this changes the ruptures, so it is done only in classical
-        srcs = round_faults(
-            srcs, cmaker.magnitude_rounding,
-            getdefault(oq.minimum_magnitude, srcs[0].tectonic_region_type))
     if cmaker.split_sources:
-        srcs = _split_big_faults(srcs)
+        N = len(sf.sitecol) if sf.sitecol else 0
+        srcs = _split_big_faults(_round(srcs, FAULTS, cmaker, N))
 
     Ns = cmaker.oq.concurrent_tasks // num_tasks + 2
     # produce subtasks of kind set_weight

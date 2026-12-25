@@ -86,7 +86,7 @@ class RoundMagsTestCase(unittest.TestCase):
     def check(self, srcs, step):
         # returns the errors on the rates after rounding the magnitudes
         exact, n_exact = self.get_rates(srcs)
-        magnitudes.set_mag_rates(srcs, step)
+        magnitudes.round_sources(srcs, magnitudes.POINTS, step)
         rates, n = self.get_rates(srcs)
         self.assertLess(n, n_exact / 2)
         ok = exact > 1E-6
@@ -122,14 +122,14 @@ class RoundMagsTestCase(unittest.TestCase):
     def test_ignored(self):
         # nothing to round
         srcs = make_points(4.1)
-        magnitudes.set_mag_rates(srcs, .3)
+        magnitudes.round_sources(srcs, magnitudes.POINTS, .3)
         self.assertFalse(any(hasattr(src, 'mag_rates') for src in srcs))
 
         # sources modified by the uncertainties and non-Poissonian
         srcs = make_points(7.)
         srcs[0].bysrc_unc = True
         srcs[1].temporal_occurrence_model = NegativeBinomialTOM(1., 1., 1.)
-        magnitudes.set_mag_rates(srcs, .3)
+        magnitudes.round_sources(srcs, magnitudes.POINTS, .3)
         self.assertEqual([hasattr(src, 'mag_rates') for src in srcs],
                          [False, False, True, True])
 
@@ -146,7 +146,7 @@ class RoundMagsTestCase(unittest.TestCase):
 
         # in a small fault the largest ruptures fit in few positions
         src = make_faults(7.5)[0]
-        [new] = magnitudes.round_faults([src], .3)
+        [new] = magnitudes.round_sources([src], magnitudes.FAULTS, .3)
         src.count_ruptures()
         new.count_ruptures()
         kept = dict(zip(new.get_mags(), new._nr))
@@ -159,7 +159,7 @@ class RoundMagsTestCase(unittest.TestCase):
             nrup = src.num_ruptures
             pairs = src.get_annual_occurrence_rates()
             exact, n_exact = self.get_rates(split_source(src))
-            [new] = magnitudes.round_faults([src], .3)
+            [new] = magnitudes.round_sources([src], magnitudes.FAULTS, .3)
             # the original source is not modified
             self.assertEqual(src.get_annual_occurrence_rates(), pairs)
             self.assertEqual(src.num_ruptures, nrup)
@@ -175,11 +175,12 @@ class RoundMagsTestCase(unittest.TestCase):
             self.assertLess(numpy.median(err), .015)
             self.assertLess(numpy.percentile(err, 95), .03)
             # the width is at most MAX_FAULT_STEP
-            [new5] = magnitudes.round_faults([src], .5)
+            [new5] = magnitudes.round_sources([src], magnitudes.FAULTS, .5)
             self.assertEqual(new5.get_annual_occurrence_rates(),
                              new.get_annual_occurrence_rates())
             # the small magnitudes are discarded before the rounding
-            [new6] = magnitudes.round_faults([src], .3, min_mag=6.)
+            [new6] = magnitudes.round_sources(
+                [src], magnitudes.FAULTS, .3, min_mag=6.)
             self.assertGreaterEqual(new6.get_mags()[0], 6.)
 
     def test_ignored_faults(self):
@@ -187,5 +188,6 @@ class RoundMagsTestCase(unittest.TestCase):
         srcs = make_faults(7.) + make_faults(5.1)[:1] + make_points(7.)[:1]
         srcs[0].bysrc_unc = True
         srcs[1].temporal_occurrence_model = NegativeBinomialTOM(1., 1., 1.)
-        for src, new in zip(srcs, magnitudes.round_faults(srcs, .3)):
+        news = magnitudes.round_sources(srcs, magnitudes.FAULTS, .3)
+        for src, new in zip(srcs, news):
             self.assertIs(src, new)

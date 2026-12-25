@@ -29,6 +29,11 @@ import copy
 import numpy
 from openquake.hazardlib.mfd.arbitrary_mfd import ArbitraryMFD
 
+POINTS = b'pP'
+# NB: the characteristic faults have a fixed geometry and usually a single
+# magnitude, so they are not rounded
+FAULTS = b'SCK'
+
 # determined empirically on two models (SAM and EUR) with truncated
 # Gutenberg-Richter MFDs with b-value around 1
 RATE_SLOPE = .6
@@ -87,27 +92,6 @@ def round_mags(mags_rates, step, counts=None):
     return out
 
 
-def set_mag_rates(srcs, step):
-    """
-    Set the attribute .mag_rates (see round_mags) on the point sources for
-    which the rounding reduces the magnitudes. It must be called after the
-    filtering of the magnitudes.
-
-    :param srcs: a list of sources
-    :param step: width of the magnitude intervals
-    """
-    for src in srcs:
-        # NB: the sources modified by the uncertainties are ignored, since
-        # their rates are changed later on, and so are the non-Poissonian ones
-        if (src.code not in b'pP' or src.bysrc_unc or
-                hasattr(src.temporal_occurrence_model, 'get_pmf')):
-            continue
-        pairs = src.get_annual_occurrence_rates()
-        dic = round_mags(pairs, step)
-        if len(dic) < len(pairs):
-            src.mag_rates = dic
-
-
 def _replace_mfd(src, mags_rates):
     # returns a copy of the source without the values cached by count_ruptures
     new = copy.copy(src)
@@ -124,32 +108,48 @@ def _count_by_mag(src):
     return src._nr if src.code in b'SC' else list(src._rupture_count.values())
 
 
-def round_faults(srcs, step, min_mag=0):
+def _round_source(src, step, min_mag):
+    # returns the source itself if there is nothing to round
+    point = src.code in POINTS
+    # NB: the rates of the faults must not be scaled, since they go in the MFD
+    pairs = [(mag, rate) for mag, rate in
+             (src if point else src.mfd).get_annual_occurrence_rates()
+             if rate > 0 and mag >= min_mag]
+    if len(pairs) < 2:
+        return src
+    counts = None
+    if not point:
+        step = min(step, MAX_FAULT_STEP)
+        counts = _count_by_mag(_replace_mfd(src, pairs))
+        if len(counts) < len(pairs) or min(counts) == 0:
+            # in a kite fault close magnitudes can be counted together
+            return src
+    dic = round_mags(pairs, step, counts)
+    if len(dic) == len(pairs):
+        return src
+    elif point:  # the ruptures depend on the original MFD
+        src.mag_rates = dic
+        return src
+    return _replace_mfd(src, list(dic.items()))
+
+
+def round_sources(srcs, codes, step, min_mag=0):
     """
-    Reduce the magnitudes of the simple, complex and kite fault sources, see
-    round_mags. It must be called before the splitting of the sources.
+    Reduce the magnitudes of the sources with the given codes, see round_mags.
+    The point sources get an attribute .mag_rates, while the faults are
+    replaced with copies having a different MFD.
 
     :param srcs: a list of sources
-    :param step: width of the magnitude intervals, at most MAX_FAULT_STEP
+    :param codes: POINTS (call it after the splitting, which generates them) or
+                  FAULTS (call it before the splitting by magnitude)
+    :param step: width of the magnitude intervals (at most MAX_FAULT_STEP for
+                 the faults)
     :param min_mag: the smaller magnitudes are discarded before the rounding
-    :returns: a list with the same length; the modified sources are copies
+    :returns: a list of sources with the same length
     """
-    step = min(step, MAX_FAULT_STEP)
-    out = []
-    for src in srcs:
-        # NB: the characteristic faults have a fixed geometry and usually a
-        # single magnitude; see set_mag_rates for the other excluded sources
-        if (src.code in b'SCK' and not src.bysrc_unc and
-                not hasattr(src.temporal_occurrence_model, 'get_pmf')):
-            pairs = [(mag, rate) for mag, rate in
-                     src.mfd.get_annual_occurrence_rates()
-                     if rate > 0 and mag >= min_mag]
-            if len(pairs) > 1:
-                counts = _count_by_mag(_replace_mfd(src, pairs))
-                # NB: in a kite fault close magnitudes can be counted together
-                if len(counts) == len(pairs) and min(counts) > 0:
-                    dic = round_mags(pairs, step, counts)
-                    if len(dic) < len(pairs):
-                        src = _replace_mfd(src, list(dic.items()))
-        out.append(src)
-    return out
+    # NB: the sources modified by the uncertainties are ignored, since their
+    # rates are changed later on, and so are the non-Poissonian ones
+    return [_round_source(src, step, min_mag)
+            if src.code in codes and not src.bysrc_unc and not hasattr(
+                    src.temporal_occurrence_model, 'get_pmf')
+            else src for src in srcs]

@@ -144,19 +144,29 @@ class GetRY0DistanceTestCase(unittest.TestCase):
 
 
 def slow_rx(lons, lats, sites):
-    # reference implementation of get_rx_distance for S > 1 segments
+    # reference implementation of get_rx_distance for S > 1 segments, using
+    # the azimuths; the first and last segments are extended to infinity
     dists = []
     S = len(lons) - 1
     for i in range(S):
-        a, b = (1, 0) if i == 0 else (i, i + 1)
-        if i in (0, S - 1):
-            azimuth = geodetic.azimuth(lons[a], lats[a], lons[b], lats[b])
-            dst = geodetic.distance_to_semi_arc(
-                lons[a], lats[a], azimuth, sites.lons, sites.lats)
-        else:
-            dst = geodetic.min_distance_to_segment(
-                lons[[a, b]], lats[[a, b]], sites.lons, sites.lats)
-        dists.append(-dst if i == 0 else dst)
+        azim = geodetic.azimuth(lons[i], lats[i], lons[i+1], lats[i+1])
+        if i == 0:  # measured from the second point
+            azim = geodetic.azimuth(
+                lons[1], lats[1], lons[0], lats[0]) + 180.
+        start, stop = [numpy.radians(azim - geodetic.azimuth(
+            lons[j], lats[j], sites.lons, sites.lats)) for j in (i, i + 1)]
+        d1, d2 = [geodetic.geodetic_distance(
+            lons[j], lats[j], sites.lons, sites.lats) for j in (i, i + 1)]
+        if 0 < i < S - 1:  # along the chord, 60 m less than the arc at 390 km
+            d1, d2 = [2 * geodetic.EARTH_RADIUS * numpy.sin(
+                d / 2 / geodetic.EARTH_RADIUS) for d in (d1, d2)]
+        ref = 1 if i == 0 else 0  # reference point of the arc
+        arc = -geodetic.distance_to_arc(
+            lons[i + ref], lats[i + ref], azim, sites.lons, sites.lats)
+        before = (numpy.cos(start) < 0) & (i > 0)
+        after = (numpy.cos(stop) > 0) & (i < S - 1)
+        dst = numpy.where(before, d1, numpy.where(after, d2, abs(arc)))
+        dists.append(numpy.where(arc > 0, -dst, dst))
     dists = numpy.array(dists)
     return dists[numpy.abs(dists).argmin(axis=0), range(len(sites))]
 

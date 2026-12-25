@@ -21,7 +21,7 @@
 import numpy
 
 from openquake.baselib.general import RecordBuilder
-from .magnitudes import set_mag_rates
+from .magnitudes import round_sources, POINTS
 from openquake.hazardlib.geo.mesh import Mesh
 from openquake.hazardlib.geo.surface.planar import (
     project, project_back, get_distances_planar)
@@ -161,7 +161,7 @@ def _sextets_multi(cmaker, src, magdist, ks, sites, cd, psdists, radii):
     # only if some site is within the pointsource distance (in alaska
     # building them upfront was taking 1/3 of the total runtime)
     planardict = None
-    kept = getattr(src, 'mag_rates', None)  # see set_mag_rates
+    kept = getattr(src, 'mag_rates', None)  # see round_sources
     means = src.get_planar(iruptures=True, mags=kept)
     allmags = list(magdist)  # the radii refer to all the magnitudes
     if kept:
@@ -218,7 +218,7 @@ def _sextets_multi(cmaker, src, magdist, ks, sites, cd, psdists, radii):
 # is a magnitude and a maximum distance for each rupture
 def _sextets_levels(cmaker, src, sites, far):
     magdist = _get_magdist(cmaker, src)
-    kept = getattr(src, 'mag_rates', None)  # see set_mag_rates
+    kept = getattr(src, 'mag_rates', None)  # see round_sources
     with cmaker.ir_mon:
         if far:
             radii = src._get_rupture_projection_radii()
@@ -376,7 +376,7 @@ def _split_sites(src, sites, cmaker, psdist, levels):
     for sub in src.split_cell():
         sub.id = src.id
         if hasattr(src, 'mag_rates'):
-            set_mag_rates([sub], cmaker.magnitude_rounding)
+            round_sources([sub], POINTS, cmaker.magnitude_rounding)
         yield from _split_sites(sub, close, cmaker, psdist / 2, levels - 1)
 
 
@@ -465,7 +465,7 @@ def _genctxs(src, sitecol, cmaker, psdists):
 
     mrate = dict(src.get_annual_occurrence_rates())
     mfactor = 1.
-    if hasattr(src, 'mag_rates'):  # see set_mag_rates
+    if hasattr(src, 'mag_rates'):  # see round_sources
         mfactor = len(mrate) / len(src.mag_rates)
         mrate = src.mag_rates
     if numpy.isinf(psdists[0]):  # see _split_sites
