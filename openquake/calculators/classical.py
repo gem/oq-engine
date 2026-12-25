@@ -947,8 +947,8 @@ class ClassicalCalculator(base.HazardCalculator):
                 self.datastore, self.csm, self.sitecol,
                 self.cmdict['Default'])
 
-        # [0] contexts after collapsing, [1] removed by collapse_precision,
-        # [2] contexts before collapse_precision for the gridding baseline,
+        # [0] contexts, [1] estimated contexts removed by magnitude_rounding,
+        # [2] contexts of the gridded sources before magnitude_rounding,
         # [3] contexts saved by the variant sources optimization,
         # [4] estimated contexts of the gridded sources without gridding
         self.cfactor = numpy.zeros(5)
@@ -1054,15 +1054,15 @@ class ClassicalCalculator(base.HazardCalculator):
 
     def store_grid(self):
         """
-        Store in the nctxs dataset the contexts after collapse_precision
+        Store in the nctxs dataset the computed contexts
         in the 'collapsed' field, the contexts of the gridded point sources
-        before collapse_precision in the 'gridded' field and the contexts
+        before magnitude_rounding in the 'gridded' field and the contexts
         without the variant sources optimization in the 'separate' field,
         see contexts.py. The 'exact' field is set to the estimated contexts
         of the gridded point sources without gridding, if any (see
-        contexts.point._count_nogrid); otherwise, if collapse_precision or
-        ps_grid_spacing is set and there is no estimate in the 'exact'
-        field, it is set to the contexts before collapse_precision,
+        contexts.point._count_nogrid); otherwise, if ps_grid_spacing
+        is set and there is no estimate in the 'exact'
+        field, it is set to the contexts before magnitude_rounding,
         counted for all source types.
         """
         after, removed, gridded, saved, nogrid = self.cfactor
@@ -1079,8 +1079,7 @@ class ClassicalCalculator(base.HazardCalculator):
         oq = self.oqparam
         if nogrid:
             est['exact'] = int(nogrid)
-        elif ((oq.collapse_precision or oq.ps_grid_spacing)
-                and est['exact'][0] == 0):
+        elif oq.ps_grid_spacing and est['exact'][0] == 0:
             est['exact'] = int(after + removed)
         self.datastore['nctxs'] = est
 
@@ -1088,58 +1087,40 @@ class ClassicalCalculator(base.HazardCalculator):
         """
         Log the overall context reduction, including point-source gridding
         and the reduction due to the pointsource_distance approximation.
-        Warn when collapse_precision removes fewer than 10% of contexts.
         Log the reduction due to the variant sources optimization, if any.
         """
         after, removed, gridded, saved, _nogrid = self.cfactor
         before = after + removed
-        # reduction by collapse_precision and magnitude_rounding (NB: the
-        # rounding is counted only for the point sources, since the faults
-        # are rounded in preclassical)
-        collapse = before / after
-        oq = self.oqparam
-        if oq.magnitude_rounding and oq.collapse_precision:
-            label = 'rounding and collapse'
-        elif oq.magnitude_rounding:
-            label = 'rounding'
-        else:
-            label = 'collapse'
         # NB: the estimates are zero when not computed, see CTX_EST
         psdist, exact, grid = 0, 0, 0
         if 'nctxs' in self.datastore:
             est = self.datastore['nctxs'][0]
             psdist, exact, grid = est['psd100'], est['exact'], est['gridded']
-        estimated = grid > 0  # the gridded sources have been estimated
-        if psdist > 0 and not estimated:
+        factors = {}
+        estimated = ''
+        if grid > 0:  # the gridded sources have been estimated
+            # Replace only the gridded sources' original context count;
+            # other sources and their rounding reduction remain included.
+            factors['gridding'] = (
+                before + max(float(exact) - gridded, 0.)) / before
+            estimated = 'estimated '
+        elif psdist > 0:
             # pointsource_distance approximation without gridding, see
             # contexts.point.count_psdist: contexts with PSD_EXACT over
             # the others
-            psd = exact / psdist
-            logging.info('cfactor = {:_d}, reduction factor {:.2f} '
-                         '(psdist {:.2f} x {} {:.2f})'.format(
-                             int(after), psd * collapse, psd, label,
-                             collapse))
-        elif estimated:
-            # Replace only the gridded sources' original context count;
-            # other sources and their precision reduction remain included.
-            factor = (before + max(float(exact) - gridded, 0.)) / before
-            if oq.collapse_precision or oq.magnitude_rounding:
-                logging.info('cfactor = {:_d}, estimated reduction factor '
-                             '{:.2f} (gridding {:.2f} x {} {:.2f})'
-                             .format(int(after), factor * collapse, factor,
-                                     label, collapse))
-            else:
-                logging.info('cfactor = {:_d}, estimated reduction factor '
-                             '{:.2f} (gridding)'.format(int(after), factor))
-        else:
-            logging.info('cfactor = {:_d}, reduction factor {:.2f}'.format(
-                int(after), collapse))
-        if (oq.collapse_precision and removed < .1 * before and
-                not oq.magnitude_rounding):
-            logging.warning(
-                'collapse_precision removed only %.1f%% of contexts; '
-                'collapse_precision should be turned off',
-                100 * removed / before)
+            factors['psdist'] = exact / psdist
+        if removed:
+            # by magnitude_rounding; it is counted only for the point
+            # sources, since the faults are rounded in preclassical
+            factors['rounding'] = before / after
+        msg = 'cfactor = {:_d}, {}reduction factor {:.2f}'.format(
+            int(after), estimated, numpy.prod(list(factors.values())))
+        if len(factors) > 1:
+            msg += ' (%s)' % ' x '.join(
+                '%s %.2f' % item for item in factors.items())
+        elif factors:
+            msg += ' (%s)' % list(factors)[0]
+        logging.info(msg)
         if saved:  # see the 'separate' field of the nctxs dataset
             logging.info('The variant sources optimization reduced the '
                          'contexts from {:_d} to {:_d}, a factor {:.2f}'

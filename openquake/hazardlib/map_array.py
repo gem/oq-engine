@@ -24,7 +24,6 @@ import numba
 from openquake.baselib.general import cached_property, humansize
 from openquake.baselib.performance import compile
 from openquake.hazardlib.tom import get_pnes, PoissonTOM
-from openquake.hazardlib.contexts.collapse import collapse_ctx
 from openquake.hazardlib.contexts.computer import gen_poes, gen_poes_by_mag
 from openquake.hazardlib.hazard_maps import (
     EPSILON as EPSILON, compute_hazard_maps, compute_hmaps as compute_hmaps,
@@ -129,40 +128,6 @@ def get_rmap(cmaker, ctx, tom=None):
     return rmap
 
 
-def _gsim_groups(cmaker):
-    # group the gsims requiring the same rupture parameters and
-    # distances; returns a list of triples (gidxs, rparams, dparams)
-    groups = {}
-    for g, gsim in enumerate(cmaker.gsims):
-        key = (frozenset(gsim.REQUIRES_RUPTURE_PARAMETERS),
-               frozenset(gsim.REQUIRES_DISTANCES))
-        groups.setdefault(key, []).append(g)
-    return [(gidxs, key[0], key[1]) for key, gidxs in groups.items()]
-
-
-def _update_by_group(pmap, cmaker, ctx, groups):
-    # collapse the contexts once per group of gsims, using only the
-    # parameters required by the group, so that the groups requiring
-    # fewer parameters collapse more; then the poes of each group are
-    # computed in a vectorized way and update the columns of the group
-    G = len(cmaker.gsims)
-    after0 = cmaker.cfactor[0]  # incremented by gen_poes for each group
-    after = 0.  # average number of contexts per gsim after collapsing
-    for gidxs, rparams, dparams in groups:
-        cctx = collapse_ctx(ctx, rparams, dparams, cmaker.collapse_precision)
-        after += len(cctx) * len(gidxs) / G
-        cm = copy.copy(cmaker)
-        cm.gsims = [cmaker.gsims[g] for g in gidxs]
-        for poes, _mea, _sig, _tau, ctxt in gen_poes(cm, cctx, F32):
-            with cmaker.upd_mon:
-                for k, g in enumerate(gidxs):
-                    pmap.update_indep(poes[:, :, k:k+1], ctxt,
-                                      cmaker.tom.time_span,
-                                      gslc=slice(g, g+1))
-    cmaker.cfactor[0] = after0 + after
-    cmaker.cfactor[1] += len(ctx) - after  # removed by collapsing
-
-
 # ############################# probability maps ##############################
 
 t = numba.types
@@ -222,17 +187,16 @@ def update_pmap_r(arr, poes, rates, probs_occur, sidxs, itime):
 # are contiguous both in the rates and in the PoEs, so the inner loop is
 # vectorized; skipping the zero PoEs is slower because of the branches.
 # The weights are in float64, so the only rounding to float32 is in the sum
-@compile("(float32[:, :, ::1], float32[:, :, ::1], float64[:], uint32[:],"
-         " int64)")
-def update_rates(ratesNGL, poesGnL, weights, sidxs, g0):
-    # ratesNGL[sidxs[n], g0 + g] += poesGnL[g, n] * weights[n]
+@compile("(float32[:, :, ::1], float32[:, :, ::1], float64[:], uint32[:])")
+def update_rates(ratesNGL, poesGnL, weights, sidxs):
+    # ratesNGL[sidxs[n], g] += poesGnL[g, n] * weights[n]
     G, n, L = poesGnL.shape
     for i in range(n):
         sidx = sidxs[i]
         weight = weights[i]
         for g in range(G):
             for lvl in range(L):
-                ratesNGL[sidx, g0 + g, lvl] += poesGnL[g, i, lvl] * weight
+                ratesNGL[sidx, g, lvl] += poesGnL[g, i, lvl] * weight
 
 
 def _sort_by_mag_sid(ctx):
@@ -437,11 +401,6 @@ class MapArray(object):
         :param ctx: a context array
         :param rup_mutex: dictionary (src_id, rup_id) -> weight
         """
-        if cmaker.collapse_precision and not rup_mutex and not cmaker.cluster:
-            groups = _gsim_groups(cmaker)
-            if len(groups) > 1:
-                _update_by_group(self, cmaker, ctx, groups)
-                return
         if (self.rates and not rup_mutex and not cmaker.cluster and
                 ctx.probs_occur.shape[1:] == (0,)):
             self._update_poisson(cmaker, ctx)
@@ -476,20 +435,18 @@ class MapArray(object):
                 with cmaker.upd_mon:
                     s = slice(start + slc.start, start + slc.stop)
                     update_rates(ratesNGL, poes.transpose(2, 0, 1),
-                                 weights[s], sidxs[s], 0)
+                                 weights[s], sidxs[s])
 
-    def update_indep(self, poes, ctxt, itime, rates=None, gslc=slice(None)):
+    def update_indep(self, poes, ctxt, itime, rates=None):
         """
-        Update probabilities for independent ruptures; if `gslc` is given,
-        only the gsims in that slice are updated
+        Update probabilities for independent ruptures
         """
         if rates is None:
             rates = ctxt.occurrence_rate
         self._update_indep_arrays(poes, rates, ctxt.probs_occur,
-                                  ctxt.sids, itime, gslc)
+                                  ctxt.sids, itime)
 
-    def _update_indep_arrays(self, poes, rates, probs_occur, sids, itime,
-                             gslc=slice(None)):
+    def _update_indep_arrays(self, poes, rates, probs_occur, sids, itime):
         # like update_indep, but taking the plain arrays of the fields
         # (faster, since numpy record field access is slow)
         sidxs = self.sidx[sids]
@@ -498,14 +455,10 @@ class MapArray(object):
             poesGnL = poes.transpose(2, 0, 1)
             if (ratesNGL.flags.c_contiguous and poesGnL.flags.c_contiguous
                     and poes.dtype == F32):
-                update_rates(ratesNGL, poesGnL, rates * itime, sidxs,
-                             gslc.start or 0)
+                update_rates(ratesNGL, poesGnL, rates * itime, sidxs)
                 return
-        arr = self.array[:, :, gslc]  # a view
-        if self.rates:
-            update_pmap_r(arr, poes, rates, probs_occur, sidxs, itime)
-        else:
-            update_pmap_i(arr, poes, rates, probs_occur, sidxs, itime)
+        update = update_pmap_r if self.rates else update_pmap_i
+        update(self.array, poes, rates, probs_occur, sidxs, itime)
 
     def update_mutex(self, poes, ctxt, itime, mutex_weight):
         """

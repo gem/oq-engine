@@ -36,7 +36,7 @@ from openquake.hazardlib.calc.filters import (
     SourceFilter, IntegrationDistance, magdepdist,
     getdefault, MINMAG, MAXMAG)
 from openquake.hazardlib.source import rupture
-from . import collapse, computer, point, rupture as rupture_contexts
+from . import computer, point, rupture as rupture_contexts
 
 U8 = numpy.uint8
 I32 = numpy.int32
@@ -52,10 +52,6 @@ STD_TYPES = (StdDev.TOTAL, StdDev.INTER_EVENT, StdDev.INTRA_EVENT)
 MEA = 0
 STD = 1
 
-# max number of (expected) contexts held in memory at the same time when
-# collapsing, see _collapse_by_mag; 5 millions gave workers of over 11 GB
-# in the CHN model
-COLLAPSE_PAIRS = 2_000_000
 bymag = operator.attrgetter('mag')
 
 def concat(ctxs):
@@ -308,7 +304,6 @@ class ContextMaker(object):
         self.num_epsilon_bins = param.get('num_epsilon_bins', 1)
         self.disagg_bin_edges = param.get('disagg_bin_edges', {})
         self.ps_grid_spacing = param.get('ps_grid_spacing')
-        self.collapse_precision = param.get('collapse_precision', 0)
         self.magnitude_rounding = param.get('magnitude_rounding', 0)
         self.ps_grid_levels = param.get('ps_grid_levels', 0)
         self.split_sources = self.oq.split_sources
@@ -366,8 +361,8 @@ class ContextMaker(object):
         self.upd_mon = monitor('updating pnes', measuremem=False)
         self.task_no = getattr(monitor, 'task_no', 0)
         self.out_no = getattr(monitor, 'out_no', self.task_no)
-        # [0] contexts after collapsing, [1] removed by collapse_precision,
-        # [2] contexts before collapse_precision for the gridding baseline,
+        # [0] contexts, [1] estimated contexts removed by magnitude_rounding,
+        # [2] contexts of the gridded sources before magnitude_rounding,
         # [3] contexts saved by the variant sources optimization, i.e. the
         # extra contexts the variants would generate if computed separately
         # (see rmap_maker.update_variants), [4] estimated contexts of the
@@ -541,8 +536,8 @@ class ContextMaker(object):
         for ctx in ctxs:
             if self.minimum_distance:
                 # Only scalar distance magnitudes carry a physical floor;
-                # see collapse.UNCLIPPED_DISTANCE_COLS for the excluded set.
-                for name in self.REQUIRES_DISTANCES - collapse.UNCLIPPED_DISTANCE_COLS:
+                # see point.UNCLIPPED_DISTANCE_COLS for the excluded set.
+                for name in self.REQUIRES_DISTANCES - point.UNCLIPPED_DISTANCE_COLS:
                     array = ctx[name]
                     small_distances = array < self.minimum_distance
                     if small_distances.any():
@@ -625,7 +620,7 @@ class ContextMaker(object):
                 # the contexts are shared between the distances
                 self._init_sites(sites)
                 for ks, ctx in point.genctxs_Pp(
-                        src, sites, self, self.collapse_precision, psdists):
+                        src, sites, self, psdists):
                     for k in ks:
                         bypsd[k].append(ctx)
             else:  # the pointsource distance is irrelevant
@@ -672,27 +667,6 @@ class ContextMaker(object):
         for rups, sites in rups_sites:  # ruptures with the same magnitude
             yield from self.genctxs(rups, sites, src_id)
 
-    def _collapse_by_mag(self, src, rups_sites, src_id, prec):
-        # fraction of the (rupture, site) pairs giving a context, estimated
-        # in preclassical (see estimate_weight), otherwise 1
-        frac = getattr(src, 'ctx_frac', 1.)
-        for rups, sites in rups_sites:  # ruptures with the same magnitude
-            # the sites are split in tiles to avoid running out of memory for
-            # HimalayanTrust in CHN, which has over 50,000 ruptures per mag;
-            # since the work per rupture is repeated for each tile, the tiles
-            # are sized on the expected contexts, not on all the pairs
-            nctxs = frac * len(rups) * len(sites)
-            ntiles = int(numpy.ceil(nctxs / COLLAPSE_PAIRS))
-            for tile in sites.split_in_tiles(ntiles):
-                ctxs = list(self.genctxs(rups, tile, src_id))
-                if ctxs:  # otherwise no rupture is close to the sites
-                    ctx = self.recarray(ctxs)
-                    out = collapse.collapse_ctx(
-                        ctx, self.REQUIRES_RUPTURE_PARAMETERS,
-                        self.REQUIRES_DISTANCES, prec)
-                    self.cfactor[1] += len(ctx) - len(out)  # removed
-                    yield out
-
     # called before building the contexts for the given sites
     def _init_sites(self, sitecol):
         self.fewsites = len(sitecol.complete) <= self.max_sites_disagg
@@ -734,12 +708,7 @@ class ContextMaker(object):
         else:
             self.dparam = None
         if getattr(src, 'location', None):
-            # collapse only in classical, as for the other sources
-            prec = 0
-            if step == 1 and src_id != -1:
-                prec = self.collapse_precision
-            return (ctx for _ks, ctx in point.genctxs_Pp(
-                src, sitecol, self, prec))
+            return (ctx for _ks, ctx in point.genctxs_Pp(src, sitecol, self))
         elif hasattr(src, 'source_id'):  # other source
             minmag = self.maximum_distance.x[0]
             maxmag = self.maximum_distance.x[-1]
@@ -763,10 +732,6 @@ class ContextMaker(object):
         else:  # in event based we get a list with a single rupture
             rups_sites = [(src, sitecol)]
             src_id = -1
-        prec = self.collapse_precision
-        # the non-parametric sources (code N) have no occurrence rates
-        if (prec and step == 1 and src_id != -1 and src.code != b'N'):
-            return self._collapse_by_mag(src, rups_sites, src_id, prec)
         ctxs = self.gen_contexts(rups_sites, src_id)
         if len(rups_sites) == 1 and not self.minimum_distance:
             # fast lane for event based with no minimum_distance

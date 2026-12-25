@@ -51,8 +51,8 @@ TWO32 = 2 ** 32
 # of the point sources without gridding, see contexts.point._count_nogrid),
 # 'psd100' the number of contexts with the pointsource_distance of the
 # user, when not gridding (see count_psdist), 'gridded' is the number of
-# contexts of the gridded point sources before collapse_precision,
-# 'collapsed' the number of contexts after collapse_precision and
+# contexts of the gridded point sources before magnitude_rounding,
+# 'collapsed' the number of contexts actually computed and
 # 'separate' the number of contexts without the variant sources
 # optimization, i.e. if the variants of the sources were computed separately
 CTX_EST = numpy.dtype([('exact', numpy.int64), ('psd100', numpy.int64),

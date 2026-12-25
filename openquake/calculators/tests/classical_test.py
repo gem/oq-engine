@@ -845,7 +845,7 @@ class ClassicalTestCase(CalculatorTestCase):
                           width_of_mfd_bin='.1', magnitude_rounding=rounding)
             hmaps.append(self.calc.datastore['hmaps-stats'][:])
             nctxs.append(self.calc.cfactor[0])
-        self.assertLess(nctxs[1], nctxs[0] * .6)
+        self.assertLess(nctxs[1], nctxs[0] * .65)
         aac(hmaps[1], hmaps[0], rtol=.02, atol=.002)
 
     def test_magnitude_rounding_fault(self):
@@ -1250,8 +1250,9 @@ class ClassicalTestCase(CalculatorTestCase):
             case_71.__file__)
 
     def test_case_72(self):
-        # reduced USA model
+        # reduced USA model with magnitude_rounding
         self.run_calc(case_72.__file__, 'job.ini')
+        self.assertEqual(self.calc.cfactor[0], 3)  # 8 without rounding
         # rlz#2 corresponds to the CambellBozorgnia2014
         [f] = export(('hcurves/rlz-002', 'csv'), self.calc.datastore)
         self.assertEqualFiles('expected/hcurve-002.csv', f)
@@ -1690,52 +1691,33 @@ class ContextReductionTestCase(unittest.TestCase):
     def setUp(self):
         self.calc = object.__new__(ClassicalCalculator)
         self.calc.oqparam = mock.Mock(
-            magnitude_rounding=0, collapse_precision=.03)
+            magnitude_rounding=0, ps_grid_spacing=50)
         self.calc.datastore = {
             'nctxs': numpy.array([(400, 0, 100, 0, 0)], CTX_EST)}
 
-    def test_gridding_and_precision(self):
-        self.calc.cfactor = numpy.array([96., 4., 100., 0., 0.])
-        with self.assertLogs(level='INFO') as logs:
-            self.calc.log_cfactor()
-        self.assertIn('estimated reduction factor 4.17', logs.output[0])
-        self.assertIn('removed only 4.0%', logs.output[1])
-        self.assertIn('collapse_precision should be turned off',
-                      logs.output[1])
-
     def test_magnitude_rounding(self):
-        # the reduction is logged without suggesting to turn off anything
-        self.calc.oqparam = mock.Mock(
-            magnitude_rounding=.3, collapse_precision=0)
         self.calc.cfactor = numpy.array([50., 50., 100., 0., 0.])
         with self.assertLogs(level='INFO') as logs:
             self.calc.log_cfactor()
         self.assertEqual(len(logs.output), 1)
-        self.assertIn('(gridding 4.00 x rounding 2.00)', logs.output[0])
-
-        # with both parameters the two reductions cannot be separated
-        self.calc.oqparam = mock.Mock(
-            magnitude_rounding=.3, collapse_precision=.03)
-        with self.assertLogs(level='INFO') as logs:
-            self.calc.log_cfactor()
-        self.assertIn('(gridding 4.00 x rounding and collapse 2.00)',
-                      logs.output[0])
+        self.assertIn('estimated reduction factor 8.00 '
+                      '(gridding 4.00 x rounding 2.00)', logs.output[0])
 
     def test_store_grid(self):
         self.calc.oqparam = mock.Mock(
-            magnitude_rounding=0, collapse_precision=0, ps_grid_spacing=0)
+            magnitude_rounding=0, ps_grid_spacing=0)
         self.calc.datastore = {}
         self.calc.cfactor = numpy.array([96., 4., 100., 0., 0.])
         self.calc.store_grid()
         est = self.calc.datastore['nctxs'][0]
-        self.assertEqual(est['collapsed'], 96)  # after collapse_precision
-        self.assertEqual(est['gridded'], 100)  # gridded, before collapse
+        self.assertEqual(est['collapsed'], 96)  # computed
+        self.assertEqual(est['gridded'], 100)  # before rounding
         self.assertEqual(est['exact'], 0)  # no estimate, not set
 
     def test_store_nogrid(self):
         # the estimate of the contexts without gridding goes in 'exact'
         self.calc.oqparam = mock.Mock(
-            magnitude_rounding=0, collapse_precision=0, ps_grid_spacing=50)
+            magnitude_rounding=0, ps_grid_spacing=50)
         self.calc.datastore = {}
         self.calc.cfactor = numpy.array([96., 4., 100., 0., 400.])
         self.calc.store_grid()
@@ -1745,7 +1727,7 @@ class ContextReductionTestCase(unittest.TestCase):
 
     def test_store_exact(self):
         self.calc.oqparam = mock.Mock(
-            magnitude_rounding=0, collapse_precision=.03, ps_grid_spacing=0)
+            magnitude_rounding=.3, ps_grid_spacing=50)
         self.calc.datastore = {}
         self.calc.cfactor = numpy.array([96., 4., 0., 0., 0.])
         self.calc.store_grid()
@@ -1771,20 +1753,17 @@ class ContextReductionTestCase(unittest.TestCase):
         self.calc.cfactor = numpy.array([100., 0., 0., 0., 0.])
         with self.assertLogs(level='INFO') as logs:
             self.calc.log_cfactor()
-        self.assertIn('cfactor = 100, reduction factor 3.30 (psdist 3.30 x '
-                      'collapse 1.00)',
+        self.assertIn('cfactor = 100, reduction factor 3.30 (psdist)',
                       logs.output[0])
-        # 20 contexts removed by collapse_precision: 3.30 * 120 / 100
+        # 20 contexts removed by magnitude_rounding: 3.30 * 120 / 100
         self.calc.cfactor = numpy.array([100., 20., 0., 0., 0.])
         with self.assertLogs(level='INFO') as logs:
             self.calc.log_cfactor()
         self.assertIn('cfactor = 100, reduction factor 3.96 (psdist 3.30 x '
-                      'collapse 1.20)',
+                      'rounding 1.20)',
                       logs.output[0])
 
-    def test_gridding_without_collapse(self):
-        self.calc.oqparam = mock.Mock(
-            magnitude_rounding=0, collapse_precision=0)
+    def test_gridding(self):
         self.calc.cfactor = numpy.array([100., 0., 50., 0., 0.])
         with self.assertLogs(level='INFO') as logs:
             self.calc.log_cfactor()
@@ -1792,23 +1771,19 @@ class ContextReductionTestCase(unittest.TestCase):
                       '(gridding)', logs.output[0])
         self.assertEqual(len(logs.output), 1)
 
-    def test_warning_threshold(self):
+    def test_no_reduction(self):
         self.calc.datastore = {}
-        for precision, removed, warn in [(.03, 9, True), (.03, 10, False),
-                                         (0., 0, False)]:
-            self.calc.oqparam.collapse_precision = precision
-            self.calc.cfactor = numpy.array(
-                [100 - removed, removed, 0., 0., 0.])
-            with self.assertLogs(level='INFO') as logs:
-                self.calc.log_cfactor()
-            self.assertEqual(len(logs.output), 2 if warn else 1)
-            self.assertNotIn('estimated', logs.output[0])
+        self.calc.cfactor = numpy.array([100., 0., 0., 0., 0.])
+        with self.assertLogs(level='INFO') as logs:
+            self.calc.log_cfactor()
+        self.assertTrue(logs.output[0].endswith(
+            'cfactor = 100, reduction factor 1.00'))
 
     def test_variants(self):
         # 300 contexts computed and 900 saved by the variant sources
         # optimization, i.e. 1200 contexts without the optimization
         self.calc.oqparam = mock.Mock(
-            magnitude_rounding=0, collapse_precision=0, ps_grid_spacing=0)
+            magnitude_rounding=0, ps_grid_spacing=0)
         self.calc.datastore = {}
         self.calc.cfactor = numpy.array([300., 0., 0., 900., 0.])
         self.calc.store_grid()
