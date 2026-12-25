@@ -41,10 +41,6 @@ from openquake.baselib.performance import Monitor
 from openquake.qa_tests_data import mosaic
 from openquake.hazardlib import (
     InvalidFile, logictree, source_reader)
-from openquake.hazardlib.gsim_lt import GsimLogicTree
-from openquake.hazardlib.site_amplification import (
-    Amplifier, AmplificationFunction)
-from openquake.hazardlib.amp_lt import AmplificationLogicTree
 from openquake.hazardlib.calc.filters import SourceFilter, getdefault
 from openquake.hazardlib.source import rupture, multi_fault
 from openquake.hazardlib.source_group import WEIGHT
@@ -55,7 +51,9 @@ from openquake.commonlib.model_provenance import copy_model_provenance
 from openquake.calculators.export import export as exp
 from openquake.calculators import getters, postproc
 from openquake.calculators.exposure_agg import save_agg_values
-from openquake.calculators.input_reader import InputReader
+from openquake.calculators.input_reader import (
+    InputReader, read_amplifier, read_source_model, check_num_sites,
+    check_consequences)
 
 get_taxonomy = operator.attrgetter('taxonomy')
 get_weight = operator.attrgetter('weight')
@@ -519,27 +517,6 @@ class BaseCalculator(metaclass=abc.ABCMeta):
         return '<%s#%d>' % (self.__class__.__name__, self.datastore.calc_id)
 
 
-def check_amplification(ampl_df, sitecol):
-    """
-    Make sure the amplification codes in the site collection match the
-    ones in the amplification table.
-
-    :param ampl_df: the amplification table as a pandas DataFrame
-    :param sitecol: the site collection
-    """
-    codeset = set(ampl_df.index)
-    if len(codeset) == 1:
-        # there is a single amplification function, there is no need to
-        # extend the sitecol with an ampcode field
-        return
-    codes = set(sitecol.ampcode)
-    missing = codes - codeset
-    if missing:
-        raise ValueError('The site collection contains references to missing '
-                         'amplification functions: %s' % b' '.join(missing).
-                         decode('utf8'))
-
-
 def delta(vs30, vs30ref):
     """
     >>> print(round(delta(760, 800), 3))
@@ -552,7 +529,6 @@ class HazardCalculator(BaseCalculator):
     """
     Base class for hazard calculators based on source models
     """
-    af = None
     amplifier = None  # None or AmplificationLogicTree (single or LT branches)
 
     def src_filter(self):
@@ -606,22 +582,8 @@ class HazardCalculator(BaseCalculator):
             logging.info('Rupture floating factor = %.2f, '
                          'spinning factor = %.2f', f, s)
 
-    def check_consequences(self):
-        oq = self.oqparam
-        names = self.assetcol.array.dtype.names
-        for consequence in self.crmodel.get_consequences():
-            if consequence == 'homeless':
-                if 'value-residents' not in names:
-                    msg = '<field oq="residents" input="OCCUPANTS_PER_ASSET"/>'
-                    fnames = '\n'.join(oq.inputs['exposure'])
-                    raise InvalidFile(
-                        "%s: Missing %s in the exposureFields node"
-                        % (fnames, msg))
-
-    def read_inputs(self):
-        """
-        Read risk data and sources if any
-        """
+    def _check_memory(self):
+        # disable the parallelization if there is not enough memory
         oq = self.oqparam
         dist = parallel.oq_distribute()
         avail = psutil.virtual_memory().available / 1024**3
@@ -640,49 +602,28 @@ class HazardCalculator(BaseCalculator):
                 logging.warning(msg)
             else:
                 raise MemoryError('You have only %.1f GB available' % avail)
+
+    def read_inputs(self):
+        """
+        Read risk data and sources if any
+        """
+        oq = self.oqparam
+        self._check_memory()
         self.load_crmodel()  # must be called first
         self.set_inputs(self.input_reader().read())
         self._set_amplifier()
 
-        if (oq.calculation_mode == 'event_based' and
-                oq.within_event_correlation_model and
-                len(self.sitecol) > oq.max_sites_correl):
-            raise ValueError('You cannot use a correlation model with '
-                             f'{self.N} sites [{oq.max_sites_correl=}]')
+        check_num_sites(oq, self.sitecol)
         if hasattr(self, 'assetcol'):
-            self.check_consequences()
+            check_consequences(oq, self.assetcol, self.crmodel)
         self.check_overflow()  # check if self.sitecol is too large
 
-        if (oq.calculation_mode == 'disaggregation' and
-                oq.max_sites_disagg < len(self.sitecol)):
-            raise ValueError(
-                'Please set max_sites_disagg=%d in %s' % (
-                    len(self.sitecol), oq.inputs['job_ini']))
         if oq.hazard_calculation_id is None and (
                 'source_model_logic_tree' in oq.inputs
                 or 'source_model' in oq.inputs):
             with self.monitor('composite source model', measuremem=True):
-                self.csm = csm = readinput.get_composite_source_model(
-                    oq, self.datastore)
-                self.datastore['full_lt'] = self.full_lt = csm.full_lt
-                if oq.site_labels:
-                    trts = {sg.trt for sg in csm.src_groups}
-                    dic = GsimLogicTree.read_dict(
-                        oq.inputs['gsim_logic_tree'], trts)
-                    assert list(dic)[0] == 'Default', list(dic)
-                    for label in list(dic)[1:]:
-                        self.datastore['gsim_lt' + label] = dic[label]
-                assert oq.mags_by_trt, 'Filtered out all magnitudes!'
-                for trt in oq.mags_by_trt:
-                    mags = numpy.array(oq.mags_by_trt[trt])
-                    self.datastore['source_mags/' + trt] = mags
-                    interp = oq.maximum_distance(trt)
-                    if len(interp.x) > 2:
-                        md = '%s->%d, ... %s->%d, %s->%d' % (
-                            interp.x[0], interp.y[0],
-                            interp.x[-2], interp.y[-2],
-                            interp.x[-1], interp.y[-1])
-                        logging.info('max_dist %s: %s', trt, md)
+                self.csm = read_source_model(oq, self.datastore)
+                self.full_lt = self.csm.full_lt
         self.init()  # do this at the end of pre-execute
         self.pre_checks()
         if 'multi_peril' in oq.inputs:
@@ -945,49 +886,15 @@ class HazardCalculator(BaseCalculator):
         self.datastore[fig_path] = Image.open(bio)
 
     def _set_amplifier(self):
-        """
-        Set self.amplifier from a plain amplification CSV
-        or an amp-LT XML.
-        """
+        # set the amplifier, the secondary perils and the agg_values
         oq = self.oqparam
-        # Store amplification functions if any
-        if 'ampl_logic_tree' in oq.inputs:
-            amp_lt = readinput.get_amp_lt(oq)
-            logging.info('Reading %d amplification branches from %s',
-                         amp_lt.get_num_paths(), amp_lt.filename)
-            # Each branch is validated on its own: ampcode coverage
-            # of the sitecol, then IMT coverage via Amplifier init
-            for df in amp_lt.dframes:
-                check_amplification(df, self.sitecol)
-            # self.full_lt is set after _set_amplifier, so refetch here
-            full_lt = getattr(self, 'full_lt', None) or (
-                readinput.get_full_lt(oq))
-            # Sample ordinals identify draws; branch IDs select amplifiers.
-            ampl_ord = {name: i for i, name in enumerate(amp_lt.names)}
-            amp_lt.rlz_ampl_ord = numpy.array(
-                [ampl_ord[r.extra_rlz.lt_path[0]]
-                 for r in full_lt.get_realizations()], numpy.uint32)
-            self.amplifier = amp_lt
-        elif 'amplification' in oq.inputs:
-            logging.info('Reading %s', oq.inputs['amplification'])
-            df = AmplificationFunction.read_df(oq.inputs['amplification'])
-            check_amplification(df, self.sitecol)
-            if oq.amplification_method == 'kernel':  # Single branch, no LT
-                # TODO: need to add additional checks on the main
-                # calculation methodology since the kernel method is
-                # currently tested only for classical PSHA
-                self.af = AmplificationFunction.from_dframe(df)
-            else:  # Convolution: single branch, no LT
-                self.amplifier = AmplificationLogicTree(
-                    names=['ampl'], weights=[1.0], dframes=[df],
-                    amplifiers=[Amplifier(
-                        oq.imtls, df, oq.soil_intensities)])
-
+        self.amplifier = read_amplifier(oq, self.sitecol)
         mal = {lt: getdefault(oq.minimum_asset_loss, lt)
                for lt in oq.loss_types}
         if mal:
             logging.info('minimum_asset_loss=%s', mal)
-        oq._amplifier = self.amplifier.amplifiers[0] if self.amplifier else None
+        oq._amplifier = (self.amplifier.amplifiers[0] if self.amplifier
+                         else None)
         self.add_sec_perils(oq)
 
         # compute exposure stats
