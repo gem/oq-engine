@@ -16,7 +16,8 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with OpenQuake. If not, see <http://www.gnu.org/licenses/>.
 """
-Read the sites, the exposure and the risk model of a calculation.
+Read the sites, the exposure, the risk model, the amplification functions
+and the source model of a calculation.
 """
 import json
 import logging
@@ -27,7 +28,11 @@ from shapely import wkt
 
 from openquake.baselib import general, hdf5
 from openquake.hazardlib import InvalidFile, site
+from openquake.hazardlib.gsim_lt import GsimLogicTree
 from openquake.hazardlib.gsim.base import check_sites
+from openquake.hazardlib.site_amplification import (
+    Amplifier, AmplificationFunction)
+from openquake.hazardlib.amp_lt import AmplificationLogicTree
 from openquake.risklib import reinsurance
 from openquake.commonlib import readinput, datastore
 from openquake.calculators.shakemap import store_gmfs_from_shakemap
@@ -92,6 +97,121 @@ def read_parent_sitecol(oq, dstore):
             complete.add_col('ampcode', site.ampcode_dt)
             haz_sitecol = haz_sitecol.select_sids(haz_sitecol.sids)
     return haz_sitecol
+
+
+def check_amplification(ampl_df, sitecol):
+    """
+    Make sure the amplification codes in the site collection match the
+    ones in the amplification table.
+
+    :param ampl_df: the amplification table as a pandas DataFrame
+    :param sitecol: the site collection
+    """
+    codeset = set(ampl_df.index)
+    if len(codeset) == 1:
+        # there is a single amplification function, there is no need to
+        # extend the sitecol with an ampcode field
+        return
+    codes = set(sitecol.ampcode)
+    missing = codes - codeset
+    if missing:
+        raise ValueError('The site collection contains references to missing '
+                         'amplification functions: %s' % b' '.join(missing).
+                         decode('utf8'))
+
+
+def check_num_sites(oq, sitecol):
+    """
+    Raise an error if there are too many sites to use a correlation model
+    or to disaggregate
+    """
+    if (oq.calculation_mode == 'event_based' and
+            oq.within_event_correlation_model and
+            len(sitecol) > oq.max_sites_correl):
+        raise ValueError('You cannot use a correlation model with '
+                         f'{len(sitecol)} sites [{oq.max_sites_correl=}]')
+    if (oq.calculation_mode == 'disaggregation' and
+            oq.max_sites_disagg < len(sitecol)):
+        raise ValueError(
+            'Please set max_sites_disagg=%d in %s' % (
+                len(sitecol), oq.inputs['job_ini']))
+
+
+def check_consequences(oq, assetcol, crmodel):
+    """
+    Make sure the exposure has the fields required by the consequences
+    """
+    if 'homeless' in crmodel.get_consequences() and (
+            'value-residents' not in assetcol.array.dtype.names):
+        msg = '<field oq="residents" input="OCCUPANTS_PER_ASSET"/>'
+        fnames = '\n'.join(oq.inputs['exposure'])
+        raise InvalidFile("%s: Missing %s in the exposureFields node"
+                          % (fnames, msg))
+
+
+def read_amplifier(oq, sitecol):
+    """
+    Read the amplification functions from a plain CSV or an amp-LT XML
+
+    :returns: an AmplificationLogicTree (with a single branch for the CSV)
+              or None if there is no amplification or if it is applied with
+              the kernel method, i.e. by the ContextMaker
+    """
+    if 'ampl_logic_tree' in oq.inputs:
+        amp_lt = readinput.get_amp_lt(oq)
+        logging.info('Reading %d amplification branches from %s',
+                     amp_lt.get_num_paths(), amp_lt.filename)
+        # Each branch is validated on its own: ampcode coverage
+        # of the sitecol, then IMT coverage via Amplifier init
+        for df in amp_lt.dframes:
+            check_amplification(df, sitecol)
+        full_lt = readinput.get_full_lt(oq)
+        # Sample ordinals identify draws; branch IDs select amplifiers.
+        ampl_ord = {name: i for i, name in enumerate(amp_lt.names)}
+        amp_lt.rlz_ampl_ord = numpy.array(
+            [ampl_ord[r.extra_rlz.lt_path[0]]
+             for r in full_lt.get_realizations()], numpy.uint32)
+        return amp_lt
+    elif 'amplification' in oq.inputs:
+        logging.info('Reading %s', oq.inputs['amplification'])
+        df = AmplificationFunction.read_df(oq.inputs['amplification'])
+        check_amplification(df, sitecol)
+        if oq.amplification_method == 'kernel':
+            # TODO: need to add additional checks on the main
+            # calculation methodology since the kernel method is
+            # currently tested only for classical PSHA
+            return
+        # Convolution: single branch, no LT
+        return AmplificationLogicTree(
+            names=['ampl'], weights=[1.0], dframes=[df],
+            amplifiers=[Amplifier(oq.imtls, df, oq.soil_intensities)])
+
+
+def read_source_model(oq, dstore):
+    """
+    Read the source model and store `full_lt` and `source_mags`
+
+    :returns: a CompositeSourceModel instance
+    """
+    csm = readinput.get_composite_source_model(oq, dstore)
+    dstore['full_lt'] = csm.full_lt
+    if oq.site_labels:
+        trts = {sg.trt for sg in csm.src_groups}
+        dic = GsimLogicTree.read_dict(oq.inputs['gsim_logic_tree'], trts)
+        assert list(dic)[0] == 'Default', list(dic)
+        for label in list(dic)[1:]:
+            dstore['gsim_lt' + label] = dic[label]
+    assert oq.mags_by_trt, 'Filtered out all magnitudes!'
+    for trt in oq.mags_by_trt:
+        dstore['source_mags/' + trt] = numpy.array(oq.mags_by_trt[trt])
+        interp = oq.maximum_distance(trt)
+        if len(interp.x) > 2:
+            md = '%s->%d, ... %s->%d, %s->%d' % (
+                interp.x[0], interp.y[0],
+                interp.x[-2], interp.y[-2],
+                interp.x[-1], interp.y[-1])
+            logging.info('max_dist %s: %s', trt, md)
+    return csm
 
 
 # make sure the interdependencies refer to existing damage states and assets
