@@ -13,6 +13,7 @@
 #
 # You should have received a copy of the GNU Affero General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
+import copy
 import unittest
 import os.path
 import numpy
@@ -118,6 +119,22 @@ class DisaggregateTestCase(unittest.TestCase):
         cls.bin_edges, _ = disagg.get_edges_shapedic(cls.cmaker.oq, sitecol)
         cls.sources[0].grp_id = 0
         cls.cmaker.poes = [.001]
+
+    def test_explicit_mags(self):
+        # passing the magnitudes, even as bytes like in the datastore, is the
+        # same as setting oq.mags_by_trt
+        oq = copy.copy(self.cmaker.oq)
+        mags = oq.mags_by_trt[self.trt]
+        del oq.mags_by_trt
+        sitecol = SiteCollection([self.site])
+        edges, shapedic = disagg.get_edges_shapedic(
+            oq, sitecol, mags_by_trt={
+                self.trt: [b'%.2f' % mag for mag in mags]})
+        numpy.testing.assert_equal(edges[0], self.bin_edges[0])
+        self.assertEqual(edges[-1], [self.trt])
+        self.assertEqual(shapedic['mag'], len(edges[0]) - 1)
+        with self.assertRaises(AttributeError):
+            disagg.get_edges_shapedic(oq, sitecol)
 
     def test_minimum_distance(self):
         # a test sensitive to gsim.minimum_distance

@@ -2981,7 +2981,7 @@ class OqParam(valid.ParamSet):
         dic.pop('base_path', None)
         dic.pop('req_site_params', None)
         dic.pop('close', None)
-        dic.pop('mags_by_trt', None)
+        dic.pop('mags_by_trt', None)  # only in old calculations
         dic.pop('sec_imts', None)
         for k in 'export_dir exports all_cost_types hdf5path ideduc M K A'.\
                 split():
@@ -3011,11 +3011,8 @@ class OqParam(valid.ParamSet):
             return oqc
         vars(self).update(params)
         return self
-        
+
     def __toh5__(self):
-        if hasattr(self, 'mags_by_trt'):
-            for trt, mags in self.mags_by_trt.items():
-                self.mags_by_trt[trt] = sorted(mags)
         return hdf5.dumps(vars(self)), {}
 
     def __fromh5__(self, array, attrs):

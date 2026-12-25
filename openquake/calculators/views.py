@@ -565,8 +565,7 @@ def view_required_params_per_trt(token, dstore):
     tbl = []
     for trt in full_lt.trts:
         gsims = full_lt.gsim_lt.values[trt]
-        # adding fake mags to the ContextMaker, needed for table-based GMPEs
-        cmaker = ContextMaker(trt, gsims, {'imtls': {}, 'mags': ['7.00']})
+        cmaker = ContextMaker(trt, gsims, {'imtls': {}})
         req = set()
         for gsim in cmaker.gsims:
             req.update(gsim.requires())

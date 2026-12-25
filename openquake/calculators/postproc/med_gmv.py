@@ -18,7 +18,7 @@
 
 import logging
 import numpy as np
-from openquake.baselib import parallel, general
+from openquake.baselib import parallel
 from openquake.baselib.general import groupby
 from openquake.hazardlib.cmakers import read_cmakers
 from openquake.hazardlib.calc.gmf import exp
@@ -37,12 +37,8 @@ def calc_med_gmv(src_frags, sitecol, cmaker, monitor):
 
 
 def main(dstore, csm):
-    oq = dstore['oqparam']
     sitecol = dstore['sitecol']
     cmakers = read_cmakers(dstore, csm.full_lt).to_array()
-    oq.mags_by_trt = {
-        trt: general.decode(dset[:])
-        for trt, dset in dstore['source_mags'].items()}
 
     # send one task per source
     allargs = []
