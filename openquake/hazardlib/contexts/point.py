@@ -38,6 +38,14 @@ PLANES_RADIUS = 5.
 # hazard decreases with the distance faster and faster
 STRIKE_POWER = 2.
 STRIKE_DIST = 40.
+# limit in km to the rupture radius used to determine the close sites with
+# ps_grid_levels. The radius of the largest magnitude is used for all the
+# magnitudes: without a limit a rare magnitude 9 (with a radius of hundreds of
+# km) would make close all the sites, even if moving such a large rupture
+# inside a cell has little effect on the distances. The strikes of the
+# ruptures longer than twice the limit are not averaged, since a site can be
+# close to the rupture with a strike and very far from the one with another
+MAX_RADIUS = 50.
 PSD_EXACT = 1000  # km, pointsource_distance considered exact (see autogrid)
 
 # REQUIRES_DISTANCES names that mean "give me closest-point coordinates";
@@ -308,7 +316,10 @@ def _get_ctx_planar(cmaker, builder, mag, mrate, magi, planar, sites,
 def _average_strikes(ctx, planar, mags):
     # NB: using regular arrays, since the recarrays have a large overhead
     ctx = ctx.view(numpy.ndarray).reshape(len(planar), -1)  # shape (U, N)
-    keys = numpy.column_stack([mags, planar['sdr'][:, 1:]])
+    large = planar['wlr'][:, 1] / 2 > MAX_RADIUS  # keep the strikes
+    keys = numpy.column_stack([
+        mags, planar['sdr'][:, 1:],
+        numpy.where(large, planar['sdr'][:, 0], -1.)])
     _, first, inv = numpy.unique(
         keys, axis=0, return_index=True, return_inverse=True)
     inv = inv.reshape(-1)  # for numpy 2.0
@@ -337,14 +348,16 @@ def _average_strikes(ctx, planar, mags):
 # ruptures. Yields triples (source, sites, pointsource distance), being the
 # distance 0 or infinite, i.e. there are only far sites or only close sites.
 # NB: contrarily to _sextets_multi, the switching distance is the one of the
-# largest magnitude even without rounding the magnitudes
+# largest magnitude even without rounding the magnitudes, with the radius
+# limited by MAX_RADIUS
 def _split_sites(src, sites, cmaker, psdist, levels):
     magdist = _get_magdist(cmaker, src)
     allmags = list(magdist)
     last = max([mag for mag in allmags if magdist[mag] > 0], default=None)
     if last is None:  # the source is irrelevant
         return
-    dist = src.get_psdist(allmags.index(last), last, psdist, magdist)
+    radius = src._get_rupture_projection_radii()[allmags.index(last)]
+    dist = src.extent + psdist + min(radius, magdist[last] / 2, MAX_RADIUS)
     close = sites.get_cdist(src.location) <= dist
     far = sites.filter(~close)
     if far is not None:
@@ -383,7 +396,7 @@ def count_levels(src, sitecol, cmaker):
         return 0
     dists = sitecol.get_cdist(src.location)
     dists = dists[dists <= magdist[mags[-1]]]
-    radius = src._get_rupture_projection_radii()[-1]
+    radius = min(src._get_rupture_projection_radii()[-1], MAX_RADIUS)
     kept = getattr(src, 'mag_rates', mags)
     ncells = 1  # at the current level
     tot = 0

@@ -785,7 +785,8 @@ ps_grid_levels:
   spacing, with half of the pointsource_distance, and so on for N times; only
   the sites close to the smallest cells use all the ruptures. Moreover,
   sources with different depths are not collapsed together and the large
-  ruptures at the far sites use the average distance over the strikes.
+  ruptures at the far sites use the average distance over the strikes, unless
+  they are longer than 100 km.
   If not set, it is determined automatically by *ps_grid_spacing = auto*,
   unless the *pointsource_distance* is set.
   Example: *ps_grid_levels = 2*.

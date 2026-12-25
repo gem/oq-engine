@@ -787,8 +787,8 @@ class ClassicalTestCase(CalculatorTestCase):
             return self.calc.datastore['oqparam'], df
         oq, df = calib()
         self.assertEqual(set(df.ps_grid_levels), {0, 2})
-        # the levels are not convenient, since the switching distance is the
-        # one of the largest magnitude (8.25, with a radius of 145 km)
+        # the levels are not convenient, since with few sites and points
+        # every 20 km there is little to gain from splitting the cells
         self.assertEqual(oq.ps_grid_levels, 0)
 
         # SPLIT_COST affects only the candidates with levels
