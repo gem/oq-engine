@@ -150,7 +150,18 @@ def _set_poes(mean_std, loglevels, tmax, res, sf, shifts, factors, weights,
     # out[n] = sum_c weights[c] * SF((loglevels - mean[n] - shifts[c, n]) /
     #                                (factors[c] * std[n]))
     # with mean_std of shape (2, M, n), shifts of shape (C, n) and out
-    # of shape (n, M * L1)
+    # of shape (n, M * L1); there are two steps for each row and component:
+    #
+    # 1. convert the levels into positions in the table. The residual
+    #    x = (level - mean) / std has position y = (x + tmax) * res, being
+    #    res the number of intervals per unit; y is linear in the level, i.e.
+    #    y = level * mul + add, with a single division per IMT. The
+    #    integer part of y is the index of the interval, the rest is the
+    #    fraction. Positions before the table (PoE=1) or after it (PoE=0) are
+    #    moved to the first or last value, so there are no branches
+    # 2. interpolate linearly, sf[k] + frac * (sf[k + 1] - sf[k]), with a
+    #    flat loop on the levels of all the IMTs; the first component
+    #    initializes the PoEs, the others are added to it
     M, L1 = loglevels.shape
     L = M * L1
     ll = loglevels.astype(F32)
@@ -161,7 +172,7 @@ def _set_poes(mean_std, loglevels, tmax, res, sf, shifts, factors, weights,
     for n in range(len(out)):
         o = out[n]
         for c in range(len(weights)):
-            for m in range(M):
+            for m in range(M):  # step 1
                 mul = res / (mean_std[1, m, n] * factors[c])
                 add = tmax * res - (mean_std[0, m, n] + shifts[c, n]) * mul
                 mul32 = F32(mul)
@@ -177,7 +188,7 @@ def _set_poes(mean_std, loglevels, tmax, res, sf, shifts, factors, weights,
                     k = numpy.int32(y)
                     idx[lvl] = k
                     frac[lvl] = y - F32(k)
-            w = F32(weights[c])
+            w = F32(weights[c])  # step 2
             if c == 0:
                 for lvl in range(L):
                     k = numpy.uint32(idxs[lvl])  # unsigned => no wraparound
