@@ -133,6 +133,27 @@ class RoundMagsTestCase(unittest.TestCase):
         self.assertEqual([hasattr(src, 'mag_rates') for src in srcs],
                          [False, False, True, True])
 
+    def test_abrupt_change(self):
+        # the magnitudes are not merged if the number of ruptures changes
+        # abruptly, as it happens for the subduction interfaces
+        pairs = [(7.7, .4), (7.8, .3), (7.9, .2), (8., .1)]
+        rnd = magnitudes.round_mags
+        self.assertEqual(list(rnd(pairs, .5)), [7.8])
+        self.assertEqual(list(rnd(pairs, .5, [1300, 1200, 1100, 1000])), [7.8])
+        dic = rnd(pairs, .5, [1300, 1200, 1100, 400])
+        self.assertEqual(list(dic), [7.8, 8.])
+        self.assertEqual(dic[8.], .1)
+
+        # in a small fault the largest ruptures fit in few positions
+        src = make_faults(7.5)[0]
+        [new] = magnitudes.round_faults([src], .3)
+        src.count_ruptures()
+        new.count_ruptures()
+        kept = dict(zip(new.get_mags(), new._nr))
+        for (mag, rate), n in zip(src.get_annual_occurrence_rates(), src._nr):
+            near = min(kept, key=lambda m: abs(m - mag))
+            self.assertLess(max(n, kept[near]) / min(n, kept[near]), 2.5)
+
     def test_faults(self):
         for src in make_faults(7.):
             nrup = src.num_ruptures
@@ -149,10 +170,10 @@ class RoundMagsTestCase(unittest.TestCase):
             self.assertLess(new.num_ruptures, nrup / 2)
             rates, n = self.get_rates(split_source(new))
             self.assertLess(n, n_exact / 2)
-            ok = exact > 1E-6
+            ok = exact > 1E-5  # return periods below 100,000 years
             err = numpy.abs(rates[ok] / exact[ok] - 1)
             self.assertLess(numpy.median(err), .015)
-            self.assertLess(numpy.percentile(err, 95), .05)
+            self.assertLess(numpy.percentile(err, 95), .03)
             # the width is at most MAX_FAULT_STEP
             [new5] = magnitudes.round_faults([src], .5)
             self.assertEqual(new5.get_annual_occurrence_rates(),

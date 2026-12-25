@@ -35,16 +35,24 @@ RATE_SLOPE = .6
 
 # maximum width of the magnitude intervals for the faults: the hazard near a
 # fault is dominated by a single source and the rounding changes the size and
-# the positions of its ruptures. On the demos with a simple and a complex fault
-# the errors (p99_norm, see autogrid) are .97 and .37 with a width of .3 and
-# 2.5 and 1.4 with a width of .5; there too RATE_SLOPE=.6 is a good value
+# the positions of its ruptures. The errors (p99_norm, see autogrid) with a
+# width of .3 are .51 and .37 for the demos with a simple and a complex fault;
+# with a width of .5 they are 1.0 and 1.4
 MAX_FAULT_STEP = .3
 
+# the magnitudes are not merged if the number of ruptures changes abruptly,
+# i.e. when the big ruptures stop to fit in a part of the fault: by merging
+# them the hazard near that part would be overestimated, even by several
+# percent for a subduction interface
+MAX_COUNT_RATIO = 1.5
 
-def round_mags(mags_rates, step):
+
+def round_mags(mags_rates, step, counts=None):
     """
     :param mags_rates: a sorted list of pairs (magnitude, occurrence rate)
     :param step: width of the magnitude intervals
+    :param counts: number of ruptures for each magnitude (for the faults);
+                   a new interval starts where it changes abruptly
     :returns: a dictionary magnitude -> modified rate; the magnitudes are a
               subset of the original ones
 
@@ -56,6 +64,14 @@ def round_mags(mags_rates, step):
     >>> [(mag, round(rate, 4)) for mag, rate in dic.items()]
     [(5.15, 0.236), (5.35, 0.05)]
     """
+    if counts is not None:
+        n = numpy.array(counts, float)
+        ratios = numpy.maximum(n[1:], n[:-1]) / numpy.minimum(n[1:], n[:-1])
+        cuts, = numpy.where(ratios > MAX_COUNT_RATIO)
+        out = {}
+        for start, stop in zip([0, *cuts + 1], [*cuts + 1, len(n)]):
+            out.update(round_mags(mags_rates[start:stop], step))
+        return out
     mags, rates = numpy.array(mags_rates, float).T
     # NB: 1E-6 is needed since (5.35 - 5.05) / .3 can be smaller than 1
     idxs = numpy.floor((mags - mags[0]) / step + 1E-6)
@@ -92,6 +108,22 @@ def set_mag_rates(srcs, step):
             src.mag_rates = dic
 
 
+def _replace_mfd(src, mags_rates):
+    # returns a copy of the source without the values cached by count_ruptures
+    new = copy.copy(src)
+    new.mfd = ArbitraryMFD(*map(list, zip(*mags_rates)))
+    new._num_ruptures = 0  # recomputed
+    for name in ('_nr', '_ncols', '_rupture_count', '_rupture_rates'):
+        vars(new).pop(name, None)
+    return new
+
+
+def _count_by_mag(src):
+    # number of ruptures for each magnitude of a fault source
+    src.count_ruptures()
+    return src._nr if src.code in b'SC' else list(src._rupture_count.values())
+
+
 def round_faults(srcs, step, min_mag=0):
     """
     Reduce the magnitudes of the simple, complex and kite fault sources, see
@@ -112,13 +144,12 @@ def round_faults(srcs, step, min_mag=0):
             pairs = [(mag, rate) for mag, rate in
                      src.mfd.get_annual_occurrence_rates()
                      if rate > 0 and mag >= min_mag]
-            dic = round_mags(pairs, step) if pairs else {}
-            if len(dic) < len(pairs):
-                src = copy.copy(src)
-                src.mfd = ArbitraryMFD(list(dic), list(dic.values()))
-                src._num_ruptures = 0  # recomputed
-                for name in ('_nr', '_ncols', '_rupture_count',
-                             '_rupture_rates'):  # cached by count_ruptures
-                    vars(src).pop(name, None)
+            if len(pairs) > 1:
+                counts = _count_by_mag(_replace_mfd(src, pairs))
+                # NB: in a kite fault close magnitudes can be counted together
+                if len(counts) == len(pairs) and min(counts) > 0:
+                    dic = round_mags(pairs, step, counts)
+                    if len(dic) < len(pairs):
+                        src = _replace_mfd(src, list(dic.items()))
         out.append(src)
     return out
