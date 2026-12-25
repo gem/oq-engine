@@ -775,6 +775,54 @@ class ClassicalTestCase(CalculatorTestCase):
         self.assertEqual(len(calib), 8)
         self.assertNotIn('source_info', self.calc.datastore)
 
+    def test_calibration_levels(self):
+        # the levels are calibrated only if neither ps_grid_levels nor
+        # pointsource_distance are set
+        def calib(**kw):
+            self.run_calc(case_43.__file__, 'job.ini',
+                          calculation_mode='preclassical',
+                          calibration_only='true', concurrent_tasks='4', **kw)
+            df = self.calc.datastore.read_df('calibration')
+            return self.calc.datastore['oqparam'], df
+        oq, df = calib()
+        self.assertEqual(set(df.ps_grid_levels), {0, 2})
+        # the chosen levels are stored and passed to the ContextMakers
+        for cmaker in self.calc.cmakers.to_array():
+            self.assertEqual(cmaker.ps_grid_levels, oq.ps_grid_levels)
+        # for the same spacing and distance the levels reduce the contexts,
+        # so without the cost of the splitting the weight is smaller
+        with mock.patch.object(autogrid, 'SPLIT_COST', 0):
+            _, free = calib()
+        key = ['ps_grid_spacing', 'pointsource_distance', 'ps_grid_levels']
+        free = free.set_index(key).weight
+        for psgs in set(df.ps_grid_spacing):
+            self.assertLess(free[psgs, 50., 2], free[psgs, 50., 0])
+        # SPLIT_COST affects only the candidates with levels
+        full = df.set_index(key).weight
+        for k in full.index.intersection(free.index):
+            if k[2]:
+                self.assertGreater(full[k], free[k])
+            else:
+                self.assertAlmostEqual(full[k], free[k])
+
+        # keeping the levels of the user
+        for levels in (0, 1):
+            oq, df = calib(ps_grid_levels=str(levels))
+            self.assertEqual(oq.ps_grid_levels, levels)
+            self.assertEqual(set(df.ps_grid_levels), {levels})
+            self.assertEqual(set(df.pointsource_distance),
+                             set(autogrid.PS_DISTANCES))
+
+    def test_split_cost(self):
+        # the split cells grow with the number of sites, up to all the cells
+        src = mock.Mock(code=b'p', pdata={'array': numpy.zeros(10)})
+        cmaker = mock.Mock(split_cost=2., site_fraction=1.)
+        # there are at most 4 + 10 cells in two levels
+        aac(autogrid._split_cost([src], cmaker, 2, 5), 10.)
+        aac(autogrid._split_cost([src], cmaker, 2, 50), 28.)
+        cmaker.site_fraction = .1
+        aac(autogrid._split_cost([src], cmaker, 2, 5), 2.8)
+
     def test_magnitude_rounding(self):
         # case_43 has 82 sites and an area source; there are only 4 magnitudes
         # with the original width_of_mfd_bin

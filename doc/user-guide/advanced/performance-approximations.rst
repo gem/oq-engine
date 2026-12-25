@@ -154,13 +154,19 @@ The calibration works as follows (in engine v3.27, it may change in the future):
 - The reference uses a ``pointsource_distance`` of 100 km to limit the cost
   for models with large maximum distances.
 - With automatic spacing, the engine tries 45, 30 and 15 km in that order.
-  At each spacing it tests point-source distances of 0, 25, 50 and 75 km.
+  At each spacing it tests point-source distances of 0, 25 and 50 km with a
+  single grid and of 50 and 75 km with ``ps_grid_levels=2``, i.e. with finer
+  grids for the sites close to the sources. If ``ps_grid_levels`` is set in the
+  job file, or if only the distance is calibrated, the distances are 0, 25, 50
+  and 75 km and the levels are not changed.
   A spacing or distance specified in the job file stays fixed.
 - The engine divides the absolute difference in each hazard map value by
   ``0.002 + 0.02 * |reference|``, with accelerations in g. It stops at the
   first spacing where the 99th percentile of this normalized error
   (``p99_norm``) is at most 1 for at least one distance.
-- At that spacing the engine chooses the cheapest qualifying distance.
+- At that spacing the engine chooses the cheapest qualifying candidate. The
+  cost with ``ps_grid_levels=2`` includes the splitting of the grid cells,
+  which is relevant only with few sites per cell.
   A cheaper distance with ``1 < p99_norm <= 1.1`` also qualifies if the
   fraction of map values outside tolerance exceeds 1% by at most one
   estimated standard error. The estimate groups values by site because

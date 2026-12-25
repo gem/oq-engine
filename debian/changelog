@@ -9,7 +9,9 @@
     sigma_mu interpolation in KuehnEtAl2020, no hanging wall terms for
     vertical faults, faster conversion of the horizontal component)
   * Added an experimental parameter `ps_grid_levels` to use finer grids for
-    the sites close to the gridded point sources
+    the sites close to the gridded point sources; it is calibrated by
+    `ps_grid_spacing=auto`, unless it is set by the user
+  * Made ~2x faster the generation of the contexts with `ps_grid_levels`
 
   [Christopher Brooks]
   * Added closest-rupture-point ray origin as an alternative to the

@@ -34,6 +34,12 @@ outside the tolerance can be chosen within the sampling uncertainty.
 The hazard map values depending on ruptures within a grid diagonal
 from the maximum distance are ignored,
 since there the error depends on the arbitrary cutoff.
+
+With ``ps_grid_spacing = auto`` the candidates are tried also with
+ps_grid_levels = 2, unless the user sets ps_grid_levels or
+pointsource_distance. The levels reduce
+the contexts, but splitting the cells has a cost which is relevant when
+there are few sites per cell (see _split_cost).
 """
 import copy
 import logging
@@ -47,20 +53,26 @@ from openquake.hazardlib.hazard_maps import compute_hmaps
 from openquake.hazardlib.calc.mean_rates import to_probs
 from openquake.hazardlib.source.point import grid_point_sources
 from openquake.hazardlib.calc.filters import split_source
-from openquake.hazardlib.source_weight import PAIR_COST
+from openquake.hazardlib.source_weight import PAIR_COST, num_eff_gsims
 from openquake.hazardlib.geo.mesh import Mesh
 from openquake.hazardlib.site import SiteCollection
 
 Candidate = namedtuple(
     'Candidate',
-    'ps_grid_spacing pointsource_distance weight mean_err p99_err p99_norm')
+    'ps_grid_spacing pointsource_distance ps_grid_levels weight '
+    'mean_err p99_err p99_norm')
 
 GRID_SPACINGS = [15., 30., 45.]  # candidate values in km
 PS_DISTANCES = [0., 25., 50., 75.]  # candidate values in km
-# reference (ps_grid_spacing, pointsource_distance): no gridding and
-# pointsource_distance = 100 km; using 1000 km would be exact but too
+# candidate pairs (pointsource_distance, ps_grid_levels) if both are to be
+# calibrated. NB: a large distance is expensive with a single grid, while it
+# costs ~3 times less with the levels, so 75 km is tried only with the levels:
+# in this way the calibration is not slower than with PS_DISTANCES only
+DISTANCES_LEVELS = [(0., 0), (25., 0), (50., 0), (50., 2), (75., 2)]
+# reference (ps_grid_spacing, pointsource_distance, ps_grid_levels): no
+# gridding and pointsource_distance = 100 km; using 1000 km would be exact but too
 # expensive with large maximum distances (e.g. in AUS)
-REFERENCE = (0., 100.)
+REFERENCE = (0., 100., 0)
 # the errors on the hazard maps are close when |h - r| <= ATOL + RTOL * |r|,
 # as in numpy.testing.assert_allclose(h, r, rtol=RTOL, atol=ATOL)
 ATOL = .002  # absolute tolerance on the hazard maps (in g)
@@ -69,6 +81,10 @@ RTOL = .02  # relative tolerance on the hazard maps
 # the largest errors are at 0.2 s in SAM and at 1.0 s in Tonga
 PERIODS = [.2, 1.]
 LEVEL_STEP = 2  # use one hazard level every LEVEL_STEP in the calibration
+# cost of building the contexts for a cell obtained by splitting a gridded
+# source (~2 ms), in units of the cost of a context for a single GMPE and a
+# single IMT (~.26 us); it was measured in ALS
+SPLIT_COST = 8000
 MAX_PAIRS = 10_000_000  # target pairs per calibration source batch
 # minimum weight of a calibration subtask (see _grid_and_weight), a fraction
 # of a second (in AUS a subtask processes about 4E5 weight units per second);
@@ -99,8 +115,9 @@ DIAGONAL = numpy.sqrt(2) * max(GRID_SPACINGS)
 
 def calibration(srcs, sites, cmaker, keys, factor, monitor):
     """
-    :param keys: pairs (ps_grid_spacing, pointsource_distance) with the
-                 same spacing, sorted by distance
+    :param keys: triples (ps_grid_spacing, pointsource_distance,
+                 ps_grid_levels) with the same spacing and levels, sorted
+                 by distance
     :param factor: number of point sources in the group divided by the number
                    of sampled ones; it multiplies the rates and the weight
     :returns: a dictionary key -> AccumDict(rates, weight), with
@@ -138,11 +155,45 @@ def _get_rates(cmaker, ctx, nsites):
     return rates
 
 
+# cost of splitting the cells with ps_grid_levels, in units of the sample.
+# With more sites than in the sample the split cells are more, but they
+# cannot be more than all the cells, while the contexts are proportional
+# to the sites: the splitting is negligible if there are many sites per cell
+def _split_cost(srcs, cmaker, levels, nsplit):
+    ncells = sum(min(4 ** level, len(src.pdata['array']))
+                 for src in srcs if src.code == b'p'
+                 for level in range(1, levels + 1))
+    return cmaker.split_cost * min(nsplit, ncells * cmaker.site_fraction)
+
+
+# Build the contexts of one batch with ps_grid_levels > 0
+def _calibrate_levels(srcs, sites, cmaker, keys):
+    out = {}
+    for key in keys:
+        _psgs, psd, levels = key
+        cm = copy.copy(cmaker)
+        cm.pointsource_distance = psd
+        cm.ps_grid_levels = levels
+        # .ir_mon is entered once per source and once per generated piece
+        # (see contexts.point.genctxs_Pp)
+        before = cm.ir_mon.counts
+        ctx = cm.from_srcs(srcs, sites)  # sets src.nsites
+        nsplit = max(cm.ir_mon.counts - before - 2 * len(srcs), 0)
+        pairs = sum(src.num_ruptures * src.nsites for src in srcs)
+        out[key] = AccumDict(dict(
+            rates=_get_rates(cm, ctx, len(sites)),
+            weight=len(ctx) + pairs / PAIR_COST +
+            _split_cost(srcs, cm, levels, nsplit)))
+    return out
+
+
 # Build and consume the contexts of one bounded batch of point sources;
 # for the reference, also the rates of the ruptures within a DIAGONAL from
 # the maximum distance are returned (as `band`), see _boundary_mask
 def _calibrate_batch(srcs, sites, cmaker, keys):
-    psds = [psd for _psgs, psd in keys]
+    if keys[0][2]:  # with levels
+        return _calibrate_levels(srcs, sites, cmaker, keys)
+    psds = [psd for _psgs, psd, _levels in keys]
     # the contexts for the different distances are built at once, sharing
     # the ruptures, which is much faster
     ctxs = cmaker.from_srcs(srcs, sites, psds)  # sets src.nsites
@@ -233,8 +284,8 @@ def prepare_points(sg, sites, maxdist):
 # gridding) and weight the gridded sources, to balance the calibration
 # subtasks, with weight = number of ruptures * (number of sites within
 # the maximum distance from the location of the source + 1)
-def _grid_and_weight(points, sites, maxdist, psgs):
-    srcs = grid_point_sources(points, psgs)
+def _grid_and_weight(points, sites, maxdist, psgs, levels=0):
+    srcs = grid_point_sources(points, psgs, by_depth=levels > 0)
     mesh = Mesh.from_coords(
         [(src.location.x, src.location.y) for src in srcs], sort=False)
     nsites = sites.count_close(mesh, maxdist)
@@ -266,7 +317,8 @@ def calibrate_group(sg, sites, cmaker, keys, limit, monitor):
     :param sg: a source group
     :param sites: the sample of sites used in the calibration
     :param cmaker: the calibration ContextMaker of the group
-    :param keys: pairs (ps_grid_spacing, pointsource_distance)
+    :param keys: triples (ps_grid_spacing, pointsource_distance,
+                 ps_grid_levels)
     :param limit: maximum weight of the group to use all of its points
     :param monitor: a Monitor instance
     """
@@ -279,12 +331,12 @@ def calibrate_group(sg, sites, cmaker, keys, limit, monitor):
     # weight at least MIN_WEIGHT, so that the subtasks are small also
     # when a few groups contain most of the points
     nblocks = max(cmaker.oq.concurrent_tasks // 2, 1)
-    for psgs in sorted({psgs for psgs, _psd in keys}):
+    for psgs, levels in sorted({(psgs, lev) for psgs, _psd, lev in keys}):
         # the distances for the same spacing are computed in the same
         # subtask, sharing the contexts, so that trying all the distances
-        # costs little more than one
-        ks = sorted(key for key in keys if key[0] == psgs)
-        pairs = _grid_and_weight(points, sites, maxdist, psgs)
+        # costs little more than one (but not with ps_grid_levels)
+        ks = sorted(key for key in keys if (key[0], key[2]) == (psgs, levels))
+        pairs = _grid_and_weight(points, sites, maxdist, psgs, levels)
         maxweight = max(sum(w for _, w in pairs) / nblocks, MIN_WEIGHT)
         for blk in block_splitter(pairs, maxweight, lambda p: p[1]):
             yield (calibration, WeightedSequence(blk), sites, cmaker, ks,
@@ -315,7 +367,7 @@ def _calib_imts(oq):
 # in EUR the Vrancea deep sources, at the 500 km of 'Non-Subduction Deep',
 # halve the hazard of sites in Ukraine with ps_grid_spacing=45; with the
 # maximum distance cut to 300 km the calibration could not see that
-def _calib_cmaker(cmaker, imts):
+def _calib_cmaker(cmaker, imts, site_fraction):
     gsims = list(cmaker.gsims)
     wei = getattr(cmaker, 'wei', None)
     idx = 0 if wei is None or len(wei) != len(gsims) else numpy.argmax(wei)
@@ -326,23 +378,28 @@ def _calib_cmaker(cmaker, imts):
     # by a copy without the children of the other ContextMakers
     new = cmaker.copy(gsims={gsims[idx]: numpy.zeros(1, numpy.uint32)},
                       batch_point_sources=True, monitor=cmaker.monitor.new())
-    return new.restrict(imts, LEVEL_STEP)
+    new = new.restrict(imts, LEVEL_STEP)
+    # used in _split_cost; the cost of splitting does not depend on the GMPEs
+    # and IMTs of the calculation, so it is relevant when they are few
+    new.split_cost = SPLIT_COST / num_eff_gsims(gsims) / len(cmaker.imtls)
+    new.site_fraction = site_fraction
+    return new
 
 
 def calibrate(csm, cmakers, sitecol, oq, h5=None):
     """
-    Determine ps_grid_spacing and pointsource_distance by comparing the
-    hazard maps of the point sources on a sample of sites with the
+    Determine ps_grid_spacing, pointsource_distance and ps_grid_levels by
+    comparing the hazard maps of the point sources on a sample of sites with the
     reference ones. The grid spacings are tried from the largest to the
     smallest, each one with all the distances, stopping at the first
     spacing with a candidate within the tolerance. The cheapest distance
     is chosen allowing for site sampling uncertainty (see _pick_distance).
 
     If ps_grid_spacing is a fixed value, only the pointsource_distance
-    is calibrated, keeping that spacing.
+    is calibrated, keeping that spacing and the levels of the user.
 
-    :returns: (ps_grid_spacing, pointsource_distance) or None if there
-              are no point sources
+    :returns: (ps_grid_spacing, pointsource_distance, ps_grid_levels) or
+              None if there are no point sources
     """
     # NB: with a fixed spacing the candidates are only the distances
     spacings = GRID_SPACINGS if oq.auto_grid else [oq.ps_grid_spacing]
@@ -358,20 +415,25 @@ def calibrate(csm, cmakers, sitecol, oq, h5=None):
         return None
     distances = ([oq.pointsource_distance['default']] if oq.psd_given
                  else PS_DISTANCES)
+    if oq.auto_grid and not oq.levels_given and not oq.psd_given:
+        pairs = DISTANCES_LEVELS
+    else:  # keep the levels of the user (0 by default)
+        pairs = [(psd, oq.ps_grid_levels) for psd in distances]
     imts = _calib_imts(oq)
-    cmakers = {grp_id: _calib_cmaker(cmakers[grp_id], imts)
-               for grp_id in sgs}
     # a complete SiteCollection, so that the tasks receive only the sample
     sites = SiteCollection.from_(sitecol.reduce(NSITES).array)
     sites.make_complete()
-    return select_candidate(sgs, cmakers, sites, oq, spacings, distances, h5,
-                            len(sites) / len(sitecol))
+    site_fraction = len(sites) / len(sitecol)
+    cmakers = {grp_id: _calib_cmaker(cmakers[grp_id], imts, site_fraction)
+               for grp_id in sgs}
+    return select_candidate(sgs, cmakers, sites, oq, spacings, pairs, h5,
+                            site_fraction)
 
 
 def run_calibration(keys, sgs, sites, cmakers, h5):
     """
     Run the calibration for the given keys (ps_grid_spacing,
-    pointsource_distance), with a task per source group generating the
+    pointsource_distance, ps_grid_levels), with a task per source group generating the
     calibration subtasks (see calibrate_group).
 
     :returns: a dictionary key -> AccumDict(rates, weight)
@@ -386,31 +448,33 @@ def run_calibration(keys, sgs, sites, cmakers, h5):
     return parallel.Starmap(calibrate_group, args, h5=h5).reduce()
 
 
-def select_candidate(sgs, cmakers, sites, oq, spacings, distances, h5,
+def select_candidate(sgs, cmakers, sites, oq, spacings, pairs, h5,
                      site_fraction=1.):
     """
     Compare the candidates on the prepared sample of sites and return the
     best parameters; the candidates are stored in the datastore as
     `calibration`, if h5 is given.
 
+    :param pairs: the candidates (pointsource_distance, ps_grid_levels)
     :param site_fraction: fraction of calculation sites in the sample
-    :returns: a pair (ps_grid_spacing, pointsource_distance) or None if
-              there are no point sources close to the sample of sites
+    :returns: a triple (ps_grid_spacing, pointsource_distance,
+              ps_grid_levels) or None if there are no point sources close
+              to the sample of sites
     """
     imtls = next(iter(cmakers.values())).imtls
     logging.info('Calibrating ps_grid_spacing among %s and '
-                 'pointsource_distance among %s on %d sites with one GMPE '
-                 'per group', spacings, distances, len(sites))
+                 '(pointsource_distance, ps_grid_levels) among %s on %d sites '
+                 'with one GMPE per group', spacings, pairs, len(sites))
     # NB: the reference has no gridding also with a fixed spacing, since
     # the errors due to the gridding and to the pointsource_distance can
     # compensate (in SAM the error with respect to a gridded reference is
     # larger than the total error); the spacings are tried from the largest
     # (the cheapest) to the smallest, stopping at the first spacing with a
-    # candidate within the tolerance
+    # candidate within the tolerance; the levels are tried for each spacing
     rows = []
     for i, psgs in enumerate(sorted(spacings, reverse=True)):
         # the reference is computed in the first round
-        keys = [(psgs, psd) for psd in distances] + [REFERENCE] * (i == 0)
+        keys = [(psgs, *pair) for pair in pairs] + [REFERENCE] * (i == 0)
         results = run_calibration(keys, sgs, sites, cmakers, h5)
         if i == 0:
             if REFERENCE not in results:  # no subtasks were generated
@@ -444,11 +508,12 @@ def select_candidate(sgs, cmakers, sites, oq, spacings, distances, h5,
         best = min((row for row in rows if row.p99_norm <= limit),
                    key=lambda row: row.weight)
         logging.warning(
-            'ps_grid_spacing=%s, pointsource_distance=%s: p99_err = %.4f g '
-            '> ATOL + RTOL * |reference| (p99_norm=%.2f)',
+            'ps_grid_spacing=%s, pointsource_distance=%s, ps_grid_levels=%s: '
+            'p99_err = %.4f g > ATOL + RTOL * |reference| (p99_norm=%.2f)',
             best.ps_grid_spacing, best.pointsource_distance,
+            best.ps_grid_levels,
             best.p99_err, best.p99_norm)
-    return best.ps_grid_spacing, best.pointsource_distance
+    return best[:3]
 
 
 # Estimate the standard error of the fraction outside the tolerance.
@@ -472,12 +537,12 @@ def _exceedance_stats(norm, site_fraction):
 # log the candidates, with the errors in g (the normalized p99 is the
 # one used to choose the candidate)
 def _log_rows(rows, nsites):
-    lines = ['%5.0f %5.0f %11.0f %10.4f %9.4f %9.4f' % (
+    lines = ['%5.0f %5.0f %6d %11.0f %10.4f %9.4f %9.4f' % (
         row.ps_grid_spacing, row.pointsource_distance,
-        row.weight, row.mean_err, row.p99_err, row.p99_norm)
+        row.ps_grid_levels, row.weight, row.mean_err, row.p99_err, row.p99_norm)
         for row in rows]
     logging.info('Calibration on %d sites (errors on the hazard maps, in g)'
-                 '\n psgs   psd      weight   mean_err    p99_err  '
+                 '\n psgs   psd levels      weight   mean_err    p99_err  '
                  'p99_norm\n%s', nsites, '\n'.join(lines))
 
 
