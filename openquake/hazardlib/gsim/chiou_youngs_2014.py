@@ -325,7 +325,8 @@ def get_hanging_wall_term(C, ctx):
     Returns the hanging wall term
     """
     fhw = np.zeros(ctx.rrup.shape)
-    idx = ctx.rx >= 0.0
+    # the term is zero for vertical faults
+    idx = (ctx.rx >= 0.0) & (ctx.dip != 90.)
     if np.any(idx):
         fdist = 1.0 - (np.sqrt(ctx.rjb[idx] ** 2. + ctx.ztor[idx] ** 2.) /
                        (ctx.rrup[idx] + 1.0))

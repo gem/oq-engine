@@ -247,10 +247,10 @@ def apply_in_place(mean_sig, steps):
     me, si = mean_sig
     for kind, conv_median, conv_sigma, ratio_sigma in steps:
         if kind == 'forward':
-            me[:] = np.log(np.exp(me) / conv_median)
+            me -= np.log(conv_median)
             si[:] = ((si ** 2 - conv_sigma ** 2) / ratio_sigma ** 2) ** 0.5
         else:  # 'reverse'
-            me[:] = np.log(np.exp(me) * conv_median)
+            me += np.log(conv_median)
             si[:] = (si ** 2 * ratio_sigma ** 2 + conv_sigma ** 2) ** 0.5
 
 

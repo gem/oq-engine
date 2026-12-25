@@ -5,6 +5,9 @@
     cache of tables of PoEs which was using up to 200 MB per core
   * Computed the mean and standard deviations up to 2 times faster in large
     calculations, by passing to the GMPEs contexts with contiguous fields
+  * Reduced by ~20% the time spent in the GMPEs in the ALS model (faster
+    sigma_mu interpolation in KuehnEtAl2020, no hanging wall terms for
+    vertical faults, faster conversion of the horizontal component)
   * Added an experimental parameter `ps_grid_levels` to use finer grids for
     the sites close to the gridded point sources
 

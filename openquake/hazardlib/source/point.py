@@ -120,6 +120,8 @@ def calc_average(pointsources):
     # the average of points on the antimeridian can exceed 180 in
     # absolute value by a few ulps, see test_antimeridian
     acc['lon'] = numpy.clip(acc['lon'], -180., 180.)
+    # remove the numerical noise, so that the vertical faults are recognized
+    acc['dip'] = round(acc['dip'], 9)
     return acc
 
 
