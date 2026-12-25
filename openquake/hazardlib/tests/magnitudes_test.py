@@ -23,12 +23,15 @@ from openquake.baselib.general import DictArray
 from openquake.hazardlib import valid
 from openquake.hazardlib.contexts import ContextMaker
 from openquake.hazardlib.contexts import magnitudes
-from openquake.hazardlib.geo import Point
+from openquake.hazardlib.calc.filters import split_source
+from openquake.hazardlib.geo import Line, Point
 from openquake.hazardlib.geo.nodalplane import NodalPlane
 from openquake.hazardlib.mfd import TruncatedGRMFD
 from openquake.hazardlib.pmf import PMF
 from openquake.hazardlib.scalerel import WC1994
 from openquake.hazardlib.site import Site, SiteCollection
+from openquake.hazardlib.source.complex_fault import ComplexFaultSource
+from openquake.hazardlib.source.simple_fault import SimpleFaultSource
 from openquake.hazardlib.source.point import (
     PointSource, grid_point_sources)
 from openquake.hazardlib.tom import NegativeBinomialTOM, PoissonTOM
@@ -46,6 +49,19 @@ def make_points(max_mag):
         src.grp_id = 0
         points.append(src)
     return points
+
+
+def make_faults(max_mag):
+    mfd = TruncatedGRMFD(5., max_mag, .1, 3., 1.)
+    simple = SimpleFaultSource(
+        'S', '', 'Stable Shallow Crust', mfd, 3., WC1994(), 1.5,
+        PoissonTOM(1.), 0., 15., Line([Point(0., 0.), Point(.6, .5)]), 45., 0.)
+    edges = [Line([Point(0., 0., 5.), Point(.6, .5, 5.)]),
+             Line([Point(.1, -.1, 20.), Point(.7, .4, 20.)])]
+    complex_ = ComplexFaultSource(
+        'C', '', 'Stable Shallow Crust', mfd, 3., WC1994(), 1.5,
+        PoissonTOM(1.), edges, 90.)
+    return [simple, complex_]
 
 
 class RoundMagsTestCase(unittest.TestCase):
@@ -116,3 +132,39 @@ class RoundMagsTestCase(unittest.TestCase):
         magnitudes.set_mag_rates(srcs, .3)
         self.assertEqual([hasattr(src, 'mag_rates') for src in srcs],
                          [False, False, True, True])
+
+    def test_faults(self):
+        for src in make_faults(7.):
+            nrup = src.num_ruptures
+            pairs = src.get_annual_occurrence_rates()
+            exact, n_exact = self.get_rates(split_source(src))
+            [new] = magnitudes.round_faults([src], .3)
+            # the original source is not modified
+            self.assertEqual(src.get_annual_occurrence_rates(), pairs)
+            self.assertEqual(src.num_ruptures, nrup)
+            # the ruptures are counted again
+            self.assertEqual(new.num_ruptures, len(list(new.iter_ruptures())))
+            self.assertEqual(new.num_ruptures, sum(
+                s.num_ruptures for s in split_source(new)))
+            self.assertLess(new.num_ruptures, nrup / 2)
+            rates, n = self.get_rates(split_source(new))
+            self.assertLess(n, n_exact / 2)
+            ok = exact > 1E-6
+            err = numpy.abs(rates[ok] / exact[ok] - 1)
+            self.assertLess(numpy.median(err), .015)
+            self.assertLess(numpy.percentile(err, 95), .05)
+            # the width is at most MAX_FAULT_STEP
+            [new5] = magnitudes.round_faults([src], .5)
+            self.assertEqual(new5.get_annual_occurrence_rates(),
+                             new.get_annual_occurrence_rates())
+            # the small magnitudes are discarded before the rounding
+            [new6] = magnitudes.round_faults([src], .3, min_mag=6.)
+            self.assertGreaterEqual(new6.get_mags()[0], 6.)
+
+    def test_ignored_faults(self):
+        # modified by the uncertainties, non-Poissonian, few magnitudes, points
+        srcs = make_faults(7.) + make_faults(5.1)[:1] + make_points(7.)[:1]
+        srcs[0].bysrc_unc = True
+        srcs[1].temporal_occurrence_model = NegativeBinomialTOM(1., 1., 1.)
+        for src, new in zip(srcs, magnitudes.round_faults(srcs, .3)):
+            self.assertIs(src, new)

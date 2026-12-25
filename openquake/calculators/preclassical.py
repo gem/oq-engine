@@ -26,7 +26,7 @@ from openquake.hazardlib import pmf, geo, valid, source_weight
 from openquake.baselib.general import AccumDict, groupby
 from openquake.hazardlib.cmakers import get_cmakers, read_unc_ts_sets
 from openquake.hazardlib.contexts.point import PSD_EXACT, count_psdist
-from openquake.hazardlib.contexts.magnitudes import set_mag_rates
+from openquake.hazardlib.contexts.magnitudes import round_faults, set_mag_rates
 from openquake.hazardlib.source.point import grid_point_sources
 from openquake.hazardlib.source.base import get_code2cls
 from openquake.hazardlib.source_group import (
@@ -298,6 +298,15 @@ def preclassical(sources, sf, cmaker, secparams, num_tasks, monitor=None):
                 src.count_nogrid = True
     else:
         srcs = sources
+    oq = cmaker.oq
+    N = len(sf.sitecol) if sf.sitecol else 0
+    if (cmaker.split_sources and cmaker.magnitude_rounding and
+            N > oq.max_sites_disagg and 'event_based' not in
+            oq.calculation_mode):
+        # NB: this changes the ruptures, so it is done only in classical
+        srcs = round_faults(
+            srcs, cmaker.magnitude_rounding,
+            getdefault(oq.minimum_magnitude, srcs[0].tectonic_region_type))
     if cmaker.split_sources:
         srcs = _split_big_faults(srcs)
 

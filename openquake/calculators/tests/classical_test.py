@@ -848,6 +848,28 @@ class ClassicalTestCase(CalculatorTestCase):
         self.assertLess(nctxs[1], nctxs[0] * .6)
         aac(hmaps[1], hmaps[0], rtol=.02, atol=.002)
 
+    def test_magnitude_rounding_fault(self):
+        # simple fault with few sites; the magnitudes are rounded only if
+        # the sites are more than max_sites_disagg
+        def run(rounding, max_sites):
+            self.run_calc(case_04.__file__, 'job.ini',
+                          sites='-5.34 36.13, -5.1 36.3, -5.7 36.1',
+                          max_sites_disagg=max_sites, hazard_maps='true',
+                          magnitude_rounding=rounding)
+            nrup = self.calc.datastore['source_info']['num_ruptures'].sum()
+            return nrup, self.calc.datastore['hcurves-stats'][:]
+        nrup, exact = run('0', '1')
+        few, curves = run('.3', '1')
+        self.assertLess(few, nrup * .5)
+        ok = exact > 1E-3
+        aac(curves[ok], exact[ok], rtol=.05)
+        # the width is limited, see MAX_FAULT_STEP
+        self.assertEqual(run('.5', '1')[0], few)
+        # with few sites there is no rounding
+        same, curves = run('.3', '10')
+        self.assertEqual(same, nrup)
+        aac(curves, exact)
+
     # NB: calibrate_group must run in the current process, since the mock of
     # random_filter does not see the calls performed in the workers
     @mock.patch.dict('os.environ', {'OQ_DISTRIBUTE': 'no'})

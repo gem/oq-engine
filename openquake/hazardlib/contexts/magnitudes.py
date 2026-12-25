@@ -16,7 +16,7 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with OpenQuake.  If not, see <http://www.gnu.org/licenses/>.
 """
-Round the magnitudes of the point sources, to reduce the contexts.
+Round the magnitudes of the point and fault sources, to reduce the contexts.
 
 The hazard is a sum over the magnitudes of a source and it is a smooth
 function of the magnitude, so the magnitudes in an interval (say 6.05, 6.15,
@@ -25,11 +25,20 @@ Since the small magnitudes are the most frequent and the least dangerous,
 moving the rates without changing them would overestimate the hazard: that is
 why they are multiplied by 10 ** (RATE_SLOPE * (mag - central_mag)).
 """
+import copy
 import numpy
+from openquake.hazardlib.mfd.arbitrary_mfd import ArbitraryMFD
 
 # determined empirically on two models (SAM and EUR) with truncated
 # Gutenberg-Richter MFDs with b-value around 1
 RATE_SLOPE = .6
+
+# maximum width of the magnitude intervals for the faults: the hazard near a
+# fault is dominated by a single source and the rounding changes the size and
+# the positions of its ruptures. On the demos with a simple and a complex fault
+# the errors (p99_norm, see autogrid) are .97 and .37 with a width of .3 and
+# 2.5 and 1.4 with a width of .5; there too RATE_SLOPE=.6 is a good value
+MAX_FAULT_STEP = .3
 
 
 def round_mags(mags_rates, step):
@@ -81,3 +90,35 @@ def set_mag_rates(srcs, step):
         dic = round_mags(pairs, step)
         if len(dic) < len(pairs):
             src.mag_rates = dic
+
+
+def round_faults(srcs, step, min_mag=0):
+    """
+    Reduce the magnitudes of the simple, complex and kite fault sources, see
+    round_mags. It must be called before the splitting of the sources.
+
+    :param srcs: a list of sources
+    :param step: width of the magnitude intervals, at most MAX_FAULT_STEP
+    :param min_mag: the smaller magnitudes are discarded before the rounding
+    :returns: a list with the same length; the modified sources are copies
+    """
+    step = min(step, MAX_FAULT_STEP)
+    out = []
+    for src in srcs:
+        # NB: the characteristic faults have a fixed geometry and usually a
+        # single magnitude; see set_mag_rates for the other excluded sources
+        if (src.code in b'SCK' and not src.bysrc_unc and
+                not hasattr(src.temporal_occurrence_model, 'get_pmf')):
+            pairs = [(mag, rate) for mag, rate in
+                     src.mfd.get_annual_occurrence_rates()
+                     if rate > 0 and mag >= min_mag]
+            dic = round_mags(pairs, step) if pairs else {}
+            if len(dic) < len(pairs):
+                src = copy.copy(src)
+                src.mfd = ArbitraryMFD(list(dic), list(dic.values()))
+                src._num_ruptures = 0  # recomputed
+                for name in ('_nr', '_ncols', '_rupture_count',
+                             '_rupture_rates'):  # cached by count_ruptures
+                    vars(src).pop(name, None)
+        out.append(src)
+    return out

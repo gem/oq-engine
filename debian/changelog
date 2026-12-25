@@ -1,4 +1,6 @@
   [Michele Simionato]
+  * Added an experimental parameter `magnitude_rounding` to reduce the
+    magnitudes of the point sources and of the simple, complex and kite faults
   * Computed the PoEs 3-5 times faster for the GMPEs with a variable sigma and
     in a single pass for NSHMP2014 and for the sigma mixture models; there is
     a single kernel for all the GMPEs, using a table of 20 KB, instead of the
