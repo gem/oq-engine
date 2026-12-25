@@ -475,10 +475,7 @@ class EventBasedRiskCalculator(event_based.EventBasedCalculator):
         else:
             self.parent_events = None
         super().pre_execute()
-        parentdir = (os.path.dirname(self.datastore.ppath)
-                     if self.datastore.ppath else None)
         oq.hdf5path = self.datastore.filename
-        oq.parentdir = parentdir
         if 'events' in self.datastore:
             logging.info(
                 'There are {:_d} ruptures and {:_d} events'.format(
