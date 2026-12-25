@@ -784,9 +784,9 @@ ps_grid_levels:
   *pointsource_distance* from a gridded source use a grid with half of the
   spacing, with half of the pointsource_distance, and so on for N times; only
   the sites close to the smallest cells use all the ruptures. Moreover,
-  sources with different depths are not collapsed together and all the nodal
-  planes are used for the large ruptures. It is not considered in the
-  calibration of the *ps_grid_spacing*.
+  sources with different depths are not collapsed together and the large
+  ruptures at the far sites use the average distance over the strikes.
+  It is not considered in the calibration of the *ps_grid_spacing*.
   Example: *ps_grid_levels = 2*.
   Default: 0, meaning a single grid
 

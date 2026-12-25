@@ -33,7 +33,8 @@ from openquake.hazardlib.tom import PoissonTOM
 from openquake.hazardlib.contexts import ContextMaker
 from openquake.hazardlib.contexts.maker import concat
 from openquake.hazardlib.contexts.collapse import collapse_ctx
-from openquake.hazardlib.contexts.point import count_psdist, estimate_nctxs
+from openquake.hazardlib.contexts.point import (
+    count_levels, count_psdist, estimate_nctxs)
 from openquake.hazardlib import valid
 from openquake.hazardlib.geo.surface import SimpleFaultSurface as SFS
 from openquake.hazardlib.source.multi_fault import save_and_split
@@ -885,9 +886,9 @@ class PsGridLevelsTestCase(unittest.TestCase):
                      ps_grid_levels=levels,
                      pointsource_distance={'default': psd}))
             ctx = cmaker.from_srcs(srcs, sites)
-            return cmaker.get_rmap(ctx).array[:, :, 0], ctx
+            return cmaker.get_rmap(ctx).array[:, :, 0], ctx, cmaker
 
-        exact, ctx = calc(points, 1000., 0)
+        exact, ctx, _ = calc(points, 1000., 0)
         tot = ctx.occurrence_rate.sum()
         srcs = grid_point_sources(points, 40., by_depth=True)
         for src in srcs:
@@ -896,12 +897,18 @@ class PsGridLevelsTestCase(unittest.TestCase):
             self.assertEqual(len(deps), 1)
         n, err = [], []
         for levels in (0, 1, 2):
-            rates, ctx = calc(srcs, 80., levels)
+            rates, ctx, cmaker = calc(srcs, 80., levels)
             n.append(len(ctx))
             # all the (rupture, site) pairs are still there
             aac(ctx.occurrence_rate.sum(), tot, rtol=1E-6)
             ok = exact > 1E-4  # return periods below 10,000 years
             err.append(numpy.abs(rates[ok] / exact[ok] - 1).max())
+            if levels:
+                # check the estimate used to weight the sources
+                est = sum(count_levels(src, sites, cmaker)
+                          for src in srcs if src.code == b'p')
+                self.assertLess(abs(est / len(ctx) - 1), .4)
+
         # there are less contexts and the precision is nearly the same
         self.assertLess(n[1], n[0] / 1.2)
         self.assertLess(n[2], n[1])
