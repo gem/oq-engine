@@ -89,7 +89,7 @@ def damage_from_gmfs(df, assetcol, oq, rlzs, monitor):
         if len(gmf_df) == 0:
             continue
         eids = gmf_df.eid.to_numpy()
-        if not oq.float_dmg_dist:
+        if oq.discrete_damage_distribution:
             rng = scientific.MultiEventRNG(
                 oq.master_seed, numpy.unique(eids))
         else:
@@ -179,7 +179,6 @@ class DamageCalculator(EventBasedRiskCalculator):
                 'The exposure contains %d non-integer asset numbers: '
                 'you cannot use dicrete_damage_distribution=true' % num_floats)
         oq.R = self.R  # 1 if collect_rlzs
-        oq.float_dmg_dist = not oq.discrete_damage_distribution
         if oq.investigation_time:  # event based
             self.builder = get_loss_builder(self.datastore, oq)  # check
         self.dmgcsq = zero_dmgcsq(
