@@ -3,6 +3,10 @@
   * Prevent event ID collisions when merging sparse HDF5 GMFs.
   * Correct GC2 distances for reversed bent fault traces.
 
+  [Mikhail Nezhinsky]
+  * Fixed the PGA and PGV standard deviation coefficients of
+    ShahjoueiPezeshk2016, which were swapped
+
   [Mayar Ariss]
   * Fixed the average connectivity losses of event based calculations
     with full enumeration, which were inf or NaN.
