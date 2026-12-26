@@ -1,3 +1,4 @@
+  [Michele Simionato]
   * Fixed the impact jobs producing country reports, which were marked as
     complete before their outputs were available.
   * Prevent event ID collisions when merging sparse HDF5 GMFs.
