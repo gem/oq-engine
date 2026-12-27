@@ -902,8 +902,8 @@ class ClassicalCalculator(base.HazardCalculator):
                 self.datastore, self.csm, self.sitecol,
                 self.cmdict['Default'])
 
-        # [0] contexts after collapsing, [1] removed by collapse_precision,
-        # [2] contexts before collapse_precision for the gridding baseline,
+        # [0] computed contexts, [1] not used, always zero,
+        # [2] contexts of the gridded point sources,
         # [3] contexts saved by the variant sources optimization,
         # [4] estimated contexts of the gridded sources without gridding
         self.cfactor = numpy.zeros(5)
@@ -1009,18 +1009,17 @@ class ClassicalCalculator(base.HazardCalculator):
 
     def store_grid(self):
         """
-        Store in the nctxs dataset the contexts after collapse_precision
-        in the 'collapsed' field, the contexts of the gridded point sources
-        before collapse_precision in the 'gridded' field and the contexts
-        without the variant sources optimization in the 'separate' field,
-        see contexts.py. The 'exact' field is set to the estimated contexts
-        of the gridded point sources without gridding, if any (see
-        contexts._count_nogrid); otherwise, if collapse_precision or
+        Store in the nctxs dataset the computed contexts in the 'collapsed'
+        field, the contexts of the gridded point sources in the 'gridded'
+        field and the contexts without the variant sources optimization in
+        the 'separate' field, see contexts.py. The 'exact' field is set to
+        the estimated contexts of the gridded point sources without
+        gridding, if any (see contexts._count_nogrid); otherwise, if
         ps_grid_spacing is set and there is no estimate in the 'exact'
-        field, it is set to the contexts before collapse_precision,
-        counted for all source types.
+        field, it is set to the computed contexts, counted for all source
+        types.
         """
-        after, removed, gridded, saved, nogrid = self.cfactor
+        tot, _, gridded, saved, nogrid = self.cfactor
         est = numpy.zeros(1, preclassical.CTX_EST)
         if 'nctxs' in self.datastore:
             # NB: the dataset can lack some fields, if it was stored by
@@ -1029,65 +1028,47 @@ class ClassicalCalculator(base.HazardCalculator):
             for name in old.dtype.names:
                 est[name] = old[name]
         est['gridded'] = int(gridded)
-        est['collapsed'] = int(after)
-        est['separate'] = int(after + saved)
+        est['collapsed'] = int(tot)
+        est['separate'] = int(tot + saved)
         oq = self.oqparam
         if nogrid:
             est['exact'] = int(nogrid)
-        elif ((oq.collapse_precision or oq.ps_grid_spacing)
-                and est['exact'][0] == 0):
-            est['exact'] = int(after + removed)
+        elif oq.ps_grid_spacing and est['exact'][0] == 0:
+            est['exact'] = int(tot)
         self.datastore['nctxs'] = est
 
     def log_cfactor(self):
         """
         Log the overall context reduction, including point-source gridding
         and the reduction due to the pointsource_distance approximation.
-        Warn when collapse_precision removes fewer than 10% of contexts.
         Log the reduction due to the variant sources optimization, if any.
         """
-        after, removed, gridded, saved, _nogrid = self.cfactor
-        before = after + removed
-        collapse = before / after  # reduction by collapse_precision
+        tot, _, gridded, saved, _nogrid = self.cfactor
         # NB: the estimates are zero when not computed, see CTX_EST
         psdist, exact, grid = 0, 0, 0
         if 'nctxs' in self.datastore:
             est = self.datastore['nctxs'][0]
             psdist, exact, grid = est['psd100'], est['exact'], est['gridded']
-        estimated = grid > 0  # the gridded sources have been estimated
-        if psdist > 0 and not estimated:
+        if grid > 0:  # the gridded sources have been estimated
+            # Replace only the gridded sources' original context count;
+            # the other sources remain included.
+            factor = (tot + max(float(exact) - gridded, 0.)) / tot
+            msg = 'estimated reduction factor {:.2f} (gridding)'
+        elif psdist > 0:
             # pointsource_distance approximation without gridding, see
             # preclassical.count_psdist: contexts with PSD_EXACT over
             # the others
-            psd = exact / psdist
-            logging.info('cfactor = {:_d}, reduction factor {:.2f} '
-                         '(psdist {:.2f} x collapse {:.2f})'.format(
-                             int(after), psd * collapse, psd, collapse))
-        elif estimated:
-            # Replace only the gridded sources' original context count;
-            # other sources and their precision reduction remain included.
-            factor = (before + max(float(exact) - gridded, 0.)) / before
-            if self.oqparam.collapse_precision:
-                logging.info('cfactor = {:_d}, estimated reduction factor '
-                             '{:.2f} (gridding {:.2f} x collapse {:.2f})'
-                             .format(int(after), factor * collapse, factor,
-                                     collapse))
-            else:
-                logging.info('cfactor = {:_d}, estimated reduction factor '
-                             '{:.2f} (gridding)'.format(int(after), factor))
+            factor = exact / psdist
+            msg = 'reduction factor {:.2f} (psdist)'
         else:
-            logging.info('cfactor = {:_d}, reduction factor {:.2f}'.format(
-                int(after), collapse))
-        if self.oqparam.collapse_precision and removed < .1 * before:
-            logging.warning(
-                'collapse_precision removed only %.1f%% of contexts; '
-                'collapse_precision should be turned off',
-                100 * removed / before)
+            factor = 1.
+            msg = 'reduction factor {:.2f}'
+        logging.info('cfactor = {:_d}, '.format(int(tot)) + msg.format(factor))
         if saved:  # see the 'separate' field of the nctxs dataset
             logging.info('The variant sources optimization reduced the '
                          'contexts from {:_d} to {:_d}, a factor {:.2f}'
-                         .format(int(after + saved), int(after),
-                                 (after + saved) / after))
+                         .format(int(tot + saved), int(tot),
+                                 (tot + saved) / tot))
 
     def _pre_execute(self):
         oq = self.oqparam

@@ -877,6 +877,6 @@ Notice that writing *bin_width=2.0* or *min_mag=4.5* would be an error: the para
 length is 1 they are treated as homogeneous vectors of size size. If their length is different from 1 it must be equal 
 to size, otherwise you will get an error at instantiation time.
 
-The approximations used to speed up the classical calculations, i.e. the point source gridding, the
-``pointsource_distance`` and the ``collapse_precision`` parameters, are documented in
+The approximations used to speed up the classical calculations, i.e. the point source gridding and the
+``pointsource_distance`` parameter, are documented in
 :ref:`performance-approximations`.
