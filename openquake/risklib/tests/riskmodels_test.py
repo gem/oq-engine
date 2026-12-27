@@ -183,3 +183,40 @@ class ParseCompositeRiskModelTestCase(unittest.TestCase):
         with self.assertRaises(KeyError) as ar:
             nrml.to_python(vuln_content)
         self.assertIn("node IML: 'maxIML', line 9", str(ar.exception))
+
+
+class ClassicalRiskCurveTestCase(unittest.TestCase):
+    def test_asset_values(self):
+        from types import SimpleNamespace
+
+        import pandas
+
+        from openquake.baselib.general import DictArray
+        from openquake.risklib import scientific
+        from openquake.risklib.riskmodels import RiskModel
+
+        vf = scientific.VulnerabilityFunction(
+            'VF', 'PGA', [.1, .2, .4, .6], [.05, .08, .2, .4],
+            [.5, .3, .2, .1], 'LN')
+        vf.init()
+        imls = numpy.array([.01, .08, .17, .26, .36, .55, .7])
+        hazard = numpy.array([.99, .96, .89, .82, .7, .4, .01])
+        ratios = tuple(vf.mean_loss_ratios_with_steps(2))
+        model = SimpleNamespace(
+            risk_functions={'groundshaking': {'structural': vf}},
+            loss_ratios={'structural': ratios},
+            hazard_imtls=DictArray({'PGA': imls}),
+            investigation_time=50, risk_investigation_time=1)
+        curve = scientific.classical(vf, imls, hazard, ratios, 50, 1)
+        for values in ([100.], [0., 100., 200.]):
+            assets = pandas.DataFrame({'value-structural': values})
+            actual = RiskModel.classical_risk(
+                model, 'groundshaking', 'structural', assets, hazard)
+            for row, value in zip(actual, values):
+                numpy.testing.assert_allclose(row['loss'], curve[0] * value)
+                numpy.testing.assert_allclose(row['poe'], curve[1])
+            self.assertTrue(actual.flags.writeable)
+        empty = pandas.DataFrame({'value-structural': []})
+        with self.assertRaises(ValueError):
+            RiskModel.classical_risk(
+                model, 'groundshaking', 'structural', empty, hazard)
