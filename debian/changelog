@@ -1,4 +1,7 @@
   [Michele Simionato]
+  * Added an experimental parameter `ps_grid_levels` to use finer grids for
+    the sites close to the gridded point sources; it is calibrated by
+    `ps_grid_spacing=auto`, unless it is set by the user
   * Improved the precision of the `pointsource_distance` approximation, with
     or without `ps_grid_spacing`, by using the same distance for all the
     magnitudes of a point source

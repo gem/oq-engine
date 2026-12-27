@@ -275,19 +275,27 @@ class PointSource(ParametricSeismicSource):
             magd = [(r, mag) for mag, r in self.get_annual_occurrence_rates()]
         if isinstance(self.magnitude_scaling_relationship, PointMSR):
             return numpy.zeros(len(magd))
+        # NB: this is called for each cell with ps_grid_levels, so it must be
+        # fast; all the planes are considered equivalent to the last one
+        _prob, np = self.nodal_plane_distribution.data[-1]
+        mags = numpy.array([mag for _rate, mag in magd])
+        areas = numpy.broadcast_to(
+            self.magnitude_scaling_relationship.get_median_area(
+                mags, np.rake), mags.shape)
         radii = numpy.zeros(len(magd))
-        usd = self.upper_seismogenic_depth
-        lsd = self.lower_seismogenic_depth
-        for m, planin in enumerate(self.get_planin(magd)):
+        for m, mag in enumerate(mags):
             rup_length, rup_width, _ = get_rupdims(
-                usd, lsd, self.get_aspect_ratio(magd[m][1]),
-                planin.area[-1], planin.dip[-1])
+                self.upper_seismogenic_depth, self.lower_seismogenic_depth,
+                self.get_aspect_ratio(mag), areas[m], np.dip)
             radii[m] = math.sqrt(rup_length ** 2 + rup_width ** 2) / 2.0
         return radii
 
-    def get_planar(self, shift_hypo=False, iruptures=False):
+    def get_planar(self, shift_hypo=False, iruptures=False,
+                   planes_mag=numpy.inf):
         """
         :param iruptures: use the mean nodal plane and hypocenter per magnitude
+        :param planes_mag: if iruptures is set, magnitude starting from which
+            all the nodal planes are used, with the mean hypocenter
         :returns: a dictionary mag -> list of arrays of shape (U, 3)
         """
         collapsed = isinstance(self, CollapsedPointSource)
@@ -304,34 +312,46 @@ class PointSource(ParametricSeismicSource):
             return out
 
         magd = [(r, mag) for mag, r in self.get_annual_occurrence_rates()]
+        npd = self.nodal_plane_distribution.data
         if iruptures and not collapsed:  # collapsed sources store the means
             avg = calc_average([self])  # over nodal planes and hypocenters
-            np = NodalPlane(avg['strike'], avg['dip'], avg['rake'])
-            planin = self.get_planin(magd, [(1., np)])
+            npd = [(1., NodalPlane(avg['strike'], avg['dip'], avg['rake']))]
             hdd = numpy.array([(1., avg['dep'])])
             dip_fracs = numpy.array([avg['hypo_dip_frac']])
         else:
-            planin = self.get_planin(magd)
             hdd = numpy.array(self.hypocenter_distribution.data)
             dip_fracs = (None if self.hypo_dip_fracs is None else
                          numpy.array([0.5 if f is None else f
                                       for f in self.hypo_dip_fracs]))
-        clon, clat = self.location.x, self.location.y
-        usd = self.upper_seismogenic_depth
-        lsd = self.lower_seismogenic_depth
+        small = [(r, mag) for r, mag in magd if mag < planes_mag]
+        large = [(r, mag) for r, mag in magd if mag >= planes_mag]
+        dic = {}
+        for magd, planes in [(small, npd), (large, None)]:
+            if magd:
+                planin = self.get_planin(magd, planes or self.get_planes())
+                planar = build_planar(
+                    planin, hdd, self.location.x, self.location.y,
+                    self.upper_seismogenic_depth,
+                    self.lower_seismogenic_depth,
+                    self._get_rar(planin), shift_hypo, dip_fracs)
+                for (_rate, mag), pla in zip(magd, planar):
+                    dic[mag] = [pla.reshape(-1, 3)]  # MND3
+        return dic
+
+    def get_planes(self):
+        """
+        :returns: the distribution of the nodal planes, as a list of pairs
+        """
+        return self.nodal_plane_distribution.data
+
+    # aspect ratio, a scalar or an array with the shape of planin
+    def _get_rar(self, planin):
         if isinstance(self.rupture_aspect_ratio, MagDepAspectRatio):
             # Get the mag-dependent aratio for each rup
-            rar = numpy.array([[self.get_aspect_ratio(planin.mag[m, n])
-                                for n in range(planin.shape[1])]
+            return numpy.array([[self.get_aspect_ratio(planin.mag[m, n])
+                                 for n in range(planin.shape[1])]
                                 for m in range(planin.shape[0])])
-        else:
-            # Regular aratio
-            rar = self.rupture_aspect_ratio
-        planar = build_planar(
-            planin, hdd, clon, clat, usd, lsd, rar, shift_hypo, dip_fracs)
-        dic = {mag: [pla.reshape(-1, 3)]   # MND3
-               for (_rate, mag), pla in zip(magd, planar)}
-        return dic
+        return self.rupture_aspect_ratio
 
     def _gen_ruptures(self, shift_hypo=False, iruptures=False):
         magrate = dict(self.get_annual_occurrence_rates())
@@ -544,6 +564,36 @@ class CollapsedPointSource(PointSource):
         """
         return pdata_to_psources(self.pdata)
 
+    def get_planes(self):
+        """
+        :returns: the nodal planes of the underlying sources with their
+                  average weights, as a list of pairs
+        """
+        planes = self.__dict__.get('_planes')
+        if planes is None:
+            acc = {}
+            for src in self.pointsources:
+                rate = sum(r for _, r in src.get_annual_occurrence_rates())
+                for prob, np in src.nodal_plane_distribution.data:
+                    key = (np.strike, np.dip, np.rake)
+                    acc[key] = acc.get(key, 0.) + rate * prob
+            tot = sum(acc.values())
+            planes = self._planes = [
+                (rate / tot, NodalPlane(*key)) for key, rate in acc.items()]
+        return planes
+
+    def split_cell(self):
+        """
+        :returns: a list of sources with half of the grid spacing
+        """
+        points = self.pointsources
+        for point in points:
+            point.grp_id = self.grp_id
+            point.ts_samples = self.ts_samples
+        srcs, _cnt = _grid_points(
+            numpy.array(points), self.ps_grid_spacing / 2, self.grp_id, 0)
+        return srcs
+
     def get_annual_occurrence_rates(self):
         """
         :returns: a list of pairs [(mag, mag_occur_rate), ...]
@@ -617,6 +667,7 @@ class CollapsedPointSource(PointSource):
         self.pdata = psources_to_pdata(pointsources, self.source_id)
         self._num_nphc = sum(src.count_num_nphc() for src in pointsources)
         self.__dict__.pop('_rates', None)  # see get_annual_occurrence_rates
+        self.__dict__.pop('_planes', None)  # see get_planes
         vars(self).update(calc_average(pointsources))
         self.location = Point(self.lon, self.lat, self.dep)
         self.nodal_plane_distribution = PMF(
@@ -645,6 +696,14 @@ def _cps_key(src):
     # TOMs are already grouped by source_reader; keep incompatible MSRs
     # and aspect-ratio representations in separate collapsed blocks.
     return type(msr), msr_name(src), aratio
+
+
+# used when ps_grid_levels is set to avoid merging sources with different
+# depths, for instance the layers of a slab, otherwise the mean ruptures would
+# be at the average depth, where there are no ruptures
+def _depth_key(src):
+    depths = tuple(sorted(dep for _, dep in src.hypocenter_distribution.data))
+    return src.upper_seismogenic_depth, src.lower_seismogenic_depth, depths
 
 
 # the grid is plotted in https://github.com/gem/oq-engine/pull/11832
@@ -703,12 +762,14 @@ def _grid_points(points, ps_grid_spacing, grp_id, cnt):
     return out, cnt
 
 
-def grid_point_sources(sources, ps_grid_spacing):
+def grid_point_sources(sources, ps_grid_spacing, by_depth=False):
     """
     :param sources:
         a list of sources with the same grp_id (point sources and not)
     :param ps_grid_spacing:
         value of the point source grid spacing in km; if None, do nothing
+    :param by_depth:
+        if True, do not collapse together sources with different depths
     :returns:
         a list of non-point sources and collapsed point sources
     """
@@ -723,7 +784,8 @@ def grid_point_sources(sources, ps_grid_spacing):
         return out + list(ps)
     groups = {}
     for index, src in enumerate(ps):
-        groups.setdefault(_cps_key(src), []).append(index)
+        key = _cps_key(src) + (_depth_key(src) if by_depth else ())
+        groups.setdefault(key, []).append(index)
     cnt = 0
     for indices in groups.values():
         block, cnt = _grid_points(ps[indices], ps_grid_spacing, grp_id, cnt)

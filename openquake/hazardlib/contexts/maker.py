@@ -297,6 +297,7 @@ class ContextMaker(object):
         self.num_epsilon_bins = param.get('num_epsilon_bins', 1)
         self.disagg_bin_edges = param.get('disagg_bin_edges', {})
         self.ps_grid_spacing = param.get('ps_grid_spacing')
+        self.ps_grid_levels = param.get('ps_grid_levels', 0)
         self.magnitude_rounding = param.get('magnitude_rounding', 0)
         self.split_sources = self.oq.split_sources
 

@@ -21,6 +21,7 @@
 import time
 import numpy
 
+from openquake.hazardlib.contexts.point import count_levels, use_levels
 from openquake.hazardlib.gsim.backbone import group_gsims
 from openquake.hazardlib.source.simple_fault import mesh_factor
 
@@ -91,6 +92,8 @@ def estimate_weight(cmaker, src, srcfilter):
         # realizations with different uncertainties, the cost is
         # proportional to the number of sets
         C = src.num_ruptures * src.nsites * len(src.get_ts_sets())
+    elif use_levels(src, cmaker):
+        C = count_levels(src, sites, cmaker)
     elif src.code in b'pP':  # no subsampling
         C = sum(len(ctx) for ctx in cmaker.get_ctxs(src, sites))
     else:
