@@ -43,14 +43,6 @@ MAX_MS_BYTES = 64 * TWO20
 SLICE_ROWS = 128
 
 
-def _is_regular(gsim):
-    # True for the gsims computed by truncnorm.compute_poes in
-    # gen_chunk_poes, False for the ones requiring the special cases
-    # in set_poes
-    return not (hasattr(gsim, 'weights_signs') or
-                hasattr(gsim, 'mixture_model') or hasattr(gsim, 'weights'))
-
-
 def zero_weight(gsim, imts, L1, out):
     # set to zero the PoEs of the IMTs with weight 0, set by the engine
     # when parsing the gsim logictree, see _build_branches; out has
@@ -194,32 +186,23 @@ def gen_chunk_poes(cmaker, ctx):
         computer = GsimComputer(cmaker.imts, cmaker.conv,
                                 cmaker.truncation_level)
         mean_stdt = computer.get_mean_stds([ctx], cmaker.gsims)
-    ll = cmaker.loglevels.array
     n = len(ctx)
-    # the regular gsims are computed with a single call to
-    # truncnorm.compute_poes per slice, the others with set_poes or
-    # get_poes_site
-    regular = numpy.array([not cmaker.oq.af and _is_regular(gsim)
-                           for gsim in cmaker.gsims])
     with cmaker.poe_mon:
-        # the tables of the PoE curves are built once per chunk
-        tabs = truncnorm.build_tabs(mean_stdt, ll, cmaker.phi_b, regular)
-        tmax = truncnorm.get_tmax(cmaker.phi_b)
+        # the adjustment for NSHMP2014 is computed once per chunk, since
+        # reading the fields of the contexts for each slice is slow
+        adj = None
+        if any(hasattr(gsim, 'weights_signs') for gsim in cmaker.gsims):
+            adj = nga_west2_epistemic_adjustment(ctx['mag'], ctx['rrup'])
     for slc in gen_slices(0, n, SLICE_ROWS):
         with cmaker.poe_mon:
             ns = slc.stop - slc.start
             buf = numpy.empty((G, ns, M * L1), F32)
-            truncnorm.compute_poes(mean_stdt, ll, cmaker.phi_b, tmax,
-                                   *tabs, regular, slc.start, buf)
             for g, gsim in enumerate(cmaker.gsims):
-                if regular[g]:
-                    zero_weight(gsim, cmaker.imtls, L1, buf[g])
-                    continue
                 ms = mean_stdt[:2, g, :, slc]
                 if cmaker.oq.af:  # amplification method
                     buf[g] = get_poes_site(ms, cmaker, ctx[slc])
-                else:  # special cases
-                    set_poes(gsim, ms, cmaker, ctx, buf[g], slc)
+                else:
+                    set_poes(gsim, ms, cmaker, ctx, buf[g], slc, adj)
             # poes of shape (n, L, G), as the consumers need; a view,
             # since a contiguous copy costs more than the strided access
             poes = buf.transpose(1, 2, 0)
@@ -251,7 +234,8 @@ def gen_poes(cmaker, ctx, dtype=F64):
                 poes = poes.astype(F64, order='C')
             yield poes, mea, sig, tau, ctxt[slc]
 
-def set_poes(gsim, mean_std, cmaker, ctx, out, slc):
+
+def set_poes(gsim, mean_std, cmaker, ctx, out, slc, adj=None):
     """
     Calculate and return probabilities of exceedance (PoEs) of one or more
     intensity measure levels (IMLs) of one intensity measure type (IMT)
@@ -265,11 +249,13 @@ def set_poes(gsim, mean_std, cmaker, ctx, out, slc):
     :param cmaker:
         The ContextMaker supplying the intensity levels and truncation
     :param ctx:
-        A context array used by NSHMP2014 and AvgPoeGMPE
+        A context array used by AvgPoeGMPE
     :param out:
         An array of PoEs of shape (N, L) to be filled
     :param slc:
         The slice of context rows matching mean_std and out
+    :param adj:
+        The epistemic adjustments of all the rows of ctx (NSHMP2014 only)
     :raises ValueError:
         If truncation level is not ``None`` and neither non-negative
         float number, and if ``imts`` dictionary contain wrong or
@@ -279,22 +265,14 @@ def set_poes(gsim, mean_std, cmaker, ctx, out, slc):
     phi_b = cmaker.phi_b
     _M, L1 = loglevels.shape
     if hasattr(gsim, 'weights_signs'):  # for nshmp_2014, case_72
-        ctxt = ctx[slc]
-        adj = nga_west2_epistemic_adjustment(ctxt['mag'], ctxt['rrup'])
-        outs = []
         weights, signs = zip(*gsim.weights_signs)
-        for s in signs:
-            ms = numpy.array(mean_std)  # make a copy
-            ms[0] += s * adj
-            outs.append(truncnorm.get_poes(ms, loglevels, phi_b))
-        out[:] = numpy.average(outs, weights=weights, axis=0)
+        truncnorm.get_poes(
+            mean_std, loglevels, phi_b, weights,
+            shifts=numpy.outer(signs, adj[slc]), out=out)
     elif hasattr(gsim, 'mixture_model'):
-        out.fill(0.)  # sum the PoEs of the mixture components into out
-        for f, w in zip(gsim.mixture_model["factors"],
-                        gsim.mixture_model["weights"]):
-            mean_stdi = mean_std.copy()
-            mean_stdi[1] *= f  # multiply stddev by factor
-            out[:] += w * truncnorm.get_poes(mean_stdi, loglevels, phi_b)
+        truncnorm.get_poes(
+            mean_std, loglevels, phi_b, gsim.mixture_model["weights"],
+            factors=gsim.mixture_model["factors"], out=out)
     elif hasattr(gsim, 'weights'):  # avg_poe_gmpe
         cm = copy.copy(cmaker)
         cm.poe_mon = Monitor()  # avoid double counts

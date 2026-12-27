@@ -613,10 +613,11 @@ class SharedGSIMTestCase(unittest.TestCase):
                         for ms in separate], axis=-1)
                     expected[..., 1] = numpy.average(
                         expected, axis=-1, weights=(0.185, 0.63, 0.185))
-                    numpy.testing.assert_array_equal(poes[..., :3], expected)
+                    # the average is computed in a single pass in float32
+                    aac(poes[..., :3], expected, atol=2E-7, rtol=1E-6)
                     if len(maker.gsims) == 4:
                         numpy.testing.assert_array_equal(poes[..., 3],
-                                                         expected[..., 1])
+                                                         poes[..., 1])
 
     def test_shared_kwargs_preserve_coefficient_overrides(self):
         coeffs = {'PGA': {'c0': -4.}}
