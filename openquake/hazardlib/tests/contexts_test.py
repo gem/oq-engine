@@ -716,6 +716,41 @@ class WithColumnsTestCase(unittest.TestCase):
         aac(new.rrup, [0., 10., 20., 30., 40.])
 
 
+class SwitchingRadiiTestCase(unittest.TestCase):
+    def test_limit(self):
+        # the radius of the largest magnitude in range, up to 50 km
+        func = contexts.point._get_switching_radii
+        magdist = {5.: 100., 6.: 200., 7.: 300., 8.: 0.}
+        aac(func([2., 8., 30., 100.], magdist)[:3], [30., 30., 30.])
+        magdist[8.] = 300.
+        aac(func([2., 8., 30., 100.], magdist), [50., 50., 50., 100.])
+
+    def test_close_sites(self):
+        # the small magnitudes must not use the mean ruptures near the
+        # source, so there are the same contexts for all the magnitudes
+        src = PointSource(
+            'ps', 'pointsource', '*', ArbitraryMFD([5., 6., 7.], [.1] * 3),
+            1., WC1994(), 1., tom, 0., 20., Point(0., 0.),
+            PMF([(.5, NodalPlane(0., 90., 0.)),
+                 (.5, NodalPlane(90., 90., 0.))]), PMF([(1., 10.)]))
+        sites = SiteCollection([Site(Point(lon, 0.))
+                                for lon in numpy.arange(.02, 1., .02)])
+        cmaker = contexts.simple_cmaker(
+            [valid.gsim('ToroEtAl2002')], ['PGA'],
+            pointsource_distance={'default': 0.}, max_sites_disagg=1,
+            maximum_distance={'default': [(4., 200.), (8., 200.)]})
+        ctx = cmaker.from_srcs([src], sites)
+        mags, counts = numpy.unique(ctx.mag, return_counts=True)
+        aac(mags, [5., 6., 7.])
+        self.assertEqual(len(set(counts)), 1)
+        # some sites are close (2 ruptures) and some are far (1 rupture)
+        self.assertGreater(counts[0], len(sites))
+        self.assertLess(counts[0], 2 * len(sites))
+        # the estimate used by the engine is consistent
+        self.assertEqual(
+            contexts.point.estimate_nctxs(cmaker, [src], sites), len(ctx))
+
+
 class FromSrcsPsdistsTestCase(unittest.TestCase):
     def test_cell_straddling_maximum_distance(self):
         # The centroid is about 28 km from the site, but the first point

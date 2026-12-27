@@ -33,6 +33,10 @@ PSD_EXACT = 1000  # km, pointsource_distance considered exact (see autogrid)
 # single surface.get_closest_points() call.
 CLOSEST_KEYS = frozenset({'clon', 'clat', 'cdep', 'clon_clat'})
 
+# Limit in km to the rupture radius used to determine the close sites, see
+# _get_switching_radii
+MAX_RADIUS = 50.
+
 # Fields skipped by minimum_distance clipping. The floor is only
 # meaningful for scalar distance magnitudes (rrup, rjb, rhypo, repi);
 # clipping angular lon/lat or the signed rx / ry0 would silently
@@ -122,6 +126,19 @@ def _sextets_single(cmaker, src, magdist, ks, sites):
             yield ks, m, mag, magdist[mag], pla, sites
 
 
+# The sites are close to a source or far from it depending on the radius of the
+# largest rupture, for all the magnitudes. By using the radius of each
+# magnitude, the sites a bit over the distance of the small magnitudes would
+# use the mean ruptures even if they are near the source, underestimating the
+# hazard; moreover, the magnitude rounding would be wrong at the boundary.
+# MAX_RADIUS is needed for the sources with a rare magnitude 9, otherwise all
+# the sites would be close; the ruptures over the limit use their own radius
+def _get_switching_radii(radii, magdist):
+    maxradius = max([radius for radius, mdist in zip(radii, magdist.values())
+                     if mdist > 0], default=0)
+    return numpy.maximum(radii, min(maxradius, MAX_RADIUS))
+
+
 # sextets for the sources with several nodal planes/hypocenters (including
 # the collapsed point sources): for each magnitude the sites far from the
 # source use the mean rupture, while the close sites use all the ruptures;
@@ -137,11 +154,7 @@ def _sextets_multi(cmaker, src, magdist, ks, sites, cd, psdists, radii):
     planardict = None
     means = src.get_planar(iruptures=True)
     kept = getattr(src, 'mag_rates', means)  # see round_sources
-    if hasattr(src, 'mag_rates'):
-        last = max(mag for mag in means if magdist[mag] > 0)
-        maxpsdist = numpy.array([
-            src.get_psdist(list(means).index(last), last, psd, magdist, radii)
-            for psd in psdists])
+    radii = _get_switching_radii(radii, magdist)
     for m, (mag, meanpla) in enumerate(means.items()):
         if mag > maxmag or mag < minmag or mag not in kept:
             continue
@@ -149,14 +162,8 @@ def _sextets_multi(cmaker, src, magdist, ks, sites, cd, psdists, radii):
         # far sites use the mean rupture,
         # close sites use all the nodal planes/hypocenters
         # NB: having a good psdist is essential for performance!
-        if hasattr(src, 'mag_rates'):
-            # use the distance of the largest magnitude for all: otherwise the
-            # close sites would depend on the magnitude, and the rounding
-            # would be wrong at the boundary
-            psdist = maxpsdist
-        else:
-            psdist = numpy.array([src.get_psdist(m, mag, psd, magdist, radii)
-                                  for psd in psdists])
+        psdist = numpy.array([src.get_psdist(m, mag, psd, magdist, radii)
+                              for psd in psdists])
         # a site of band i, i.e. psdist[i-1] < cd <= psdist[i], is far
         # for the distances before i and close for the others
         bands = numpy.searchsorted(psdist, cd)
@@ -341,6 +348,8 @@ def estimate_nctxs(cmaker, srcs, sitecol):
         mesh = Mesh.from_points_list([src.location for src in group])
         magdist = {mag: cmaker.maximum_distance(mag) for mag in mags}
         previous_mdist = None
+        if nphc > 1:
+            radii = _get_switching_radii(radii, magdist)
         for m, mag in enumerate(mags):
             mdist = magdist[mag]
             if mdist <= 0:  # also excludes magnitudes outside the range

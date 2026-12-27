@@ -1,4 +1,7 @@
   [Michele Simionato]
+  * Improved the precision of the `pointsource_distance` approximation, with
+    or without `ps_grid_spacing`, by using the same distance for all the
+    magnitudes of a point source
   * Computed the rx distance of the simple, complex and kite faults with a
     single compiled function: building the contexts is ~2 times faster
   * Extended `magnitude_rounding` to the simple, complex and kite faults
