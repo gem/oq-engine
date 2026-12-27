@@ -1,3 +1,9 @@
+  [Michele Simionato]
+  * Computed the PoEs 3-5 times faster for the GMPEs with a variable sigma and
+    in a single pass for NSHMP2014 and for the sigma mixture models; there is
+    a single kernel for all the GMPEs, using a table of 20 KB, instead of the
+    cache of tables of PoEs which was using up to 200 MB per core
+
   [Christopher Brooks]
   * Added closest-rupture-point ray origin as an alternative to the
     epicentral default in GridAdjustedGMPE. The convention is picked
