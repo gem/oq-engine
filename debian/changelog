@@ -12,6 +12,15 @@
     per-site parameters that must be used for specified AELO site
     using a nearest neighbour approach.
 
+  [Yen-Shin Chen]
+  * Fixed PFD ignoring the uncertainties of the source model logic tree,
+    which changes the hazard curves of the models using them
+  * Fixed applyToSources and mean_rates_by_src in PFD, which could miss
+    the fragments and the copies of a source; applyToSources now also
+    matches the multi-fault sources split by fault
+  * Fixed applyToStyle in PFD, which took all multi-fault ruptures as
+    strike-slip; unknown sources or styles are now errors
+
   [Michele Simionato]
   * oq mosaic run_site accepts several vs30 values, comma-separated
     (e.g. 260,365,530), and the --vs30 option overrides the vs30
