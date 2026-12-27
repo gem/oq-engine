@@ -1093,7 +1093,8 @@ class ClassicalCalculator(base.HazardCalculator):
         """
         after, removed, gridded, saved, _nogrid = self.cfactor
         before = after + removed
-        collapse = before / after  # reduction by collapse_precision
+        # reduction by collapse_precision and magnitude_rounding
+        collapse = before / after
         # NB: the estimates are zero when not computed, see CTX_EST
         psdist, exact, grid = 0, 0, 0
         if 'nctxs' in self.datastore:
@@ -1112,7 +1113,8 @@ class ClassicalCalculator(base.HazardCalculator):
             # Replace only the gridded sources' original context count;
             # other sources and their precision reduction remain included.
             factor = (before + max(float(exact) - gridded, 0.)) / before
-            if self.oqparam.collapse_precision:
+            if (self.oqparam.collapse_precision or
+                    self.oqparam.magnitude_rounding):
                 logging.info('cfactor = {:_d}, estimated reduction factor '
                              '{:.2f} (gridding {:.2f} x collapse {:.2f})'
                              .format(int(after), factor * collapse, factor,
@@ -1123,7 +1125,8 @@ class ClassicalCalculator(base.HazardCalculator):
         else:
             logging.info('cfactor = {:_d}, reduction factor {:.2f}'.format(
                 int(after), collapse))
-        if self.oqparam.collapse_precision and removed < .1 * before:
+        if (self.oqparam.collapse_precision and removed < .1 * before and
+                not self.oqparam.magnitude_rounding):
             logging.warning(
                 'collapse_precision removed only %.1f%% of contexts; '
                 'collapse_precision should be turned off',

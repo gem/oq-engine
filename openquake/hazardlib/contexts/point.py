@@ -100,10 +100,11 @@ def _sextets_single(cmaker, src, magdist, ks, sites):
     with cmaker.ir_mon:
         # building planar geometries
         planardict = src.get_planar(cmaker.shift_hypo)
+    kept = getattr(src, 'mag_rates', planardict)  # see set_mag_rates
     if (getattr(cmaker, 'batch_point_sources', False) and
             not cmaker.fewsites):
         items = [(mag, pla[0]) for mag, pla in planardict.items()
-                 if minmag <= mag <= maxmag]
+                 if minmag <= mag <= maxmag and mag in kept]
         if items:
             mags = numpy.array([mag for mag, _pla in items])
             mdists = numpy.array([magdist[mag] for mag in mags])
@@ -112,7 +113,7 @@ def _sextets_single(cmaker, src, magdist, ks, sites):
             yield ks, 0, mags, mdists, [planars], sites
         return
     for m, (mag, pla) in enumerate(planardict.items()):
-        if minmag <= mag <= maxmag:
+        if minmag <= mag <= maxmag and mag in kept:
             yield ks, m, mag, magdist[mag], pla, sites
 
 
@@ -130,15 +131,27 @@ def _sextets_multi(cmaker, src, magdist, ks, sites, cd, psdists, radii):
     # building them upfront was taking 1/3 of the total runtime)
     planardict = None
     means = src.get_planar(iruptures=True)
+    kept = getattr(src, 'mag_rates', means)  # see set_mag_rates
+    if hasattr(src, 'mag_rates'):
+        last = max(mag for mag in means if magdist[mag] > 0)
+        maxpsdist = numpy.array([
+            src.get_psdist(list(means).index(last), last, psd, magdist, radii)
+            for psd in psdists])
     for m, (mag, meanpla) in enumerate(means.items()):
-        if mag > maxmag or mag < minmag:
+        if mag > maxmag or mag < minmag or mag not in kept:
             continue
         mdist = magdist[mag]
         # far sites use the mean rupture,
         # close sites use all the nodal planes/hypocenters
         # NB: having a good psdist is essential for performance!
-        psdist = numpy.array([src.get_psdist(m, mag, psd, magdist, radii)
-                              for psd in psdists])
+        if hasattr(src, 'mag_rates'):
+            # use the distance of the largest magnitude for all: otherwise the
+            # close sites would depend on the magnitude, and the rounding
+            # would be wrong at the boundary
+            psdist = maxpsdist
+        else:
+            psdist = numpy.array([src.get_psdist(m, mag, psd, magdist, radii)
+                                  for psd in psdists])
         # a site of band i, i.e. psdist[i-1] < cd <= psdist[i], is far
         # for the distances before i and close for the others
         bands = numpy.searchsorted(psdist, cd)
@@ -262,6 +275,10 @@ def genctxs_Pp(src, sitecol, cmaker, prec=0, psdists=()):
     ruptparams = cmaker.REQUIRES_RUPTURE_PARAMETERS | {'occurrence_rate'}
 
     mrate = dict(src.get_annual_occurrence_rates())
+    mfactor = 1.
+    if hasattr(src, 'mag_rates'):  # see set_mag_rates
+        mfactor = len(mrate) / len(src.mag_rates)
+        mrate = src.mag_rates
     for ks, magi, mag, magdist, planars, sites in _sextets(
             cmaker, src, sitecol, psdists):
         if not planars:
@@ -284,7 +301,9 @@ def genctxs_Pp(src, sitecol, cmaker, prec=0, psdists=()):
             cmaker.ctx_mon.counts += len(mag) - 1
         ctxt = ctx[ctx.rrup < magdist]
         if getattr(src, 'count_nogrid', False):
-            cmaker.cfactor[2] += len(ctxt)
+            cmaker.cfactor[2] += len(ctxt) * mfactor
+        if mfactor > 1:  # estimate of the contexts removed
+            cmaker.cfactor[1] += len(ctxt) * (mfactor - 1)
         # summing the rates is exact only for Poissonian occurrences
         poissonian = not isinstance(tom, NegativeBinomialTOM)
         if prec and poissonian and len(ctxt):

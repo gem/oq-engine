@@ -588,6 +588,16 @@ mag_bin_width:
   Example: *mag_bin_width = 0.5*.
   Default: 1.
 
+magnitude_rounding:
+  Used in classical calculations with more than *max_sites_disagg* sites to
+  reduce the magnitudes of the Poissonian point sources (including the area
+  and multipoint sources, gridded or not): the magnitudes in an interval of
+  the given width are replaced with the central one, with a corrected rate.
+  It has no effect on the other sources and on the sources modified by the
+  logic tree.
+  Example: *magnitude_rounding = 0.3*.
+  Default: 0, meaning no rounding
+
 master_seed:
   Seed used to control the generation of the epsilons, relevant for risk
   calculations with vulnerability functions with nonzero coefficients of
@@ -1319,6 +1329,7 @@ class OqParam(valid.ParamSet):
     local_timestamp = valid.Param(valid.local_timestamp, None)
     lrem_steps_per_interval = valid.Param(valid.positiveint, 0)
     steps_per_interval = valid.Param(valid.positiveint, 1)
+    magnitude_rounding = valid.Param(valid.positivefloat, 0)
     master_seed = valid.Param(valid.positiveint, 123456789)
     maximum_rupture_depth = valid.Param(valid.floatdict, {})  # km
     maximum_distance = valid.Param(valid.IntegrationDistance.new)  # km

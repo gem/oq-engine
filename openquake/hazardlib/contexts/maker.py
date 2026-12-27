@@ -309,6 +309,7 @@ class ContextMaker(object):
         self.disagg_bin_edges = param.get('disagg_bin_edges', {})
         self.ps_grid_spacing = param.get('ps_grid_spacing')
         self.collapse_precision = param.get('collapse_precision', 0)
+        self.magnitude_rounding = param.get('magnitude_rounding', 0)
         self.split_sources = self.oq.split_sources
 
     def _init2(self, param, extraparams):

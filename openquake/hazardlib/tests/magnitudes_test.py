@@ -1,0 +1,118 @@
+# -*- coding: utf-8 -*-
+# vim: tabstop=4 shiftwidth=4 softtabstop=4
+#
+# Copyright (C) 2026 GEM Foundation
+#
+# OpenQuake is free software: you can redistribute it and/or modify it
+# under the terms of the GNU Affero General Public License as published
+# by the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# OpenQuake is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with OpenQuake.  If not, see <http://www.gnu.org/licenses/>.
+
+import unittest
+from unittest import mock
+import numpy
+from openquake.baselib.general import DictArray
+from openquake.hazardlib import valid
+from openquake.hazardlib.contexts import ContextMaker
+from openquake.hazardlib.contexts import magnitudes
+from openquake.hazardlib.geo import Point
+from openquake.hazardlib.geo.nodalplane import NodalPlane
+from openquake.hazardlib.mfd import TruncatedGRMFD
+from openquake.hazardlib.pmf import PMF
+from openquake.hazardlib.scalerel import WC1994
+from openquake.hazardlib.site import Site, SiteCollection
+from openquake.hazardlib.source.point import (
+    PointSource, grid_point_sources)
+from openquake.hazardlib.tom import NegativeBinomialTOM, PoissonTOM
+
+
+def make_points(max_mag):
+    npd = PMF([(.5, NodalPlane(0., 90., 0.)), (.5, NodalPlane(90., 45., 0.))])
+    points = []
+    for i in range(4):
+        src = PointSource(
+            str(i), '', 'Stable Shallow Crust',
+            TruncatedGRMFD(4., max_mag, .1, 3., 1.), 2., WC1994(), 1.,
+            PoissonTOM(1.), 0., 20., Point(.1 * (i % 2), .1 * (i // 2)),
+            npd, PMF([(1., 10.)]))
+        src.grp_id = 0
+        points.append(src)
+    return points
+
+
+class RoundMagsTestCase(unittest.TestCase):
+    def setUp(self):
+        self.sites = SiteCollection([
+            Site(Point(lon, .3), vs30=vs30, vs30measured=False, z1pt0=50.,
+                 z2pt5=1.) for lon in (.05, .3, .6, 1., 2.)
+            for vs30 in (250., 760., 1100.)])
+        self.cmaker = ContextMaker(
+            'Stable Shallow Crust',
+            [valid.gsim('BooreEtAl2014'), valid.gsim('AkkarEtAlRjb2014')],
+            dict(imtls=DictArray({
+                'PGA': numpy.logspace(-2, 0, 15),
+                'SA(1.0)': numpy.logspace(-2, 0, 15)}),
+                investigation_time=1.,
+                pointsource_distance={'default': 0}))
+
+    def get_rates(self, srcs):
+        ctx = self.cmaker.from_srcs(srcs, self.sites)
+        return self.cmaker.get_rmap(ctx).array, len(ctx)
+
+    def check(self, srcs, step):
+        # returns the errors on the rates after rounding the magnitudes
+        exact, n_exact = self.get_rates(srcs)
+        magnitudes.set_mag_rates(srcs, step)
+        rates, n = self.get_rates(srcs)
+        self.assertLess(n, n_exact / 2)
+        ok = exact > 1E-6
+        return rates[ok] / exact[ok] - 1
+
+    def test_precision(self):
+        # for point sources and for collapsed point sources
+        for spacing in (0, 45.):
+            for step, median, p95 in [(.3, .01, .04), (.5, .03, .08)]:
+                srcs = grid_point_sources(make_points(7.), spacing)
+                err = numpy.abs(self.check(srcs, step))
+                self.assertLess(numpy.median(err), median)
+                self.assertLess(numpy.percentile(err, 95), p95)
+                for src in srcs:
+                    mags = [m for m, _ in src.get_annual_occurrence_rates()]
+                    self.assertLessEqual(set(src.mag_rates), set(mags))
+
+                # without correcting the rates the hazard is overestimated
+                srcs = grid_point_sources(make_points(7.), spacing)
+                with mock.patch.object(magnitudes, 'RATE_SLOPE', 0):
+                    err0 = self.check(srcs, step)
+                self.assertGreater(err0.mean(), 0)
+                self.assertGreater(numpy.median(err0), 2 * numpy.median(err))
+
+    def test_round_mags(self):
+        pairs = [(4.05 + .1 * i, 10. ** -i) for i in range(28)]
+        self.assertEqual(magnitudes.round_mags(pairs, .1), dict(pairs))
+        for step, n in [(.2, 14), (.3, 10), (.5, 6), (10., 1)]:
+            dic = magnitudes.round_mags(pairs, step)
+            self.assertEqual(len(dic), n)
+            self.assertLessEqual(set(dic), set(dict(pairs)))
+
+    def test_ignored(self):
+        # nothing to round
+        srcs = make_points(4.1)
+        magnitudes.set_mag_rates(srcs, .3)
+        self.assertFalse(any(hasattr(src, 'mag_rates') for src in srcs))
+
+        # sources modified by the uncertainties and non-Poissonian
+        srcs = make_points(7.)
+        srcs[0].bysrc_unc = True
+        srcs[1].temporal_occurrence_model = NegativeBinomialTOM(1., 1., 1.)
+        magnitudes.set_mag_rates(srcs, .3)
+        self.assertEqual([hasattr(src, 'mag_rates') for src in srcs],
+                         [False, False, True, True])

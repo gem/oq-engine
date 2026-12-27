@@ -26,6 +26,7 @@ from openquake.hazardlib import pmf, geo, valid, source_weight
 from openquake.baselib.general import AccumDict, groupby
 from openquake.hazardlib.cmakers import get_cmakers, read_unc_ts_sets
 from openquake.hazardlib.contexts.point import PSD_EXACT, count_psdist
+from openquake.hazardlib.contexts.magnitudes import set_mag_rates
 from openquake.hazardlib.source.point import grid_point_sources
 from openquake.hazardlib.source.base import get_code2cls
 from openquake.hazardlib.source_group import (
@@ -227,6 +228,9 @@ def filter_weight(srcs, sf, cmaker, secparams, monitor):
     if not splits:
         return {}
 
+    if cmaker.magnitude_rounding and N > oq.max_sites_disagg:
+        # NB: with few sites all the ruptures are kept for the disaggregation
+        set_mag_rates(splits, cmaker.magnitude_rounding)
     source_weight.set_weight(cmaker, splits, sf)
     dic = {splits[0].grp_id: splits}
     psd = max_psdist(cmaker.pointsource_distance)
