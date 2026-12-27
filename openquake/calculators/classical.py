@@ -1008,9 +1008,6 @@ class ClassicalCalculator(base.HazardCalculator):
             self.full_lt = parent['full_lt']
             self.csm = read_csm(parent, self.full_lt)
             self.datastore['source_info'] = parent['source_info'][:]
-            oq.mags_by_trt = {
-                trt: general.decode(dset[:])
-                for trt, dset in parent['source_mags'].items()}
             if 'source_data' in parent and not os.environ.get('OQ_TASK_NO'):
                 # execute finished correctly, repeat post-processing only
                 self.build_curves_maps()

@@ -201,9 +201,11 @@ def read_source_model(oq, dstore):
         assert list(dic)[0] == 'Default', list(dic)
         for label in list(dic)[1:]:
             dstore['gsim_lt' + label] = dic[label]
-    assert oq.mags_by_trt, 'Filtered out all magnitudes!'
-    for trt in oq.mags_by_trt:
-        dstore['source_mags/' + trt] = numpy.array(oq.mags_by_trt[trt])
+    with readinput.gc_disabled():  # there can be millions of objects
+        mags_by_trt = csm.get_mags_by_trt(oq.maximum_distance)
+    assert mags_by_trt, 'Filtered out all magnitudes!'
+    for trt, mags in mags_by_trt.items():
+        dstore['source_mags/' + trt] = numpy.array(mags)
         interp = oq.maximum_distance(trt)
         if len(interp.x) > 2:
             md = '%s->%d, ... %s->%d, %s->%d' % (

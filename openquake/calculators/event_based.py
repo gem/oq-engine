@@ -26,7 +26,7 @@ import pandas
 from scipy.spatial import KDTree
 from shapely import geometry
 from openquake.baselib import (
-    config, hdf5, parallel, general, performance)
+    config, hdf5, parallel, performance)
 from openquake.baselib.general import AccumDict, humansize, block_splitter
 from openquake.hazardlib import imt, valid, logictree, InvalidFile
 from openquake.hazardlib.countries import ALIASES
@@ -41,7 +41,7 @@ from openquake.hazardlib.contexts import ContextMaker
 from openquake.hazardlib.contexts.maker import FarAwayRupture
 from openquake.hazardlib.cmakers import get_cmakers
 from openquake.hazardlib.calc.filters import (
-    close_ruptures, magstr, nofilter, getdefault, get_distances, SourceFilter)
+    close_ruptures, nofilter, getdefault, get_distances, SourceFilter)
 from openquake.hazardlib.calc.gmf import GmfComputer, TRUNCATION_THRESHOLD
 from openquake.hazardlib.calc.conditioned_gmfs import (
     ConditionedGmfComputer, build_precomputed, conditionable_imts,
@@ -413,7 +413,6 @@ def read_cmaker_rups(oq, rup_acc, dstore):
             rlzs_by_gsim[model, trt_smr] = rbg
 
     # store the filtered ruptures for debugging purposes
-    oq.mags_by_trt = AccumDict(accum=set())
     if dstore.parent and dstore.hdf5.mode != 'r':
         # populate oq_by when the parent is a SES.hdf5 file
         grp = dstore.parent['oqparam']
@@ -426,7 +425,6 @@ def read_cmaker_rups(oq, rup_acc, dstore):
                     model = ALIASES[model]  # TWN -> TEM
                 oq_by[model] = oq.from_parent(
                     dstore.parent[f'oqparam/{name}'], new=True)
-                oq_by[model].mags_by_trt = AccumDict(accum=set())
         else:
             oq_by = {'???': oq}
     else:
@@ -447,16 +445,11 @@ def read_cmaker_rups(oq, rup_acc, dstore):
             oqparam = oq_by.get(model, oq)  # supporting old SES.hdf5
         else:
             oqparam = oq_by[model]  # early error in risk calculations
-        oqparam.mags_by_trt[trt].update(
-            magstr(mag) for mag in numpy.unique(numpy.round(rups['mag'], 2)))
         cmaker = ContextMaker(trt, rlzs_by_gsim[model, trt_smr], oqparam,
                               extraparams=siteparams)
         # NB: extraparam are for secondary perils without minimum_distance
         cmaker.min_mag = getdefault(oqparam.minimum_magnitude, trt)
         cmaker_rups[model].append((cmaker, rups))
-    for oqp in oq_by.values():
-        for trt, mags in oqp.mags_by_trt.items():
-            oqp.mags_by_trt[trt] = sorted(mags)
     return cmaker_rups
 
 
@@ -724,27 +717,6 @@ def run(func, oq, rup0, calc):
         for args in allargs:
             smap.submit(args)
     smap.reduce(calc.agg_dicts)
-
-
-def set_mags(oq, dstore):
-    """
-    Set the attribute oq.mags_by_trt
-    """
-    if 'source_mags' in dstore:
-        # classical or event_based
-        oq.mags_by_trt = {
-            trt: general.decode(dset[:])
-            for trt, dset in dstore['source_mags'].items()}
-    elif 'ruptures' in dstore:
-        # scenario
-        trts = dstore['full_lt'].trts
-        ruptures = dstore['ruptures'][:]
-        dic = {}
-        for trti, trt in enumerate(trts):
-            rups = ruptures[ruptures['trt_smr'] == trti]
-            mags = numpy.unique(numpy.round(rups['mag'], 2))
-            dic[trt] = ['%.02f' % mag for mag in mags]
-        oq.mags_by_trt = dic
 
 
 def compute_avg_gmf(gmf_df, weights, min_iml):
@@ -1056,7 +1028,6 @@ class EventBasedCalculator(base.HazardCalculator):
             # to the middle of the surface (in case, it logs a warning
             # indicating the original and the translated coordinates)
             rup, _warn = adjust_hypocenter(rup)
-            oq.mags_by_trt = {trt: [magstr(rup.mag)]}
             self.cmaker = ContextMaker(trt, rlzs_by_gsim, oq)
             ebrs = [EBRupture(rup, 0, 0, G * ngmfs, 0)]
             ebrs[0].seed = oq.ses_seed
@@ -1133,7 +1104,6 @@ class EventBasedCalculator(base.HazardCalculator):
         if oq.hazard_calculation_id:  # from ruptures
             dstore.parent = datastore.read(oq.hazard_calculation_id)
         elif hasattr(self, 'csm'):  # from sources
-            set_mags(oq, dstore)
             self.build_events_from_sources()
             if (oq.ground_motion_fields is False and
                     oq.hazard_curves_from_gmfs is False):
