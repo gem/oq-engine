@@ -771,68 +771,8 @@ class ClassicalTestCase(CalculatorTestCase):
         oq = self.calc.datastore['oqparam']
         self.assertEqual(oq.ps_grid_spacing, 30.)
         calib = self.calc.datastore.read_df('calibration')
-        self.assertEqual(len(calib), 10)
-        self.assertEqual(oq.ps_grid_levels, 0)
+        self.assertEqual(len(calib), 8)
         self.assertNotIn('source_info', self.calc.datastore)
-
-    # NB: using few sites, points and candidates to be fast; the full list
-    # of candidates is checked in test_calibration_only
-    @mock.patch.object(autogrid, 'NSITES', 20)
-    @mock.patch.object(autogrid, 'GRID_SPACINGS', [45.])
-    @mock.patch.object(autogrid, 'PS_DISTANCES', [25., 50.])
-    @mock.patch.object(autogrid, 'DISTANCES_LEVELS', [(25., 0), (50., 2)])
-    def test_calibration_levels(self):
-        # the levels are calibrated only if neither ps_grid_levels nor
-        # pointsource_distance are set
-        def calib(**kw):
-            self.run_calc(case_43.__file__, 'job.ini',
-                          calculation_mode='preclassical',
-                          area_source_discretization='30',
-                          calibration_only='true', concurrent_tasks='4', **kw)
-            df = self.calc.datastore.read_df('calibration')
-            return self.calc.datastore['oqparam'], df
-        oq, df = calib()
-        self.assertEqual(set(df.ps_grid_levels), {0, 2})
-        # the levels are not convenient, since with few sites and points
-        # every 30 km there is little to gain from splitting the cells
-        self.assertEqual(oq.ps_grid_levels, 0)
-
-        # SPLIT_COST affects only the candidates with levels
-        with mock.patch.object(autogrid, 'SPLIT_COST', 0):
-            _, free = calib()
-        key = ['ps_grid_spacing', 'pointsource_distance', 'ps_grid_levels']
-        free = free.set_index(key).weight
-        full = df.set_index(key).weight
-        for k in full.index:
-            if k[2]:
-                self.assertGreater(full[k], free[k])
-            else:
-                self.assertAlmostEqual(full[k], free[k])
-
-        # the chosen levels are stored and passed to the ContextMakers
-        with mock.patch.object(autogrid, 'DISTANCES_LEVELS', [(50., 2)]):
-            oq, _ = calib()
-        self.assertEqual(oq.ps_grid_levels, 2)
-        for cmaker in self.calc.cmakers.to_array():
-            self.assertEqual(cmaker.ps_grid_levels, 2)
-
-        # keeping the levels of the user
-        for levels in (0, 1):
-            oq, df = calib(ps_grid_levels=str(levels))
-            self.assertEqual(oq.ps_grid_levels, levels)
-            self.assertEqual(set(df.ps_grid_levels), {levels})
-            self.assertEqual(set(df.pointsource_distance),
-                             set(autogrid.PS_DISTANCES))
-
-    def test_split_cost(self):
-        # the split cells grow with the number of sites, up to all the cells
-        src = mock.Mock(code=b'p', pdata={'array': numpy.zeros(10)})
-        cmaker = mock.Mock(split_cost=2., site_fraction=1.)
-        # there are at most 4 + 10 cells in two levels
-        aac(autogrid._split_cost([src], cmaker, 2, 5), 10.)
-        aac(autogrid._split_cost([src], cmaker, 2, 50), 28.)
-        cmaker.site_fraction = .1
-        aac(autogrid._split_cost([src], cmaker, 2, 5), 2.8)
 
     def test_magnitude_rounding(self):
         # case_43 has 82 sites and an area source; there are only 4 magnitudes
@@ -914,11 +854,10 @@ class ClassicalTestCase(CalculatorTestCase):
                       calculation_mode='preclassical', concurrent_tasks='4')
         oq = self.calc.datastore['oqparam']
         self.assertEqual(oq.ps_grid_spacing, 30.)
-        self.assertEqual(oq.pointsource_distance['default'], 0.)
-        # All five candidates fail at 45 km, so the 30 km grid is tried.
+        self.assertEqual(oq.pointsource_distance['default'], 25.)
+        # All four distances fail at 45 km, so the 30 km grid is tried.
         calib = self.calc.datastore.read_df('calibration')
-        self.assertEqual(len(calib), 10)
-        self.assertEqual(oq.ps_grid_levels, 0)
+        self.assertEqual(len(calib), 8)
         hc_id = str(self.calc.datastore.calc_id)
         self.run_calc(case_43.__file__, 'job.ini',
                       hazard_calculation_id=hc_id, concurrent_tasks='4')
@@ -1586,7 +1525,7 @@ class ClassicalTestCase(CalculatorTestCase):
     def test_case_96(self):
         # a source with an uncertainty and magnitudes partially outside
         # the integration distance: the magnitudes with zero integration
-        # distance must be ignored, not raise a KeyError (see _sextets).
+        # distance must be ignored, not raise a KeyError (see _quintets).
         # The source is weighted in the preclassical before the
         # uncertainties are applied, i.e. before the magnitude filtering,
         # which is performed in the classical workers (see filter_mag)
@@ -1725,24 +1664,19 @@ class CalibrateBatchTestCase(unittest.TestCase):
             return dict(rates=rates, weight=weight)
 
         coarse = {autogrid.REFERENCE: dict(rates=ref, band=ref),
-                  (45, 50, 0): result(1, 14, 1.02),
-                  (45, 15, 0): result(1, 14, 2.5)}
-        fine = {(30, 15, 0): result(2, 14, 1.12),
-                (30, 25, 0): result(3, 40, 1.02),
-                (30, 50, 0): result(4, 14, 1.02),
-                (30, 75, 0): result(5, 9, 1.02)}
+                  (45, 50): result(1, 14, 1.02)}
+        fine = {(30, 15): result(2, 14, 1.12),
+                (30, 25): result(3, 40, 1.02),
+                (30, 50): result(4, 14, 1.02),
+                (30, 75): result(5, 9, 1.02)}
         with mock.patch.object(autogrid, 'run_calibration',
-                               side_effect=[coarse, fine]) as run, \
+                               side_effect=[coarse, fine]), \
                 mock.patch.object(autogrid, 'get_hmaps',
                                   side_effect=lambda r, im, oq: r):
             best = autogrid.select_candidate(
-                {}, {0: cm}, ref, None, [30, 45],
-                [(15, 0), (25, 0), (50, 0), (75, 0)], None,
+                {}, {0: cm}, ref, None, [30, 45], [15, 25, 50, 75], None,
                 site_fraction=.02)
-        self.assertEqual(best, (30, 50, 0))
-        # with an error of 2.5 at 45 km, 15 km is not tried at 30 km
-        self.assertEqual(run.call_args_list[1][0][0],
-                         [(30, 25, 0), (30, 50, 0), (30, 75, 0)])
+        self.assertEqual(best, (30, 50))
 
     def test_sample_points(self):
         # all the points below the limit, then a fraction inversely
@@ -1784,8 +1718,8 @@ class CalibrateBatchTestCase(unittest.TestCase):
     def test_no_contexts(self):
         cmaker = mock.Mock()
         cmaker.imtls.size = 3
-        keys = [(45., 50., 0), autogrid.REFERENCE]
-        cmaker.from_srcs.return_value = {50.: [], 100.: []}
+        keys = [(45., 50.), autogrid.REFERENCE]
+        cmaker.from_srcs.return_value = []
         out = autogrid._calibrate_batch([], [0, 1], cmaker, keys)
         for key in keys:
             numpy.testing.assert_equal(out[key]['rates'], numpy.zeros((2, 3)))

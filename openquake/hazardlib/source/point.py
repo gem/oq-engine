@@ -275,7 +275,7 @@ class PointSource(ParametricSeismicSource):
             magd = [(r, mag) for mag, r in self.get_annual_occurrence_rates()]
         if isinstance(self.magnitude_scaling_relationship, PointMSR):
             return numpy.zeros(len(magd))
-        # NB: this is called for each cell with ps_grid_levels, so it must be
+        # NB: this is called for each cell of the finer grids, so it must be
         # fast; all the planes are considered equivalent to the last one
         _prob, np = self.nodal_plane_distribution.data[-1]
         mags = numpy.array([mag for _rate, mag in magd])
@@ -698,9 +698,9 @@ def _cps_key(src):
     return type(msr), msr_name(src), aratio
 
 
-# used when ps_grid_levels is set to avoid merging sources with different
-# depths, for instance the layers of a slab, otherwise the mean ruptures would
-# be at the average depth, where there are no ruptures
+# used to avoid merging sources with different depths, for instance the layers
+# of a slab, otherwise the mean ruptures would be at the average depth, where
+# there are no ruptures
 def _depth_key(src):
     depths = tuple(sorted(dep for _, dep in src.hypocenter_distribution.data))
     return src.upper_seismogenic_depth, src.lower_seismogenic_depth, depths
@@ -762,14 +762,12 @@ def _grid_points(points, ps_grid_spacing, grp_id, cnt):
     return out, cnt
 
 
-def grid_point_sources(sources, ps_grid_spacing, by_depth=False):
+def grid_point_sources(sources, ps_grid_spacing):
     """
     :param sources:
         a list of sources with the same grp_id (point sources and not)
     :param ps_grid_spacing:
         value of the point source grid spacing in km; if None, do nothing
-    :param by_depth:
-        if True, do not collapse together sources with different depths
     :returns:
         a list of non-point sources and collapsed point sources
     """
@@ -784,8 +782,7 @@ def grid_point_sources(sources, ps_grid_spacing, by_depth=False):
         return out + list(ps)
     groups = {}
     for index, src in enumerate(ps):
-        key = _cps_key(src) + (_depth_key(src) if by_depth else ())
-        groups.setdefault(key, []).append(index)
+        groups.setdefault(_cps_key(src) + _depth_key(src), []).append(index)
     cnt = 0
     for indices in groups.values():
         block, cnt = _grid_points(ps[indices], ps_grid_spacing, grp_id, cnt)

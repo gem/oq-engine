@@ -297,7 +297,6 @@ class ContextMaker(object):
         self.num_epsilon_bins = param.get('num_epsilon_bins', 1)
         self.disagg_bin_edges = param.get('disagg_bin_edges', {})
         self.ps_grid_spacing = param.get('ps_grid_spacing')
-        self.ps_grid_levels = param.get('ps_grid_levels', 0)
         self.magnitude_rounding = param.get('magnitude_rounding', 0)
         self.split_sources = self.oq.split_sources
 
@@ -583,44 +582,25 @@ class ContextMaker(object):
         ctxs = list(self.genctxs([rup], sitecol, src_id=0))
         return self.recarray(ctxs)
 
-    def from_srcs(self, srcs, sitecol, psdists=()):
-        # used in disagg.disaggregation and in the calibration of the
-        # pointsource_distance (with psdists)
+    def from_srcs(self, srcs, sitecol):
+        # used in disagg.disaggregation and in the calibration
         """
         :param srcs: a list of Source objects with consistent TOM
         :param sitecol: a SiteCollection instance
-        :param psdists: if given, a sorted list of pointsource distances
-        :returns: a context array or, if psdists is given, a dictionary
-                  pointsource distance -> context array
+        :returns: a context array
 
         NB: the number of close sites is stored in the .nsites attribute
         of each source
         """
         ctxs = []
-        bypsd = [[] for _ in psdists]  # contexts for each distance
         srcfilter = SourceFilter(sitecol, self.maximum_distance)
         for i, src in enumerate(srcs):
             if src.id == -1:  # not set yet
                 src.id = i
             sites = srcfilter.get_close_sites(src)
             src.nsites = 0 if sites is None else len(sites)
-            if sites is None:
-                continue
-            elif not psdists:
+            if sites is not None:
                 ctxs.extend(self.get_ctxs(src, sites))
-            elif getattr(src, 'location', None):  # point source
-                # the contexts are shared between the distances
-                self._init_sites(sites)
-                for ks, ctx in point.genctxs_Pp(
-                        src, sites, self, psdists):
-                    for k in ks:
-                        bypsd[k].append(ctx)
-            else:  # the pointsource distance is irrelevant
-                for ctx in self.get_ctxs(src, sites):
-                    for lst in bypsd:
-                        lst.append(ctx)
-        if psdists:
-            return {psd: concat(lst) for psd, lst in zip(psdists, bypsd)}
         return concat(ctxs)
 
     def get_rparams(self, rup):
@@ -699,7 +679,7 @@ class ContextMaker(object):
         else:
             self.dparam = None
         if getattr(src, 'location', None):
-            return (ctx for _ks, ctx in point.genctxs_Pp(src, sitecol, self))
+            return point.genctxs_Pp(src, sitecol, self)
         elif hasattr(src, 'source_id'):  # other source
             minmag = self.maximum_distance.x[0]
             maxmag = self.maximum_distance.x[-1]

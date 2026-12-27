@@ -265,8 +265,7 @@ def preclassical(sources, sf, cmaker, secparams, num_tasks, monitor=None):
                 srcs.extend(split_source(src))
             else:
                 srcs.append(src)
-        srcs = grid_point_sources(srcs, cmaker.ps_grid_spacing,
-                                  by_depth=cmaker.ps_grid_levels > 0)
+        srcs = grid_point_sources(srcs, cmaker.ps_grid_spacing)
     else:
         srcs = sources
     if cmaker.split_sources:
@@ -467,9 +466,9 @@ class PreClassicalCalculator(base.HazardCalculator):
 
     def calibrate_grid(self, sites):
         """
-        Determine ps_grid_spacing, pointsource_distance and ps_grid_levels
-        on a sample of sites, since the user set ps_grid_spacing=auto or a
-        fixed ps_grid_spacing without pointsource_distance (only the latter
+        Determine ps_grid_spacing and pointsource_distance on a sample
+        of sites, since the user set ps_grid_spacing=auto or a fixed
+        ps_grid_spacing without pointsource_distance (only the latter
         is then calibrated)
         """
         oq = self.oqparam
@@ -478,14 +477,12 @@ class PreClassicalCalculator(base.HazardCalculator):
             self.csm, cmakers, sites, oq, self.datastore.hdf5)
         if best is None:  # no point sources
             return
-        psgs, psd, levels = best
-        logging.warning('Using ps_grid_spacing=%s, pointsource_distance=%s, '
-                        'ps_grid_levels=%s', psgs, psd, levels)
+        psgs, psd = best
+        logging.warning('Using ps_grid_spacing=%s, pointsource_distance=%s',
+                        psgs, psd)
         oq.ps_grid_spacing = psgs
-        oq.ps_grid_levels = levels
         for cmaker in cmakers:
             cmaker.ps_grid_spacing = psgs
-            cmaker.ps_grid_levels = levels
         if not oq.psd_given:  # keep the pointsource_distance of the user
             oq.pointsource_distance = {'default': psd}
             for cmaker in cmakers:
