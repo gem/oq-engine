@@ -268,6 +268,66 @@ event_id,claim,retention,prop1,nonprop1,overspill1,nonprop2
         _bypolicy, _byevent = by_policy_event(
             risk_by_event, pol_df, treaty_df)
 
+    def test_catxl_limit_two_groups(self):
+        # cat1 covers both policies, cat2 only the second one, so there are
+        # two policy groups; cat1 must still pay at most 500 - 100 = 400
+        treaty_df = _df('''\
+id,type,deductible,limit,code
+cat1,catxl, 100,   500,A
+cat2,catxl,   0,   300,B
+''')
+        pol_df = _df('''\
+policy,liability,deductible,cat1,cat2
+1,     99000,        0,     1,   0
+2,     99000,        0,     1,   1
+''')
+        # in event 1 cat1 takes 400 of 2000 and leaves 640 and 960, so cat2
+        # takes 300 of 960; in event 2 each loss is below the deductible of
+        # cat1 but their sum is not: cat1 takes 160 - 100 = 60, half from each
+        # policy, and cat2 the 50 left on the second one
+        risk_by_event = _df('''\
+event_id,agg_id,loss
+1,     0,      800
+1,     1,      1200
+2,     0,      80
+2,     1,      80
+''')
+        expected = _df('''\
+event_id,retention,claim,cat1,cat2,over_A,over_B
+       1,     1300, 2000, 400, 300,  1500,   660
+       2,       50,  160,  60,  50,     0,     0
+''')
+        _bypolicy, byevent = by_policy_event(
+            risk_by_event, pol_df, treaty_df)
+        assert_ok(byevent, expected)
+
+    def test_max_cession_two_groups(self):
+        # prop1 covers both policies, cat1 only the second one; prop1 must
+        # still take at most 400, the other 600 going back to the retention
+        treaty_df = _df('''\
+id,type,deductible,limit,code
+prop1,prop,   0,   400,A
+cat1,catxl, 100,   500,B
+''')
+        pol_df = _df('''\
+policy,liability,deductible,prop1,cat1
+1,     99000,        0,     .5,   0
+2,     99000,        0,     .5,   1
+''')
+        risk_by_event = _df('''\
+event_id,agg_id,loss
+1,     0,      1000
+1,     1,      1000
+''')
+        # the second policy retains 500 + 300 and cat1 takes 400 of it
+        expected = _df('''\
+event_id,retention,claim,prop1,cat1,over_A,over_B
+       1,     1200, 2000,  400, 400,   600,   300
+''')
+        _bypolicy, byevent = by_policy_event(
+            risk_by_event, pol_df, treaty_df)
+        assert_ok(byevent, expected)
+
     def test_many_levels(self):
         treaty_df = _df('''\
 id,type,deductible,limit,code

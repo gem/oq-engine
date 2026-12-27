@@ -327,6 +327,28 @@ def line(row, fmt='%d'):
     return ''.join(scientificformat(val, fmt).rjust(11) for val in row)
 
 
+# deductible and limit refer to the losses of an event summed over all the
+# policies under the treaty, so they must be applied to the sum of the groups;
+# the cession is split between the groups in proportion to their losses, since
+# the next treaties may cover some of the groups only
+def apply_by_event(datalist, treaty, r, c):
+    # datalist contains the matrices of the groups under the treaty, r and c
+    # are the indices of retention and cession; returns the overspill
+    col = r if treaty.type == 'catxl' else c
+    total = sum(data[:, col] for data in datalist)
+    capacity = treaty.limit - treaty.deductible
+    overspill = np.maximum(total - treaty.deductible - capacity, 0)
+    cession = np.zeros(len(total))
+    apply_treaty(cession, total.copy(), treaty.deductible, capacity)
+    total[total == 0] = 1  # avoid 0/0
+    for data in datalist:
+        ceded = cession * (data[:, col] / total)
+        # the cession is initially zero for catxl and uncapped for prop
+        data[:, r] += data[:, c] - ceded
+        data[:, c] = ceded
+    return overspill
+
+
 def clever_agg(ukeys, datalist, treaty_df, idx, overdict, eids):
     """
     :param ukeys: a list of unique keys
@@ -350,32 +372,19 @@ def clever_agg(ukeys, datalist, treaty_df, idx, overdict, eids):
             print(line(row))
     if len(ukeys) == 1 and ukeys[0] == '':
         return datalist[0]
-    newkeys, newdatalist = [], []
-    for key, data in zip(ukeys, datalist):
-        code = key[0]
-        newkey = key[1:]
-        if code != '.':
-            tr = treaty_df.loc[code]
-            ret = data[:, idx['retention']]
-            cession = data[:, idx[code]]
-            capacity = tr.limit - tr.deductible
-            has_over = False
-            if tr.type == 'catxl':
-                overspill = ret - tr.deductible - capacity
-                has_over = (overspill > 0).any()
-                apply_treaty(cession, ret, tr.deductible, capacity)
-            elif tr.type == 'prop':
-                overspill = cession - capacity
-                over = overspill > 0
-                has_over = (overspill > 0).any()
-                if has_over:
-                    ret[over] += cession[over] - tr.limit
-                    cession[over] = tr.limit
-            if has_over:
-                overdict['over_' + code] = np.maximum(overspill, 0)
-        newkeys.append(newkey)
-        newdatalist.append(data)
-    keys, sums = fast_agg2(newkeys, np.array(newdatalist))
+    # NB: all the keys start with the same treaty code or with '.'
+    covered = [i for i, key in enumerate(ukeys) if key[0] != '.']
+    if covered:
+        code = ukeys[covered[0]][0]
+        treaty = treaty_df.loc[code]
+        if treaty.type != 'wxlr':  # already applied, policy by policy
+            overspill = apply_by_event(
+                [datalist[i] for i in covered], treaty,
+                idx['retention'], idx[code])
+            if overspill.any():
+                overdict['over_' + code] = overspill
+    newkeys = [key[1:] for key in ukeys]
+    keys, sums = fast_agg2(newkeys, np.array(datalist))
     return clever_agg(keys, sums, treaty_df, idx, overdict, eids)
 
 

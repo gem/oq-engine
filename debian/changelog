@@ -1,3 +1,9 @@
+  [Carroll Guertin]
+  * Fixed the reinsurance calculator: when a treaty covers policies with
+    different catxl treaties, its deductible and limit (or its
+    max_cession_event) are now applied once per event, not once per
+    policy group.
+
   [Michele Simionato]
   * Fixed the impact jobs producing country reports, which were marked as
     complete before their outputs were available.
