@@ -191,9 +191,10 @@ calculation_mode:
   Default: no default
 
 calibration_only:
-  Used in preclassical calculations: stop after the calibration of
-  ps_grid_spacing and pointsource_distance, which is stored in the
-  datastore; it is set by *oq engine --calibrate JOB_INI*.
+  Run only a preclassical calculation, whatever the calculation_mode, and stop
+  after the calibration of ps_grid_spacing, pointsource_distance and
+  ps_grid_levels, which is stored in the datastore; it is set by
+  *oq engine --calibrate JOB_INI*.
   Example: *calibration_only = true*
   Default: False
 
@@ -1618,6 +1619,8 @@ class OqParam(valid.ParamSet):
         self._set_hazard_imtls(names_vals)
         if 'minimum_intensity' in names_vals:
             self._normalize_minimum_intensity()
+        if self.calibration_only:  # as in oq engine --calibrate
+            self.calculation_mode = 'preclassical'
         self.psd_given = 'pointsource_distance' in names_vals
         self.levels_given = 'ps_grid_levels' in names_vals
         self.auto_grid = self.ps_grid_spacing == 'auto'
