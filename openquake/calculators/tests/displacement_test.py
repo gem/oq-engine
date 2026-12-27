@@ -1200,6 +1200,16 @@ class DisplacementTestCase(CalculatorTestCase):
             self.run_calc(os.path.join(dest, 'job_char.ini'), 'job_char.ini')
         self.assertIn('mutually exclusive', str(ctx.exception))
 
+    def test_case_10_mutex_ruptures(self):
+        # as for the sources: the calculator does not use the weights of
+        # mutually exclusive ruptures, so the group is rejected
+        dest = self.copy_case(case_10, {'source_model_explicit.xml': [
+            ('<sourceGroup ', '<sourceGroup rup_interdep="mutex" '),
+            ('id="C"', 'id="C" rup_weights="0.33 0.67"')]})
+        with self.assertRaisesRegex(InvalidFile, 'rup_interdep="mutex"'):
+            self.run_calc(dest, 'job_kite.ini', source_model_logic_tree_file=(
+                'source_model_logic_tree_explicit.xml'))
+
     def test_case_10_cluster_sources(self):
         # the calculator does not use the occurrence rate of a cluster of
         # sources: such a group is rejected

@@ -11,9 +11,9 @@ ground-shaking hazard. The calculation mode is ``displacement``.
 While the classical calculators estimate the intensity of ground shaking
 (PGA, spectral acceleration, ...) at a site, the displacement calculator
 estimates the probability that the ground next to a fault is displaced
-by more than a given amount in the next year. This is the quantity of
-interest for the design of infrastructure that crosses active faults
-(pipelines, roads, bridges) and for fault-rupture hazard maps.
+by more than a given amount in the investigation time. This is the
+quantity of interest for the design of infrastructure that crosses active
+faults (pipelines, roads, bridges) and for fault-rupture hazard maps.
 
 How it works
 -------------
@@ -79,8 +79,8 @@ specifies at most one event. If ``q = 0.5``, the exceedance probability
 is 0.4. Supply the probabilities for the job's ``investigation_time``.
 The engine does not derive renewal probabilities from recurrence
 parameters. For a multi-fault source use ``infer_occur_rates = false``
-to retain the occurrence distribution. Setting it to true infers a
-Poisson rate from the probability of zero occurrences.
+(the default) to retain the occurrence distribution. Setting it to true
+infers a Poisson rate from the probability of zero occurrences.
 
 For a negative binomial temporal occurrence model the probability of
 no exceedance is ``(1 + alpha * rate * T * q)^(-1 / alpha)``. The
