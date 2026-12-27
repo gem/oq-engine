@@ -30,6 +30,9 @@ from openquake.calculators.export import export
 from openquake.calculators.getters import MapGetter
 from openquake.calculators.tests import CalculatorTestCase
 from openquake.calculators.displacement import _surface_ctxs
+from openquake.hazardlib import nrml
+from openquake.hazardlib.sourceconverter import SourceConverter
+from openquake.hazardlib.sourcewriter import write_source_model
 from openquake.pfd.primary_surf_rup.mammarella2024 import (
     Mammarella2024PrimarySR)
 from openquake.qa_tests_data.pfd import case_1, case_2, case_3, case_4
@@ -500,12 +503,12 @@ class DisplacementTestCase(CalculatorTestCase):
             numpy.testing.assert_allclose(
                 self.by_src() / psr1, [[p_a] * 5, [p_b] * 5], rtol=1e-5)
 
-        # the kite twins of the faults (as in test_case_10_kite): the depth
-        # is the deepest point of the profiles sampled from the simple
-        # geometry (12.25 and 20.28 km at 1 km), below the bottom of the
-        # ruptures at the surface. The dip of the kite mesh differs from
-        # the declared one by 1e-4 degrees, which moves the numerical
-        # integration of the model by up to 0.5%
+        # the kite twins of the faults (as in test_case_10_kite) keep their
+        # simple geometry, hence the same probabilities (from their sampled
+        # profiles they would be 12.25 and 20.28 km deep at 1 km, and the
+        # dip of the kite mesh differs from the declared one by 1e-4
+        # degrees, which moves the numerical integration of the model by up
+        # to 0.5%)
         sm = 'source_model.xml'
         job = self.case_10_copy({sm: (sm, [
             ('<ruptAspectRatio>10.0', '<ruptAspectRatio>2.0'),
@@ -514,18 +517,16 @@ class DisplacementTestCase(CalculatorTestCase):
         psr1 = self.by_src()
         self.run_calc(job, 'job.ini', rupture_mesh_spacing='1.0',
                       pfd_logic_tree_file='pfd_logic_tree_mammarella.xml')
-        expected = [model.get_prob(mag, dip_mu=dip, Zs_mu=max(
-            numpy.nanmax(pro.coo[:, 2]) for pro in src.profiles))
-            for mag, dip, src in zip(
-                [6.0, 6.5], [60., 35.], self.calc.csm.src_groups[0])]
         numpy.testing.assert_allclose(
-            self.by_src() / psr1, numpy.transpose([expected] * 5), rtol=1e-2)
+            self.by_src() / psr1, [[p_a] * 5, [p_b] * 5], rtol=1e-5)
 
     def test_case_10_kite_geometry(self):
-        # the depth given to Mammarella et al. (2024) by a kite geometry:
+        # the depth given to Mammarella et al. (2024) by the kite geometries:
         # fault C is a characteristic kite surface whose profiles end at 15,
         # 12, 9 and 6 km (its mesh is padded with NaNs and reaches 11.3 km
-        # at 2 km); it must use the declared depth
+        # at 2 km), fault D a kite fault declared with a simple geometry
+        # (lower seismogenic depth 12 km, which its sampled profiles miss:
+        # 10.5 km at 4 km; dip 60). Both must use the declared geometry
         model = Mammarella2024PrimarySR(**MAMMARELLA)
         for mesh in ('2.0', '4.0'):
             self.run_calc(case_10.__file__, 'job_kite.ini',
@@ -538,8 +539,18 @@ class DisplacementTestCase(CalculatorTestCase):
             [char, _kite] = self.calc.csm.src_groups[0]
             p_c = model.get_prob(6.0, dip_mu=char.surface.get_dip(),
                                  Zs_mu=15.)
+            p_d = model.get_prob(5.7, dip_mu=60., Zs_mu=12.)
             numpy.testing.assert_allclose(
-                self.by_src()[0] / psr1[0], [p_c] * 5, rtol=1e-5)
+                self.by_src() / psr1, [[p_c] * 5, [p_d] * 5], rtol=1e-5)
+            kite = self.by_src()
+
+            # written by the engine and read again, fault D keeps its simple
+            # geometry, hence its hazard (written as the profiles sampled
+            # from it, it would be 12.2 km deep at 2 km, 10.5 km at 4 km)
+            self.run_calc(self.write_and_read(mesh), 'job_kite.ini',
+                          rupture_mesh_spacing=mesh)
+            rates = self.calc.datastore['mean_rates_by_src'][1, 0, :, 0]
+            numpy.testing.assert_allclose(rates, kite[1], rtol=1e-9)
 
             # the ruptures of fault C given one by one, plus a copy of the
             # first one after the second: each one keeps its ID and has its
@@ -565,6 +576,19 @@ class DisplacementTestCase(CalculatorTestCase):
             got = {(round(prob, 6), rup_id) for ctx in ctxs
                    for prob, rup_id in zip(ctx.probs_occur[:, 1], ctx.rup_id)}
             self.assertEqual(got, {(.001, 41), (.002, 42), (.003, 43)})
+
+    def write_and_read(self, mesh):
+        # a copy of case_10 whose kite source model is fault D written by
+        # write_source_model (a characteristic kite surface is written as
+        # profiles without a kiteSurface, which cannot be read)
+        job = self.case_10_copy({})
+        fname = os.path.join(job, 'source_model_kite.xml')
+        [smodel] = nrml.read_source_models(
+            [fname], SourceConverter(1., float(mesh), width_of_mfd_bin=.1))
+        [group] = smodel.src_groups
+        group.sources = [src for src in group if src.source_id == 'D']
+        write_source_model(fname, smodel)
+        return job
 
     def explicit_copy(self):
         # case_10 with a third explicit rupture, a copy of the first one

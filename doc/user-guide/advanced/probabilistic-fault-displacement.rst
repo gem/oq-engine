@@ -376,13 +376,16 @@ Models of the probability of principal surface rupture P(SR | M).
      - Mammarella et al. (2024)
      - all (from the rake)
      - Uses a magnitude-scaling relation, dip and seismogenic thickness
-       ``Zs``. Simple fault sources and characteristic faults with a
-       single simple geometry use the declared dip. Other ruptures use
-       the mesh dip.
+       ``Zs``. Simple fault sources, kite fault sources declared with a
+       simple fault geometry and characteristic faults with a single
+       simple geometry use the declared dip. Other ruptures use the mesh
+       dip.
 
        For ``Zs``, PFD uses the declared lower depth of a simple fault,
        the deepest edge point of a floating complex fault or the deepest
-       profile point of a kite fault. For characteristic or explicit
+       profile point of a kite fault (the declared lower depth if it is
+       declared with a simple fault geometry, which the source writer
+       also writes back). For characteristic or explicit
        complex surfaces it uses the deepest point on the declared
        bottom edge. For multi-fault ruptures the engine
        approximates ``Zs`` by the area-weighted mean of the section mesh

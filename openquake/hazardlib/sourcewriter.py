@@ -28,6 +28,7 @@ from openquake.baselib.general import CallableDict, groupby
 from openquake.baselib.node import Node, node_to_dict
 from openquake.hazardlib import nrml, sourceconverter, pmf, valid
 from openquake.hazardlib.aspect_ratio import build_aspect_ratio_node
+from openquake.hazardlib.geo.surface.simple_fault import simple_fault_node
 from openquake.hazardlib.source import (
     NonParametricSeismicSource, check_complex_fault)
 from openquake.hazardlib.tom import NegativeBinomialTOM
@@ -658,8 +659,16 @@ def build_kite_fault_source_node(fault_source):
         Instance of :class:`openquake.baselib.node.Node`
     """
 
-    # Parse geometry
-    source_nodes = [build_kite_surface(fault_source)]
+    # Parse geometry: the simple fault geometry the source was built from,
+    # if any and if its trace is at the surface (a simpleFaultGeometry has
+    # no depth for the trace), otherwise the profiles
+    geom = fault_source.simple_geometry
+    if geom and geom['fault_trace'][0].depth == 0:
+        source_nodes = [simple_fault_node(
+            geom['fault_trace'], geom['dip'],
+            geom['upper_seismogenic_depth'], geom['lower_seismogenic_depth'])]
+    else:
+        source_nodes = [build_kite_surface(fault_source)]
     # Parse common fault source attributes
     source_nodes.extend(get_fault_source_nodes(fault_source))
     return Node("kiteFaultSource",

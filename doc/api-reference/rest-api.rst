@@ -954,7 +954,14 @@ GET /v1/calc/:calc_id/impact_resources
 IMPACT mode only. Describe available IMPACT plots, tables, reports, and
 their retrieval URLs. Response keys include ``avg_gmf_plots``,
 ``assets``, ``aggrisk``, ``aggrisk_tags``, ``exposure_by_mmi``,
-``exposure_by_lse``, and ``country_reports``.
+``exposure_by_lse``, ``country_reports`` and ``country_report_status``.
+``country_report_status`` is null if the country reports were not
+requested or were made by an older engine; otherwise it lists, for each
+country considered, a dict with ``iso3``, ``status`` (``generated``,
+``skipped`` or ``failed``) and a ``reason`` explaining why a report was
+skipped. An entry with an empty ``iso3`` concerns all the countries, e.g.
+when no country is close enough to the epicenter, and its ``reason`` is a
+full sentence.
 
 **************************************
 GET /v1/calc/:calc_id/download_aggrisk

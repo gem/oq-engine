@@ -155,6 +155,17 @@ class KiteFaultSource(ParametricSeismicSource):
         The sampling distance [km] used along the profiles (i.e. along dip).
         When not given it is computed as
         ``rupture_mesh_spacing / rupture_aspect_ratio``
+
+    A source built from a simple fault geometry (:meth:`as_simple_fault`)
+    keeps it in ``simple_geometry``, a dictionary with the keys
+    ``fault_trace``, ``upper_seismogenic_depth``,
+    ``lower_seismogenic_depth`` and ``dip``: its profiles are sampled from
+    a simple fault mesh, whose bottom can miss the lower seismogenic depth
+    by up to the mesh spacing. The source writer writes the simple geometry
+    back if its trace is at the surface (otherwise the profiles, which give
+    the sampled bottom when read again), and the PFD calculator takes the
+    depth and the dip from it. Treat it as read-only: it is shared by the
+    sources split from this one.
     """
     code = KITE_FAULT
     MODIFICATIONS = {
@@ -163,6 +174,7 @@ class KiteFaultSource(ParametricSeismicSource):
         'set_aspect_ratio',
         'set_msr',
     }
+    simple_geometry = None  # set by as_simple_fault
 
     def __init__(self, source_id, name, tectonic_region_type, mfd,
                  rupture_mesh_spacing, magnitude_scaling_relationship,
@@ -274,11 +286,16 @@ class KiteFaultSource(ParametricSeismicSource):
             dip, rupture_mesh_spacing)
 
         # Creating Kite Source
-        return cls(source_id, name, tectonic_region_type, mfd,
-                   rupture_mesh_spacing, magnitude_scaling_relationship,
-                   rupture_aspect_ratio, temporal_occurrence_model,
-                   profiles, rake, floating_x_step, floating_y_step,
-                   profiles_sampling)
+        src = cls(source_id, name, tectonic_region_type, mfd,
+                  rupture_mesh_spacing, magnitude_scaling_relationship,
+                  rupture_aspect_ratio, temporal_occurrence_model,
+                  profiles, rake, floating_x_step, floating_y_step,
+                  profiles_sampling)
+        src.simple_geometry = dict(
+            fault_trace=fault_trace,
+            upper_seismogenic_depth=upper_seismogenic_depth,
+            lower_seismogenic_depth=lower_seismogenic_depth, dip=dip)
+        return src
 
     @general.cached_property
     def surface(self) -> KiteSurface:

@@ -46,6 +46,10 @@
   * Fixed the PGA and PGV standard deviation coefficients of
     ShahjoueiPezeshk2016, which were swapped
 
+  [Mayar Ariss]
+  * Fixed the average connectivity losses of event based calculations
+    with full enumeration, which were inf or NaN.
+
   [Christopher Brooks]
   * Context collapsing now keeps rows with different closest-point
     coordinates (clon, clat) distinct, instead of merging them under
