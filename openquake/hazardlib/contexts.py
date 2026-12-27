@@ -67,10 +67,6 @@ EPS = 1E-3
 #: from the @slowtask in oq-risk-tests
 PAIR_COST = 20.
 MAX_CTX = 10_000  # max number of rows passed to the GMPEs, see _gen_poes
-# max number of (expected) contexts held in memory at the same time when
-# collapsing, see _collapse_by_mag; 5 millions gave workers of over 11 GB
-# in the CHN model
-COLLAPSE_PAIRS = 2_000_000
 # REQUIRES_DISTANCES names that mean "give me closest-point coordinates";
 # all three populate both ctx.clon and ctx.clat
 CLOSEST_KEYS = frozenset({'clon', 'clat', 'clon_clat'})
@@ -409,103 +405,6 @@ def _sextets_multi(cmaker, src, magdist, ks, sites, cd, psdists, radii):
                 yield ks[i:], m, mag, mdist, allpla, close
 
 
-def collapse_ctx(ctx, rparams, dparams, prec):
-    """
-    Merge rows for the same site with matching rupture parameters and
-    binned distances. Round dip, strike, rake and width to one decimal
-    place for matching; compare other rupture parameters exactly,
-    considering NaN equal to NaN. Sum occurrence rates and average
-    distances with those rates as weights. Nonpoissonian contexts are
-    unchanged.
-
-    :param ctx: context recarray with sids and occurrence_rate fields
-    :param rparams: rupture parameter names; dip, strike, rake and width
-                   are rounded, other parameters are kept exact
-    :param dparams: distance parameter names; rrup is always included
-    :param prec: positive bin width on sign(d) * log(1 + abs(d))
-    :returns: collapsed recarray, or ctx if no rows are merged
-
-    Parameter names absent from ctx are ignored. Distances are grouped
-    by rounding their transformed values divided by prec.
-
-    The first two rows below share a site, magnitude and distance bin.
-    Their rates sum to 0.04 and their weighted distance is 106.15 km.
-    The third row stays separate because it belongs to another site.
-
-    >>> ctx = numpy.rec.fromarrays(
-    ...     [[0, 0, 1], [6.5] * 3, [106., 106.2, 106.], [.01, .03, .02]],
-    ...     names='sids,mag,rrup,occurrence_rate')
-    >>> out = collapse_ctx(ctx, {'mag'}, {'rrup'}, prec=.01)
-    >>> out.sids.tolist()
-    [0, 1]
-    >>> out.occurrence_rate.round(2).tolist()
-    [0.04, 0.02]
-    >>> out.rrup.round(2).tolist()
-    [106.15, 106.0]
-    """
-    if len(ctx) < 2 or not numpy.isfinite(ctx.occurrence_rate).all():
-        return ctx  # nothing to collapse or nonpoissonian ruptures
-    names = set(ctx.dtype.names)
-    dparams = sorted((set(dparams) | {'rrup'}) & names)
-    cols = _rup_key_cols(ctx, rparams)  # sids and rounded rupture params
-    for par in dparams:
-        d = ctx[par]
-        logd = numpy.sign(d) * numpy.log1p(numpy.abs(d))
-        cols.append(numpy.round(logd / prec).astype(numpy.int64))
-    # For the doctest, column_stack(cols) is [[0., 6.5, 467.],
-    #                                       [0., 6.5, 467.],
-    #                                       [1., 6.5, 467.]]:
-    # Fields: sids, mag (unchanged), rrup (distance bin).
-    # Equal rows are merged.
-    idx, inv = _groups(cols)
-    if len(idx) == len(ctx):
-        return ctx
-    rates = ctx.occurrence_rate
-    tot = numpy.bincount(inv, rates)
-    out = ctx[idx]  # a copy
-    for par in dparams:
-        out[par] = numpy.bincount(inv, rates * ctx[par]) / tot
-    out.occurrence_rate = tot
-    return out
-
-
-def _key_col(values, par):
-    # values of a rupture parameter used as grouping key in collapse_ctx: the
-    # angles are rounded to 0.1 degrees and the width to 0.1 km, since the
-    # widths of the ruptures of a fault differ by mesh noise (5.987 vs 6 km)
-    # and would block the merges; NaN compares unequal to itself, so the
-    # parameters which are not defined (all NaN, e.g. crjb) become a sentinel
-    if par in {'dip', 'strike', 'rake', 'width'}:
-        values = numpy.round(values, 1)
-    if values.dtype.kind == 'f' and numpy.isnan(values).any():
-        values = numpy.where(numpy.isnan(values), -999., values)
-    return values
-
-
-def _rup_key_cols(ctx, rparams):
-    # grouping key of collapse_ctx without the distances: the site IDs and
-    # the rupture parameters, rounded as in _key_col
-    names = set(ctx.dtype.names)
-    return [ctx['sids'].astype(numpy.int64)] + [
-        _key_col(ctx[par], par) for par in sorted(set(rparams) & names)]
-
-
-def _groups(cols):
-    # group the equal rows of the key columns, as numpy.unique(column_stack(
-    # cols), axis=0, return_index=True, return_inverse=True) does, but about
-    # twice as fast: a stable lexsort and a diff; returns the index of the
-    # first row of each group and the group of each row
-    order = numpy.lexsort(cols[::-1])
-    new = numpy.zeros(len(order), bool)
-    new[:1] = True
-    for col in cols:
-        c = col[order]
-        new[1:] |= c[1:] != c[:-1]
-    inv = numpy.empty(len(order), numpy.int64)
-    inv[order] = numpy.cumsum(new) - 1
-    return order[new], inv
-
-
 # helper used to populate contexts for planar ruptures
 def _get_ctx_planar(cmaker, builder, mag, mrate, magi, planar, sites,
                     src_id, src_offset, tom):
@@ -577,10 +476,9 @@ def _get_ctx_planar(cmaker, builder, mag, mrate, magi, planar, sites,
     return zeroctx.flatten()  # shape N*U
 
 
-def genctxs_Pp(src, sitecol, cmaker, prec=0, psdists=()):
+def genctxs_Pp(src, sitecol, cmaker, psdists=()):
     """
-    Context generator for point sources and collapsed point sources;
-    the contexts are collapsed with precision `prec` if it is nonzero.
+    Context generator for point sources and collapsed point sources.
     Yields pairs (ks, ctx), being ks the indices of the pointsource
     distances `psdists` (sorted, by default the one of the cmaker)
     for which the context array is valid
@@ -622,13 +520,6 @@ def genctxs_Pp(src, sitecol, cmaker, prec=0, psdists=()):
         ctxt = ctx[ctx.rrup < magdist]
         if getattr(src, 'count_nogrid', False):
             cmaker.cfactor[2] += len(ctxt)
-        # summing the rates is exact only for Poissonian occurrences
-        poissonian = not isinstance(tom, NegativeBinomialTOM)
-        if prec and poissonian and len(ctxt):
-            nctxt = len(ctxt)
-            ctxt = collapse_ctx(ctxt, cmaker.REQUIRES_RUPTURE_PARAMETERS,
-                                 cmaker.REQUIRES_DISTANCES, prec)
-            cmaker.cfactor[1] += nctxt - len(ctxt)  # removed by collapsing
         if len(ctxt):
             yield ks, ctxt
 
@@ -815,7 +706,6 @@ class ContextMaker(object):
 
     def _init1(self, param):
         self.dparam = {}  # multifault cache
-        self.dparam_sids = None  # the sites of the multifault cache
         if 'poes' in param:
             self.poes = param['poes']
         if 'imtls' in param:
@@ -853,7 +743,6 @@ class ContextMaker(object):
         self.num_epsilon_bins = param.get('num_epsilon_bins', 1)
         self.disagg_bin_edges = param.get('disagg_bin_edges', {})
         self.ps_grid_spacing = param.get('ps_grid_spacing')
-        self.collapse_precision = param.get('collapse_precision', 0)
         self.split_sources = self.oq.split_sources
 
     def _init2(self, param, extraparams):
@@ -922,8 +811,8 @@ class ContextMaker(object):
         self.upd_mon = monitor('updating pnes', measuremem=False)
         self.task_no = getattr(monitor, 'task_no', 0)
         self.out_no = getattr(monitor, 'out_no', self.task_no)
-        # [0] contexts after collapsing, [1] removed by collapse_precision,
-        # [2] contexts before collapse_precision for the gridding baseline,
+        # [0] computed contexts, [1] not used, always zero,
+        # [2] contexts of the gridded point sources,
         # [3] contexts saved by the variant sources optimization, i.e. the
         # extra contexts the variants would generate if computed separately
         # (see rmap_maker.update_variants), [4] estimated contexts of the
@@ -1168,8 +1057,7 @@ class ContextMaker(object):
             elif getattr(src, 'location', None):  # point source
                 # the contexts are shared between the distances
                 self._init_sites(sites)
-                for ks, ctx in genctxs_Pp(src, sites, self,
-                                          self.collapse_precision, psdists):
+                for ks, ctx in genctxs_Pp(src, sites, self, psdists):
                     for k in ks:
                         bypsd[k].append(ctx)
             else:  # the pointsource distance is irrelevant
@@ -1287,11 +1175,6 @@ class ContextMaker(object):
         :yields: a context array for each rupture
         """
         magdist = self.maximum_distance(same_mag_rups[0].mag)
-        # positions of the sites in the multifault cache, which is built on
-        # all the sites, while the sites can be a tile (see _collapse_by_mag)
-        pos = None
-        if self.dparam and len(sites) < len(self.dparam_sids):
-            pos = numpy.searchsorted(self.dparam_sids, sites.sids)
         for rup in same_mag_rups:
             # NB: the monitor is entered once per rupture, since the
             # building of the contexts is the critical section; the
@@ -1299,22 +1182,20 @@ class ContextMaker(object):
             # spent by the caller (the PoE update) would be counted too.
             # Only the contexts of a single rupture are held in memory
             with self.ctx_mon:
-                ctxs = list(self._genctx(rup, sites, src_id, magdist, pos))
+                ctxs = list(self._genctx(rup, sites, src_id, magdist))
             yield from ctxs
 
-    def _genctx(self, rup, sites, src_id, magdist, pos=None):
+    def _genctx(self, rup, sites, src_id, magdist):
         """
         :param rup: a rupture
         :param sites: a (filtered) site collection
         :param src_id: source index
         :param magdist: integration time, i.e. the maximum distance
-        :param pos: positions of the sites in the multifault cache or None
         :yields: a context array for the given rupture
         """
         dparam = self.dparam
         if dparam:
-            idx = slice(None) if pos is None else pos
-            rrups = _get(rup.surface.surfaces, 'rrup', dparam, idx)
+            rrups = _get(rup.surface.surfaces, 'rrup', dparam)
             rrup = numpy.min(rrups, axis=0)
         else:
             rrup = get_distances(rup, sites, 'rrup')
@@ -1333,7 +1214,6 @@ class ContextMaker(object):
         '''
         rparams = self.get_rparams(rup)
         ctx = self._make_ctx(rparams, r_sites, rrup, mask)
-        dmask = mask if pos is None else pos[mask]  # for the cache
 
         params = self.REQUIRES_DISTANCES - {'rrup'}
         if self.fewsites or 'clon' in params or 'clat' in params:
@@ -1341,11 +1221,11 @@ class ContextMaker(object):
 
         # compute tu only once
         if dparam and ('rx' in params or 'ry0' in params):
-            tu = _get_tu(rup, dparam, dmask)
+            tu = _get_tu(rup, dparam, mask)
         else:
             tu = None
         for param in params - {'clon', 'clat'}:
-            set_distances(ctx, rup, r_sites, param, dparam, dmask, tu)
+            set_distances(ctx, rup, r_sites, param, dparam, mask, tu)
 
         # PFD multi-fault reference-line metrics: fill only the methods
         # the configured PFD models declare (cmaker.pfd_methods); single
@@ -1412,29 +1292,7 @@ class ContextMaker(object):
         for rups, sites in rups_sites:  # ruptures with the same magnitude
             yield from self.genctxs(rups, sites, src_id)
 
-    def _collapse_by_mag(self, src, rups_sites, src_id, prec):
-        # fraction of the (rupture, site) pairs giving a context, estimated
-        # in preclassical (see estimate_weight), otherwise 1
-        frac = getattr(src, 'ctx_frac', 1.)
-        for rups, sites in rups_sites:  # ruptures with the same magnitude
-            # the sites are split in tiles to avoid running out of memory for
-            # HimalayanTrust in CHN, which has over 50,000 ruptures per mag;
-            # since the work per rupture is repeated for each tile, the tiles
-            # are sized on the expected contexts, not on all the pairs
-            nctxs = frac * len(rups) * len(sites)
-            ntiles = int(numpy.ceil(nctxs / COLLAPSE_PAIRS))
-            for tile in sites.split_in_tiles(ntiles):
-                ctxs = list(self.genctxs(rups, tile, src_id))
-                if ctxs:  # otherwise no rupture is close to the sites
-                    ctx = self.recarray(ctxs)
-                    out = collapse_ctx(
-                        ctx, self.REQUIRES_RUPTURE_PARAMETERS,
-                        self.REQUIRES_DISTANCES, prec)
-                    self.cfactor[1] += len(ctx) - len(out)  # removed
-                    yield out
-
     def _build_dparam(self, src, sitecol):
-        self.dparam_sids = sitecol.sids
         dparams = {'rjb', 'tuw'}
         if self.fewsites:
             dparams |= {'clon_clat'}
@@ -1468,11 +1326,7 @@ class ContextMaker(object):
         """
         self._init_sites(sitecol)
         if getattr(src, 'location', None):
-            # collapse only in classical, as for the other sources
-            prec = 0
-            if step == 1 and src_id != -1:
-                prec = self.collapse_precision
-            return (ctx for _ks, ctx in genctxs_Pp(src, sitecol, self, prec))
+            return (ctx for _ks, ctx in genctxs_Pp(src, sitecol, self))
         elif hasattr(src, 'source_id'):  # other source
             if src.code == b'F' and step == 1:
                 with self.sec_mon:
@@ -1499,10 +1353,6 @@ class ContextMaker(object):
         else:  # in event based we get a list with a single rupture
             rups_sites = [(src, sitecol)]
             src_id = -1
-        prec = self.collapse_precision
-        # the non-parametric sources (code N) have no occurrence rates
-        if (prec and step == 1 and src_id != -1 and src.code != b'N'):
-            return self._collapse_by_mag(src, rups_sites, src_id, prec)
         ctxs = self.gen_contexts(rups_sites, src_id)
         if len(rups_sites) == 1 and not self.minimum_distance:
             # fast lane for event based with no minimum_distance
@@ -1628,11 +1478,6 @@ class ContextMaker(object):
         :param ctx: a context array
         :param rup_mutex: dictionary (src_id, rup_id) -> weight
         """
-        if self.collapse_precision and not rup_mutex and not self.cluster:
-            groups = self._gsim_groups()
-            if len(groups) > 1:
-                self._update_by_group(pmap, ctx, groups)
-                return
         for poes, mea, sig, tau, ctxt in self.gen_poes(ctx):
             # ctxt contains an unique magnitude
             if rup_mutex:
@@ -1643,35 +1488,6 @@ class ContextMaker(object):
                     pmap.array[sidx] *= 1. - poe
             else:
                 pmap.update_indep(poes, ctxt, self.tom.time_span)
-
-    def _gsim_groups(self):
-        # group the gsims requiring the same rupture parameters and
-        # distances; returns a list of triples (gidxs, rparams, dparams)
-        groups = {}
-        for g, gsim in enumerate(self.gsims):
-            key = (frozenset(gsim.REQUIRES_RUPTURE_PARAMETERS),
-                   frozenset(gsim.REQUIRES_DISTANCES))
-            groups.setdefault(key, []).append(g)
-        return [(gidxs, key[0], key[1]) for key, gidxs in groups.items()]
-
-    def _update_by_group(self, pmap, ctx, groups):
-        # collapse the contexts once per group of gsims, using only the
-        # parameters required by the group, so that the groups requiring
-        # fewer parameters collapse more; then the poes of each group are
-        # computed in a vectorized way and update the columns of the group
-        G = len(self.gsims)
-        after0 = self.cfactor[0]  # incremented by gen_poes for each group
-        after = 0.  # average number of contexts per gsim after collapsing
-        for gidxs, rparams, dparams in groups:
-            cctx = collapse_ctx(ctx, rparams, dparams, self.collapse_precision)
-            after += len(cctx) * len(gidxs) / G
-            cm = self.copy(gsims=[self.gsims[g] for g in gidxs])
-            for poes, _mea, _sig, _tau, ctxt in cm.gen_poes(cctx):
-                for k, g in enumerate(gidxs):
-                    pmap.update_indep(poes[:, :, k:k+1], ctxt,
-                                      self.tom.time_span, gslc=slice(g, g+1))
-        self.cfactor[0] = after0 + after
-        self.cfactor[1] += len(ctx) - after  # removed by collapsing
 
     # called by gen_poes and by the GmfComputer
     def get_mean_stds(self, ctxs, split_by_mag=True):
@@ -1821,8 +1637,6 @@ class ContextMaker(object):
             return EPS
         N = len(srcfilter.sitecol.complete)
         src.nctxs = C * srcfilter.multiplier
-        # used to size the tiles in _collapse_by_mag
-        src.ctx_frac = min(C / (src.num_ruptures * src.nsites), 1.)
         # NB: a collapsed point source with thousands of ruptures and
         # a couple of surviving contexts is much more expensive than
         # its nctxs suggests. The number of pairs is the relevant
