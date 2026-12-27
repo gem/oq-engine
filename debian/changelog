@@ -1,3 +1,7 @@
+  [Johnny Kao]
+  * Reduced unnecessary array materialization in ground-motion models,
+    conditioned GMFs, classical risk, truncated MVN and GMF indexing.
+
   [Michele Simionato]
   * Fixed the impact jobs producing country reports, which were marked as
     complete before their outputs were available.

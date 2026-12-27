@@ -352,11 +352,10 @@ class AristeidouEtAl2024(GMPE):
         stddevs = np.asarray((self.DATA["total_stdev"],
                               self.DATA["inter_stdev"],
                               self.DATA["intra_stdev"]))
-        stddevs = np.expand_dims(stddevs, axis=2).repeat(
-            ctx_params.shape[0], axis=2)
-
         # Transform the standard deviations from log10 to natural logarithm
         stddevs = np.log(10**stddevs)
+        stddevs = np.broadcast_to(
+            stddevs[:, :, None], stddevs.shape + (ctx_params.shape[0],))
 
         # Get the means and stddevs at index corresponding to the IM
         mean[:], stddevs = _get_means_stddevs(

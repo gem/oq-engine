@@ -1652,7 +1652,7 @@ def conditioned(computer, conditioner, monitor):
         mu, ta, ph, _msg = conditioner.get_mu_tau_phi(
             m, imt, monitor, compute_covs)
         if not compute_covs:
-            MNE[m, :, :E] = mu.repeat(E, axis=1)
+            MNE[m, :, :E] = mu
         else:
             MNE[m, :, :E] = computer._compute_mvn(mu, ta, ph, E)
         MNE[m, :, E] = mu[:, 0]  # shape (N, 1) -> N

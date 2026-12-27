@@ -425,10 +425,11 @@ class GmfComputer(object):
             num_sites = len(self.ctx.sids)
             eids = self.eid[event_indices]
             rlzs = self.rlz[event_indices]
-            eid_sid_rlz = np.array([
-                np.repeat(eids, num_sites),
-                np.tile(self.ctx.sids, len(event_indices)),
-                np.repeat(rlzs, num_sites)], dtype=U32)
+            eid_sid_rlz = np.empty((3, len(eids), num_sites), U32)
+            eid_sid_rlz[0] = eids[:, None]
+            eid_sid_rlz[1] = self.ctx.sids
+            eid_sid_rlz[2] = rlzs[:, None]
+            eid_sid_rlz = eid_sid_rlz.reshape(3, -1)
 
         for key, val in sorted(data.items()):
             data[key] = np.concatenate(data[key], axis=-1, dtype=F32)
