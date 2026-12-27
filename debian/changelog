@@ -1,3 +1,6 @@
+  [Johnny Kao]
+  * Reduced peak memory usage when checksumming large input files.
+
   [Michele Simionato]
   * Fixed the impact jobs producing country reports, which were marked as
     complete before their outputs were available.
