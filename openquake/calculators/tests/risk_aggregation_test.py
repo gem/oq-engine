@@ -74,7 +74,8 @@ def test_compose_peril_damage_counts(number, realizations, tmp_path):
     monitor.filename = str(tmp_path / 'calc.hdf5')
     with hdf5.File(monitor.filename, 'w') as h5:
         h5['_risk_worker/aggids'] = numpy.array([[0]])
-    oq = SimpleNamespace(R=realizations, L=1, K=1, float_dmg_dist=True)
+    oq = SimpleNamespace(R=realizations, L=1, K=1,
+                         discrete_damage_distribution=False)
     gmfs = pandas.DataFrame(dict(sid=[0, 0], eid=[0, 1]))
     dd5 = numpy.array([[[[[0., 1., 3.]], [[.8, .2, 3.]]]],
                        [[[[0., 1., 7.]], [[.5, .5, 7.]]]]]) * number
