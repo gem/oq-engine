@@ -1,3 +1,7 @@
+  [Johnny Kao]
+  * Reduced memory and computation for sparse loss curves by avoiding
+    unnecessary zero-loss padding when post-loss amplification is disabled.
+
   [Michele Simionato]
   * Fixed the impact jobs producing country reports, which were marked as
     complete before their outputs were available.
