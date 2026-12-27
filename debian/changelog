@@ -1,9 +1,9 @@
   [Michele Simionato]
   * Fixed `calibration_only=true` raising an error at the end of the
     calibration in classical calculations
-  * Added an experimental parameter `ps_grid_levels` to use finer grids for
-    the sites close to the gridded point sources; it is calibrated by
-    `ps_grid_spacing=auto`, unless it is set by the user
+  * Used finer grids for the sites within the `pointsource_distance` from the
+    gridded point sources, thus making the calculations with `ps_grid_spacing`
+    both faster (2.4 times in TEM) and more precise
   * Improved the precision of the `pointsource_distance` approximation, with
     or without `ps_grid_spacing`, by using the same distance for all the
     magnitudes of a point source
