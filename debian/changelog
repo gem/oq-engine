@@ -1,4 +1,5 @@
   [Michele Simionato]
+  * Extended `magnitude_rounding` to the simple, complex and kite faults
   * Computed the mean and standard deviations ~1.4 times faster in large
     calculations, by passing to the GMPEs contexts with contiguous fields
   * Optimized KuehnEtAl2020 (interpolation of sigma_mu), the hanging wall

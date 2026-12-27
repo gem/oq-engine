@@ -26,7 +26,8 @@ from openquake.hazardlib import pmf, geo, valid, source_weight
 from openquake.baselib.general import AccumDict, groupby
 from openquake.hazardlib.cmakers import get_cmakers, read_unc_ts_sets
 from openquake.hazardlib.contexts.point import PSD_EXACT, count_psdist
-from openquake.hazardlib.contexts.magnitudes import set_mag_rates
+from openquake.hazardlib.contexts.magnitudes import (
+    round_sources, POINTS, FAULTS, MAX_FAULT_STEP)
 from openquake.hazardlib.source.point import grid_point_sources
 from openquake.hazardlib.source.base import get_code2cls
 from openquake.hazardlib.source_group import (
@@ -228,9 +229,7 @@ def filter_weight(srcs, sf, cmaker, secparams, monitor):
     if not splits:
         return {}
 
-    if cmaker.magnitude_rounding and N > oq.max_sites_disagg:
-        # NB: with few sites all the ruptures are kept for the disaggregation
-        set_mag_rates(splits, cmaker.magnitude_rounding)
+    splits = _round(splits, POINTS, cmaker, N)
     source_weight.set_weight(cmaker, splits, sf)
     dic = {splits[0].grp_id: splits}
     psd = max_psdist(cmaker.pointsource_distance)
@@ -255,6 +254,18 @@ def _warn_ungridded(src_groups, ps_grid_spacing):
             'ps_grid_spacing is not used for %d source(s) modified by the '
             'uncertainties: %s', len(ids), ' '.join(ids[:10]) +
             (' ...' if len(ids) > 10 else ''))
+
+
+# apply the magnitude_rounding to the sources with the given codes, but not
+# with few sites, since all the ruptures are kept for the disaggregation,
+# and not in event based, since it would change the ruptures
+def _round(srcs, codes, cmaker, N):
+    oq = cmaker.oq
+    if (not oq.magnitude_rounding or N <= oq.max_sites_disagg or
+            'event_based' in oq.calculation_mode):
+        return srcs
+    min_mag = getdefault(oq.minimum_magnitude, srcs[0].tectonic_region_type)
+    return round_sources(srcs, codes, oq.magnitude_rounding, min_mag)
 
 
 # split by magnitude the simple, complex and kite faults with many
@@ -298,7 +309,8 @@ def preclassical(sources, sf, cmaker, secparams, num_tasks, monitor=None):
     else:
         srcs = sources
     if cmaker.split_sources:
-        srcs = _split_big_faults(srcs)
+        N = len(sf.sitecol) if sf.sitecol else 0
+        srcs = _split_big_faults(_round(srcs, FAULTS, cmaker, N))
 
     Ns = cmaker.oq.concurrent_tasks // num_tasks + 2
     # produce subtasks of kind set_weight
@@ -461,6 +473,9 @@ class PreClassicalCalculator(base.HazardCalculator):
                 'Using equivalent distance approximation and '
                 'collapsing hypocenters and nodal planes')
         _warn_ungridded(csm.src_groups, oq.ps_grid_spacing)
+        if oq.magnitude_rounding > MAX_FAULT_STEP:
+            logging.info('For the faults the magnitude_rounding is at most %s',
+                         MAX_FAULT_STEP)
         multifaults = []
         cmakers = self.cmakers.to_array()
         for sg in csm.src_groups:
