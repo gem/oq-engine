@@ -60,6 +60,12 @@ TWO24 = 2 ** 24
 TWO30 = 2 ** 30
 TWO32 = 2 ** 32
 GZIP = 'gzip'
+# dataset nctxs: 'exact' is the estimated number of contexts without the
+# approximations on the point sources, 'collapsed' the number of contexts
+# actually computed and 'separate' the number of contexts if the variants of
+# the sources were computed separately
+CTX_EST = numpy.dtype([('exact', numpy.int64), ('collapsed', numpy.int64),
+                       ('separate', numpy.int64)])
 BUFFER = 1.5  # enlarge the pointsource_distance sphere to fix the weight;
 # with BUFFER = 1 we would have lots of apparently light sources
 # collected together in an extra-slow task, as it happens in SHARE
@@ -951,7 +957,7 @@ class ClassicalCalculator(base.HazardCalculator):
         # [2] contexts of the gridded sources before magnitude_rounding,
         # [3] contexts saved by the variant sources optimization,
         # [4] estimated contexts of the gridded sources without gridding
-        self.cfactor = numpy.zeros(5)
+        self.cfactor = numpy.zeros(3)
         self.dparam_mb = 0
         self.source_mb = 0
         self.rel_ruptures = AccumDict(accum=0)  # grp_id -> rel_ruptures
@@ -1034,8 +1040,7 @@ class ClassicalCalculator(base.HazardCalculator):
                 raise RuntimeError('The sites are far from all seismic sources'
                                    ' included in the hazard model')
         else:
-            self.store_grid()
-            self.log_cfactor()
+            self.store_cfactor()
         self.store_info()
         if self.dparam_mb > 1:
             logging.info('maximum size of the dparam cache=%.1f MB',
@@ -1052,80 +1057,24 @@ class ClassicalCalculator(base.HazardCalculator):
                 self.datastore['mean_rates_by_src/array'][()])
         return True
 
-    def store_grid(self):
+    def store_cfactor(self):
         """
-        Store in the nctxs dataset the computed contexts
-        in the 'collapsed' field, the contexts of the gridded point sources
-        before magnitude_rounding in the 'gridded' field and the contexts
-        without the variant sources optimization in the 'separate' field,
-        see contexts.py. The 'exact' field is set to the estimated contexts
-        of the gridded point sources without gridding, if any (see
-        contexts.point._count_nogrid); otherwise, if ps_grid_spacing
-        is set and there is no estimate in the 'exact'
-        field, it is set to the contexts before magnitude_rounding,
-        counted for all source types.
+        Store in the nctxs dataset the number of contexts (see CTX_EST) and
+        log the reduction due to the approximations on the point sources
+        and to the variant sources optimization, if any.
         """
-        after, removed, gridded, saved, nogrid = self.cfactor
-        est = numpy.zeros(1, preclassical.CTX_EST)
-        if 'nctxs' in self.datastore:
-            # NB: the dataset can lack some fields, if it was stored by
-            # an older version of the engine
-            old = self.datastore['nctxs'][()]
-            for name in old.dtype.names:
-                est[name] = old[name]
-        est['gridded'] = int(gridded)
-        est['collapsed'] = int(after)
-        est['separate'] = int(after + saved)
-        oq = self.oqparam
-        if nogrid:
-            est['exact'] = int(nogrid)
-        elif oq.ps_grid_spacing and est['exact'][0] == 0:
-            est['exact'] = int(after + removed)
-        self.datastore['nctxs'] = est
-
-    def log_cfactor(self):
-        """
-        Log the overall context reduction, including point-source gridding
-        and the reduction due to the pointsource_distance approximation.
-        Log the reduction due to the variant sources optimization, if any.
-        """
-        after, removed, gridded, saved, _nogrid = self.cfactor
-        before = after + removed
-        # NB: the estimates are zero when not computed, see CTX_EST
-        psdist, exact, grid = 0, 0, 0
-        if 'nctxs' in self.datastore:
-            est = self.datastore['nctxs'][0]
-            psdist, exact, grid = est['psd100'], est['exact'], est['gridded']
-        factors = {}
-        estimated = ''
-        if grid > 0:  # the gridded sources have been estimated
-            # Replace only the gridded sources' original context count;
-            # other sources and their rounding reduction remain included.
-            factors['gridding'] = (
-                before + max(float(exact) - gridded, 0.)) / before
-            estimated = 'estimated '
-        elif psdist > 0:
-            # pointsource_distance approximation without gridding, see
-            # contexts.point.count_psdist: contexts with PSD_EXACT over
-            # the others
-            factors['psdist'] = exact / psdist
-        if removed:
-            # by magnitude_rounding; it is counted only for the point
-            # sources, since the faults are rounded in preclassical
-            factors['rounding'] = before / after
-        msg = 'cfactor = {:_d}, {}reduction factor {:.2f}'.format(
-            int(after), estimated, numpy.prod(list(factors.values())))
-        if len(factors) > 1:
-            msg += ' (%s)' % ' x '.join(
-                '%s %.2f' % item for item in factors.items())
-        elif factors:
-            msg += ' (%s)' % list(factors)[0]
-        logging.info(msg)
-        if saved:  # see the 'separate' field of the nctxs dataset
+        computed, approx, variants = self.cfactor
+        exact = computed + max(approx, 0)  # approx is an estimate
+        separate = computed + variants
+        self.datastore['nctxs'] = numpy.array(
+            [(exact, computed, separate)], CTX_EST)
+        logging.info('cfactor = {:_d}, estimated reduction factor {:.2f}'
+                     .format(int(computed), exact / computed))
+        if variants:
             logging.info('The variant sources optimization reduced the '
                          'contexts from {:_d} to {:_d}, a factor {:.2f}'
-                         .format(int(after + saved), int(after),
-                                 (after + saved) / after))
+                         .format(int(separate), int(computed),
+                                 separate / computed))
 
     def _pre_execute(self):
         oq = self.oqparam

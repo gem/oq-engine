@@ -363,7 +363,7 @@ hazard_uhs-std.csv
         self.assertEqual(est['collapsed'], 15)
         self.assertEqual(est['separate'], 105)
         tbl = view('context_reduction', self.calc.datastore)
-        self.assertIn('| variants factor | 7.00', tbl)
+        self.assertIn('| variants factor       | 7.00', tbl)
 
     def test_gids_numbering(self):
         # Task routing uses core gids; context makers keep local GSIM

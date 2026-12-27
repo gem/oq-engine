@@ -525,7 +525,7 @@ def update_variants(cm, pnemaps, mag_ratios, tspan, ctxs, sidxs):
             # number of variants per source
             nvariants = (mag_factors > 0).sum(axis=0)
             nctxs = numpy.bincount(si, minlength=S)  # contexts per source
-            cm.cfactor[3] += nvariants @ nctxs - count
+            cm.cfactor[2] += nvariants @ nctxs - count
         if linear and S * pnemaps[0].array.size <= MAX_LINEAR:
             _update_poisson(cm, pnemaps, mag_factors, ctxt, si, itime)
             continue

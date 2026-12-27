@@ -461,19 +461,18 @@ def view_performance(token, dstore):
 @view.add('context_reduction')
 def view_context_reduction(token, dstore):
     """
-    Display the number of contexts stored in the nctxs dataset (zero
-    when not computed, see preclassical.CTX_EST) and the reduction factor
-    due to the variant sources optimization, i.e. the ratio between the
-    contexts without the optimization ('separate') and the contexts
-    actually computed ('collapsed')
+    Display the number of contexts stored in the nctxs dataset (see
+    classical.CTX_EST) and the reduction factors due to the approximations
+    on the point sources and to the variant sources optimization
     """
     est = dstore['nctxs'][0]
     rows = [[name, '{:_d}'.format(int(est[name]))]
             for name in est.dtype.names]
     names = est.dtype.names
-    if 'separate' in names and est['collapsed'] and est['separate']:
-        factor = est['separate'] / est['collapsed']
-        rows.append(['variants factor', '%.2f' % factor])
+    for name, label in [('exact', 'approximations factor'),
+                        ('separate', 'variants factor')]:
+        if name in names and est['collapsed'] and est[name]:
+            rows.append([label, '%.2f' % (est[name] / est['collapsed'])])
     return text_table(rows, ['field', 'contexts'], ext='org')
 
 

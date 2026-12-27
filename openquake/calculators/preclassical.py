@@ -25,7 +25,6 @@ from openquake.baselib import general, parallel, hdf5
 from openquake.hazardlib import pmf, geo, valid, source_weight
 from openquake.baselib.general import AccumDict, groupby
 from openquake.hazardlib.cmakers import get_cmakers, read_unc_ts_sets
-from openquake.hazardlib.contexts.point import PSD_EXACT, count_psdist
 from openquake.hazardlib.contexts.magnitudes import (
     round_sources, POINTS, FAULTS, MAX_FAULT_STEP)
 from openquake.hazardlib.source.point import grid_point_sources
@@ -47,18 +46,6 @@ F64 = numpy.float64
 GB = 2 ** 30
 TWO24 = 2 ** 24
 TWO32 = 2 ** 32
-# context estimates stored in the datastore as dataset 'nctxs'
-# NB: 'exact' is the number of contexts with PSD_EXACT (when gridding,
-# of the point sources without gridding, see contexts.point._count_nogrid),
-# 'psd100' the number of contexts with the pointsource_distance of the
-# user, when not gridding (see count_psdist), 'gridded' is the number of
-# contexts of the gridded point sources before magnitude_rounding,
-# 'collapsed' the number of contexts actually computed and
-# 'separate' the number of contexts without the variant sources
-# optimization, i.e. if the variants of the sources were computed separately
-CTX_EST = numpy.dtype([('exact', numpy.int64), ('psd100', numpy.int64),
-                       ('gridded', numpy.int64), ('collapsed', numpy.int64),
-                       ('separate', numpy.int64)])
 
 
 # one real site per H3 cell of resolution `res`, as a complete collection;
@@ -164,19 +151,6 @@ def filter_mag(srcs, min_mag, strict, bysrc=False):
     return out
 
 
-def max_psdist(psd):
-    """
-    :param psd: a pointsource_distance, i.e. a number, a dictionary
-        TRT -> pointsource_distance, or a list of (mag, distance) pairs
-    :returns: the largest distance of the pointsource_distance
-    """
-    if isinstance(psd, dict):
-        return max(max_psdist(val) for val in psd.values())
-    if isinstance(psd, list):  # magnitude-dependent distances
-        return max(dist for _mag, dist in psd)
-    return psd
-
-
 def filter_weight(srcs, sf, cmaker, secparams, monitor):
     """
     Filter and weight the sources. Also split them, except for
@@ -231,15 +205,7 @@ def filter_weight(srcs, sf, cmaker, secparams, monitor):
 
     splits = _round(splits, POINTS, cmaker, N)
     source_weight.set_weight(cmaker, splits, sf)
-    dic = {splits[0].grp_id: splits}
-    psd = max_psdist(cmaker.pointsource_distance)
-    if not cmaker.ps_grid_spacing and psd < PSD_EXACT:
-        # estimate the reduction due to the pointsource_distance approximation
-        # on the split sources, the ones used in classical
-        pts = [src for src in splits if hasattr(src, 'location')]
-        if pts:
-            dic.update(count_psdist(pts, sf, cmaker))
-    return dic
+    return {splits[0].grp_id: splits}
 
 
 def _warn_ungridded(src_groups, ps_grid_spacing):
@@ -300,12 +266,6 @@ def preclassical(sources, sf, cmaker, secparams, num_tasks, monitor=None):
             else:
                 srcs.append(src)
         srcs = grid_point_sources(srcs, cmaker.ps_grid_spacing)
-        # the contexts of the gridded point sources are counted in
-        # classical, together with an estimate of the contexts without
-        # gridding, to log the reduction (see contexts.point._count_nogrid)
-        for src in srcs:
-            if hasattr(src, 'location'):
-                src.count_nogrid = True
     else:
         srcs = sources
     if cmaker.split_sources:
@@ -553,11 +513,6 @@ class PreClassicalCalculator(base.HazardCalculator):
             res = smap.reduce()
         else:
             res = {}
-        psdist_ctxs = res.pop('psdist_ctxs', 0)
-        exact_ctxs = res.pop('exact_ctxs', 0)
-        if exact_ctxs:  # used in classical.log_cfactor
-            self.datastore['nctxs'] = numpy.array(
-                [(exact_ctxs, psdist_ctxs, 0, 0, 0)], CTX_EST)
         atomic = set(src.grp_id for src in atomic_sources)
         if atomic:  # case_35
             for grp_id, srcs in groupby(

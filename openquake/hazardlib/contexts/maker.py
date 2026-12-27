@@ -360,13 +360,12 @@ class ContextMaker(object):
         self.upd_mon = monitor('updating pnes', measuremem=False)
         self.task_no = getattr(monitor, 'task_no', 0)
         self.out_no = getattr(monitor, 'out_no', self.task_no)
-        # [0] contexts, [1] estimated contexts removed by magnitude_rounding,
-        # [2] contexts of the gridded sources before magnitude_rounding,
-        # [3] contexts saved by the variant sources optimization, i.e. the
+        # [0] computed contexts, [1] estimated contexts saved by the
+        # approximations on the point sources (see point._count_exact),
+        # [2] contexts saved by the variant sources optimization, i.e. the
         # extra contexts the variants would generate if computed separately
-        # (see rmap_maker.update_variants), [4] estimated contexts of the
-        # gridded point sources without gridding (see _count_nogrid)
-        self.cfactor = numpy.zeros(5)
+        # (see rmap_maker.update_variants)
+        self.cfactor = numpy.zeros(3)
 
     def copy(self, **kw):
         """

@@ -112,8 +112,9 @@ significant difference. For instance, in the Tonga model, the
 
 The engine now records the number of contexts in the `nctxs` dataset and
 provides the `oq show context_reduction` view, which displays the
-reduction factors due to gridding, `pointsource_distance`,
-`magnitude_rounding` and the variant-sources optimization.
+reduction factors due to the approximations on the point sources (gridding,
+`pointsource_distance` and `magnitude_rounding` together) and to the
+variant-sources optimization.
 
 Other performance improvements include faster Joyner-Boore distances for
 2D meshes (about four times faster in the Alaska model), an improved
