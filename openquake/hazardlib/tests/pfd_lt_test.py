@@ -24,7 +24,7 @@ import pytest
 
 from openquake.baselib.node import Node
 from openquake.hazardlib import lt, logictree
-from openquake.hazardlib.pfd_lt import PFDLogicTree, source_basename
+from openquake.hazardlib.pfd_lt import PFDLogicTree
 from openquake.hazardlib.lt import LogicTreeError
 
 
@@ -414,7 +414,7 @@ def test_sampling_h5_roundtrip(tmp_path):
             [rlz.lt_path for rlz in tree2.sample(20, tree2.seed)])
 
 
-def test_apply_to_sources_logical_ids(tmp_path):
+def test_apply_to_sources_core_names(tmp_path):
     # applyToSources refers to the sources as the logic trees see them: the
     # fragments "fault:17", "fault:18" of the source "fault" (colon
     # convention), its copies in several files ("!<branch>"), its variants
@@ -423,7 +423,8 @@ def test_apply_to_sources_logical_ids(tmp_path):
         "bs1", "fdhaPrimarySRModel", [("B1", "Moss2013PrimarySR", 1.0)],
         applyToSources="fault"))
     tree = PFDLogicTree(path)
-    for src_id in ("fault", "fault:17", "fault:17!b2", "fault;0", "fault@3"):
+    for src_id in ("fault", "fault:17", "fault:17!b2", "fault!b2",
+                   "fault.3", "fault;0", "fault@3"):
         assert selections(tree, src_id, "normal")[0][1]
     for src_id in ("fault2", "other:17"):
         assert selections(tree, src_id, "normal")[0][1] == {}
@@ -436,12 +437,3 @@ def test_empty_source_filter_rejected(tmp_path, ids):
         applyToSources=ids))
     with pytest.raises(LogicTreeError, match="empty applyToSources"):
         PFDLogicTree(path)
-
-
-def test_source_basename():
-    # the keys of mean_rates_by_src, as CompositeSourceModel.get_basenames:
-    # without the suffixes of fragments, split sources, variants and
-    # copies in several source-model files
-    for src_id in ("fault", "fault:17", "fault.3", "fault;1", "fault!b2",
-                   "fault:17!b2"):
-        assert source_basename(src_id) == "fault"

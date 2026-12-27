@@ -57,8 +57,7 @@ from openquake.hazardlib.codes import NON_PARAMETRIC
 from openquake.hazardlib.map_array import (
     MapArray, compute_hazard_maps, rates_dt)
 from openquake.hazardlib.pfd_lt import (
-    CALC_R_SIGMA_SLOT, R_SIGMA_KM_KEY, PFD_SLOTS_BY_UTYPE, logical_id,
-    source_basename)
+    CALC_R_SIGMA_SLOT, R_SIGMA_KM_KEY, PFD_SLOTS_BY_UTYPE)
 from openquake.pfd.adapter import PFDModelAdapter, style_from_rake
 from openquake.pfd.registry import get_available
 from openquake.pfd.visini import VisiniSecondaryCalculator
@@ -200,8 +199,9 @@ def set_pfd_methods(cmakers, methods):
 def source_ids(fnames):
     """
     :param fnames: paths of source model files
-    :returns: the IDs of their sources as the logic trees see them (see
-        :func:`openquake.hazardlib.pfd_lt.logical_id`), read from the source
+    :returns: the IDs of their sources as the logic trees see them, i.e.
+        without the suffix ":<n>" of the fragments (see
+        :func:`openquake.hazardlib.valid.corename`), read from the source
         elements, whatever the order of their attributes, and not from the
         comments
     """
@@ -209,7 +209,7 @@ def source_ids(fnames):
     for fname in fnames:
         for _event, elem in ElementTree.iterparse(fname):
             if elem.tag.endswith('Source') and 'id' in elem.attrib:
-                ids.add(logical_id(elem.attrib['id']))
+                ids.add(valid.corename(elem.attrib['id']))
     return ids
 
 
@@ -236,10 +236,11 @@ def check_apply_to_sources(pfd_lt, source_model_lt, oq):
             continue
         msg = ('%s: applyToSources="%s": there is no such source in the '
                'source models' % (pfd_lt.filename, src_id))
-        if logical_id(src_id) in known:
+        core = valid.corename(src_id)
+        if core in known:
             msg += ('; by the colon convention "%s" is a fragment of the '
                     'source "%s", which the logic trees refer to' % (
-                        src_id, logical_id(src_id)))
+                        src_id, core))
         raise InvalidFile(msg)
 
 
@@ -346,14 +347,13 @@ def displacement(srcs, cmaker, sitecol, pfd_lt, rlzs_by_ts, bset_values,
                 by_style.setdefault(
                     style_from_rake(ctx.rake[0]), []).append(ctx)
             if ctxs:
-                # the key of mean_rates_by_src, as in csm.get_basenames()
+                # Match CompositeSourceModel.get_basenames, including
+                # user IDs such as a:b and multi-fault tags.
                 src_rate = src_rates.setdefault(
-                    source_basename(src.source_id),
+                    valid.corename(valid.basename(src, ';:.'), '!'),
                     numpy.zeros((N, M, L1), F64))
             for rlz, (style, sctxs) in itertools.product(
                     rlzs_by_ts[trt_smrs], by_style.items()):
-                # applyToSources refers to the source as the logic trees
-                # see it (pfd_lt.logical_id)
                 selections = pfd_lt.selections_for(
                     rlz.extra_rlz.lt_path, src.source_id, style)
                 adapters, r_sigma = get_adapters(

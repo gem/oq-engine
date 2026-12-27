@@ -42,6 +42,13 @@ from openquake.qa_tests_data.pfd import case_9, case_10, case_11
 MAMMARELLA = dict(MSR=0, HDD_str='AGG_N', style='normal', dip_sigma=5.,
                   t_d=2., Zs_sigma=2., t_z=2.)
 
+# Annual rates for the two ruptures of case_4 within
+# maximum_distance (the third reaches the surface too, but is 19.66
+# km away), from the model equations integrated with mpmath
+CASE_4_ANNUAL = numpy.array([0.182622518715, 0.182252871092,
+                             0.175129447371, 0.111614969651,
+                             0.0116108750233])
+
 # fault A of case_10 from 0 to 11 km, with all the hypocentres at 10.8 km
 LOWER = ('<lowerSeismoDepth>12.0', '<lowerSeismoDepth>11.0')
 DIST = ('<rake>-90.0</rake>', '<rake>-90.0</rake><hypoDepthDist>'
@@ -233,18 +240,33 @@ class DisplacementTestCase(CalculatorTestCase):
         # the 2-section rupture spans both kites (no gap bridging)
         self.assertAlmostEqual(float(multi.x_l[0]), 0.25425, places=4)
         self.assertAlmostEqual(float(multi.length[0]), 77.313, places=2)
-        # reference: the annual rates of the 2 ruptures within
-        # maximum_distance (the third reaches the surface too, but is 19.66
-        # km away), from the model equations integrated with mpmath
-        annual = numpy.array([0.182622518715, 0.182252871092,
-                              0.175129447371, 0.111614969651,
-                              0.0116108750233])
+        annual = CASE_4_ANNUAL
         numpy.testing.assert_allclose(
             dstore['mean_rates_by_src'][0, 0, :, 0], annual, rtol=1e-6)
         # 0.440406 at 1 m (before #12260, 1.0)
         numpy.testing.assert_allclose(
             dstore['hcurves-rlzs'][0, 0, 0], -numpy.expm1(-50 * annual),
             rtol=1e-6)
+
+    def test_case_4_tagged_fragment(self):
+        # A filter for 1 must reach 1:17@A. Its rates belong to 1@A.
+        bs = 'branchSetID="bs_1_primary_surf_rup"'
+        dest = self.copy_case(case_4, {
+            'ssm.xml': [('id="1" name="Test1"/>',
+                         'id="1:17" name="Test1"><faults>'
+                         '<fault tag="A" indexes="0"/>'
+                         '</faults></multiFaultSource>')],
+            'pfd_logic_tree.xml': [(bs, bs + ' applyToSources="1"')]})
+        with hdf5.File(os.path.join(dest, 'ssm.hdf5'), 'r+') as f:
+            f.move('1', '1:17')
+        self.run_calc(dest, 'job.ini')
+        dstore = self.calc.datastore
+        by_src = dstore['mean_rates_by_src']
+        idx = list(by_src.src_id).index('1@A')
+        rates = -numpy.log1p(-dstore['hcurves-stats'][0, 0, 0])
+        numpy.testing.assert_allclose(rates, CASE_4_ANNUAL, rtol=1e-6)
+        numpy.testing.assert_allclose(
+            by_src.array[0, 0, :, idx], rates, rtol=1e-6)
 
     def test_case_5(self):
         # a heavy CSV-backed model (Kuehn2024PrimaryFD, aggregate definition)
@@ -791,6 +813,12 @@ class DisplacementTestCase(CalculatorTestCase):
         self.run_calc(dest, 'job.ini')
         numpy.testing.assert_allclose(
             self.calc.datastore['hcurves-stats'][:, 0], ref, rtol=1e-6)
+        # add_bangs gives both fragments a branch suffix. Their rates
+        # must still be stored under the one source name.
+        by_src = self.calc.datastore['mean_rates_by_src']
+        self.assertEqual(list(by_src.src_id), ['fault'])
+        numpy.testing.assert_allclose(
+            by_src.array[..., 0], -numpy.log1p(-ref), rtol=1e-6)
         # a fragment cannot be addressed on its own, as in the source model
         # logic tree, and a source that does not exist is an error
         for src_id, msg in [('fault:17', 'colon convention'),
@@ -802,6 +830,18 @@ class DisplacementTestCase(CalculatorTestCase):
             with self.assertRaises(InvalidFile) as ctx:
                 self.run_calc(dest, 'job.ini')
             self.assertIn(msg, str(ctx.exception))
+
+    def test_case_10_nonnumeric_colon(self):
+        # A non-numeric colon stays in the source column name. Each
+        # fault contributes only at its own site in this one-year job.
+        dest = self.copy_case(case_10, {'source_model.xml': [
+            ('id="A"', 'id="a"'), ('id="B"', 'id="a:b"')]})
+        self.run_calc(dest, 'job.ini')
+        dstore = self.calc.datastore
+        self.assertEqual(list(dstore['mean_rates_by_src'].src_id),
+                         ['a', 'a:b'])
+        rates = -numpy.log1p(-dstore['hcurves-stats'][:, 0, 0])
+        numpy.testing.assert_allclose(self.by_src(), rates, rtol=1e-6)
 
     def test_case_10_single_source_filters(self):
         # a job restricted to source A (source_id) with a branch set for B:
