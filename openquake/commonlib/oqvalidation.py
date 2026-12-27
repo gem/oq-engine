@@ -591,8 +591,9 @@ mag_bin_width:
 magnitude_rounding:
   Used in classical calculations with more than *max_sites_disagg* sites to
   reduce the magnitudes of the Poissonian point sources (including the area
-  and multipoint sources, gridded or not): the magnitudes in an interval of
-  the given width are replaced with the central one, with a corrected rate.
+  and multipoint sources, gridded or not) and of the simple, complex and kite
+  faults: the magnitudes in an interval of the given width (at most 0.3 for
+  the faults) are replaced with the central one, with a corrected rate.
   It has no effect on the other sources and on the sources modified by the
   logic tree.
   Example: *magnitude_rounding = 0.3*.

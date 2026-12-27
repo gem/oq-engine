@@ -100,7 +100,7 @@ def _sextets_single(cmaker, src, magdist, ks, sites):
     with cmaker.ir_mon:
         # building planar geometries
         planardict = src.get_planar(cmaker.shift_hypo)
-    kept = getattr(src, 'mag_rates', planardict)  # see set_mag_rates
+    kept = getattr(src, 'mag_rates', planardict)  # see round_sources
     if (getattr(cmaker, 'batch_point_sources', False) and
             not cmaker.fewsites):
         items = [(mag, pla[0]) for mag, pla in planardict.items()
@@ -131,7 +131,7 @@ def _sextets_multi(cmaker, src, magdist, ks, sites, cd, psdists, radii):
     # building them upfront was taking 1/3 of the total runtime)
     planardict = None
     means = src.get_planar(iruptures=True)
-    kept = getattr(src, 'mag_rates', means)  # see set_mag_rates
+    kept = getattr(src, 'mag_rates', means)  # see round_sources
     if hasattr(src, 'mag_rates'):
         last = max(mag for mag in means if magdist[mag] > 0)
         maxpsdist = numpy.array([
@@ -276,7 +276,7 @@ def genctxs_Pp(src, sitecol, cmaker, prec=0, psdists=()):
 
     mrate = dict(src.get_annual_occurrence_rates())
     mfactor = 1.
-    if hasattr(src, 'mag_rates'):  # see set_mag_rates
+    if hasattr(src, 'mag_rates'):  # see round_sources
         mfactor = len(mrate) / len(src.mag_rates)
         mrate = src.mag_rates
     for ks, magi, mag, magdist, planars, sites in _sextets(
