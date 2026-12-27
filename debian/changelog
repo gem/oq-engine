@@ -20,8 +20,7 @@
     from the path_ray_origin attribute of the HDF5 grid file. When
     set, the cell lengths sum to Rrup rather than Repi.
   * Added closest-point depth (cdep) to the closest-point context
-    mechanism, propagated through collapse (kept distinct per ray
-    origin) and minimum_distance (unclipped), with PointRupture
+    mechanism, not clipped by minimum_distance, with PointRupture
     falling back to the hypocentre. Enables 3-D raytracing in
     GridAdjustedGMPE via a new `clon_clat_cdep` distance variant.
 
@@ -51,10 +50,6 @@
     with full enumeration, which were inf or NaN.
 
   [Christopher Brooks]
-  * Context collapsing now keeps rows with different closest-point
-    coordinates (clon, clat) distinct, instead of merging them under
-    log-binning; rx and ry0 continue to use log-binning (which already
-    preserves sign) for collapse efficiency.
   * minimum_distance no longer clips coordinate-like fields (clon,
     clat, rx, ry0), fixing footwall sites being treated as hanging-wall
     under GSIMs that declare rx.
