@@ -765,12 +765,26 @@ postrisk_args:
 prefer_global_site_params:
   INTERNAL. Automatically set by the engine.
 
+ps_grid_levels:
+  Used in classical calculations with *ps_grid_spacing* and more than
+  *max_sites_disagg* sites. If it is N > 0, the sites within the
+  *pointsource_distance* from a gridded source use a grid with half of the
+  spacing, with half of the pointsource_distance, and so on for N times; only
+  the sites close to the smallest cells use all the ruptures. Moreover,
+  sources with different depths are not collapsed together and the large
+  ruptures at the far sites use the average distance over the strikes, unless
+  they are longer than 100 km.
+  If not set, it is determined automatically by *ps_grid_spacing = auto*,
+  unless the *pointsource_distance* is set.
+  Example: *ps_grid_levels = 2*.
+  Default: 0, meaning a single grid
+
 ps_grid_spacing:
   Used in classical calculations to grid the point sources. If the
   *pointsource_distance* is not set, it is calibrated by comparing the
   hazard on a sample of sites with a reference calculation. If set to
-  *auto*, the engine determines ps_grid_spacing (and pointsource_distance,
-  if not set) in the same way.
+  *auto*, the engine determines ps_grid_spacing (and pointsource_distance
+  and ps_grid_levels, if not set) in the same way.
   Example: *ps_grid_spacing = 50*.
   Default: 0, meaning no grid
 
@@ -1316,6 +1330,7 @@ class OqParam(valid.ParamSet):
     lrem_steps_per_interval = valid.Param(valid.positiveint, 0)
     steps_per_interval = valid.Param(valid.positiveint, 1)
     magnitude_rounding = valid.Param(valid.positivefloat, 0)
+    ps_grid_levels = valid.Param(valid.positiveint, 0)
     master_seed = valid.Param(valid.positiveint, 123456789)
     maximum_rupture_depth = valid.Param(valid.floatdict, {})  # km
     maximum_distance = valid.Param(valid.IntegrationDistance.new)  # km
@@ -1604,6 +1619,7 @@ class OqParam(valid.ParamSet):
         if 'minimum_intensity' in names_vals:
             self._normalize_minimum_intensity()
         self.psd_given = 'pointsource_distance' in names_vals
+        self.levels_given = 'ps_grid_levels' in names_vals
         self.auto_grid = self.ps_grid_spacing == 'auto'
         if self.auto_grid:  # set in preclassical, see autogrid.calibrate
             self.ps_grid_spacing = 0.

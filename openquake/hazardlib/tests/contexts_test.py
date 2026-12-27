@@ -31,6 +31,7 @@ from openquake.hazardlib.const import TRT
 from openquake.hazardlib.tom import PoissonTOM
 from openquake.hazardlib.contexts import ContextMaker
 from openquake.hazardlib.contexts.maker import concat
+from openquake.hazardlib.contexts.point import count_levels
 from openquake.hazardlib import valid
 from openquake.hazardlib.geo.surface import SimpleFaultSurface as SFS
 from openquake.hazardlib.source.multi_fault import save_and_split
@@ -41,7 +42,8 @@ from openquake.hazardlib.geo.surface.multi import build_secparams
 from openquake.hazardlib.site import Site, SiteCollection
 from openquake.hazardlib.source import PointSource, AreaSource
 from openquake.hazardlib.source.point import grid_point_sources
-from openquake.hazardlib.calc.filters import get_distances, split_source
+from openquake.hazardlib.calc.filters import (
+    IntegrationDistance, get_distances, split_source)
 from openquake.hazardlib.mfd import ArbitraryMFD, TruncatedGRMFD
 from openquake.hazardlib.scalerel import WC1994, PointMSR
 from openquake.hazardlib.geo.nodalplane import NodalPlane
@@ -722,6 +724,102 @@ class SwitchingRadiiTestCase(unittest.TestCase):
         # some sites are close (2 ruptures) and some are far (1 rupture)
         self.assertGreater(counts[0], len(sites))
         self.assertLess(counts[0], 2 * len(sites))
+
+
+class PsGridLevelsTestCase(unittest.TestCase):
+    # 144 points at two different depths, and sites inside, near and far
+    # from the grid
+    def make_points(self, maxmag, npd):
+        points = []
+        for dep in (10., 60.):
+            for lon in numpy.arange(12) * .1:
+                for lat in numpy.arange(6) * .1:
+                    src = PointSource(
+                        str(len(points)), '', '*',
+                        TruncatedGRMFD(5., maxmag, .5, 3., 1.), 2., WC1994(),
+                        1.5, tom, dep - 10., dep + 10., Point(lon, lat),
+                        npd, PMF([(1., dep)]))
+                    src.grp_id = 0
+                    points.append(src)
+        return points
+
+    def calc(self, srcs, psd, levels):
+        self.sites = SiteCollection([
+            Site(Point(lon, .22), vs30=760., vs30measured=False, z1pt0=50.,
+                 z2pt5=1.) for lon in numpy.arange(-1., 3.5, .1)])
+        cmaker = contexts.ContextMaker(
+            '*', [valid.gsim('BooreAtkinson2008')],
+            dict(imtls=DictArray({'PGA': numpy.logspace(-2, 0, 10)}),
+                 maximum_distance=IntegrationDistance.new('1000'),
+                 investigation_time=1., max_sites_disagg=1,
+                 ps_grid_levels=levels,
+                 pointsource_distance={'default': psd}))
+        ctx = cmaker.from_srcs(srcs, self.sites)
+        return cmaker.get_rmap(ctx).array[:, :, 0], ctx, cmaker
+
+    def test(self):
+        npd = PMF([(.5, NodalPlane(0., 90., 0.)),
+                   (.5, NodalPlane(90., 90., 0.))])
+        points = self.make_points(7.5, npd)
+        exact, ctx, _ = self.calc(points, 1000., 0)
+        tot = ctx.occurrence_rate.sum()
+        srcs = grid_point_sources(points, 40., by_depth=True)
+        for src in srcs:
+            deps = {ps.location.z for ps in src.pointsources} if (
+                src.code == b'p') else {src.location.z}
+            self.assertEqual(len(deps), 1)
+        n, err = [], []
+        for levels in (0, 1, 2):
+            rates, ctx, cmaker = self.calc(srcs, 80., levels)
+            n.append(len(ctx))
+            # all the (rupture, site) pairs are still there
+            aac(ctx.occurrence_rate.sum(), tot, rtol=1E-6)
+            ok = exact > 1E-4  # return periods below 10,000 years
+            err.append(numpy.abs(rates[ok] / exact[ok] - 1).max())
+            if levels:
+                # check the estimate used to weight the sources
+                est = sum(count_levels(src, self.sites, cmaker)
+                          for src in srcs if src.code == b'p')
+                self.assertLess(abs(est / len(ctx) - 1), .4)
+
+        # there are less contexts and the precision is nearly the same
+        self.assertLess(n[1], n[0] / 1.2)
+        self.assertLess(n[2], n[1])
+        self.assertLess(max(err), .13)
+        self.assertLess(max(err), err[0] * 1.2)
+
+    def test_magnitude_9(self):
+        # the ruptures of the largest magnitude have a radius of hundreds of
+        # km, but the levels must still be effective, see MAX_RADIUS
+        vertical = PMF([(.5, NodalPlane(0., 90., 0.)),
+                        (.5, NodalPlane(90., 90., 0.))])
+        dipping = PMF([(.4, NodalPlane(0., 30., 90.)),
+                       (.3, NodalPlane(90., 60., 90.)),
+                       (.3, NodalPlane(45., 90., 0.))])
+        for npd in (vertical, dipping):
+            points = self.make_points(9., npd)
+            radii = points[0]._get_rupture_projection_radii()
+            self.assertGreater(radii[-1], 500)
+            exact, ctx, _ = self.calc(points, 1000., 0)
+            tot = ctx.occurrence_rate.sum()
+            srcs = grid_point_sources(points, 40., by_depth=True)
+            ok = exact > 1E-4
+            n, err = [], []
+            for levels in (0, 2):
+                rates, ctx, _ = self.calc(srcs, 50., levels)
+                aac(ctx.occurrence_rate.sum(), tot, rtol=1E-6)
+                n.append(len(ctx))
+                err.append(numpy.abs(rates[ok] / exact[ok] - 1).max())
+            self.assertLess(n[1], n[0] * .75)
+            # NB: averaging the strikes of the large ruptures would give
+            # an error of 100% with the vertical planes
+            self.assertLess(err[1], err[0])
+
+            # without the limit all the sites are close and the
+            # approximation is useless
+            with mock.patch.object(contexts.point, 'MAX_RADIUS', 1E9):
+                _, nolimit, _ = self.calc(srcs, 50., 2)
+            self.assertGreater(len(nolimit), n[0])
 
 
 class FromSrcsPsdistsTestCase(unittest.TestCase):
