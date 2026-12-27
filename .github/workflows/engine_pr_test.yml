@@ -49,7 +49,11 @@ jobs:
           set -e
           source ~/openquake/bin/activate
           oq engine --upgrade-db
-          pytest --doctest-modules -x --disable-warnings --color=yes --durations=10 openquake/calculators
+          pip install pytest-xdist
+          # hazard: tests in parallel, each calculation in a single process
+          OQ_DISTRIBUTE=no pytest -n auto -k 'not risk and not damage and not bcr' --doctest-modules -x --disable-warnings --color=yes --durations=10 openquake/calculators
+          # risk: one test at the time, each calculation with a process pool
+          pytest -k 'risk or damage or bcr' --doctest-modules -x --disable-warnings --color=yes --durations=10 openquake/calculators
 
   hazardlib:
     runs-on: ${{ matrix.os }}
