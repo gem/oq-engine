@@ -33,7 +33,6 @@ from openquake.hazardlib.source_group import read_src_group
 from openquake.hazardlib.sourcewriter import write_source_model
 from openquake.calculators import autogrid
 from openquake.calculators.classical import ClassicalCalculator
-from openquake.calculators.preclassical import CTX_EST
 from openquake.calculators.views import view, text_table
 from openquake.calculators.export import export
 from openquake.calculators.extract import extract
@@ -865,11 +864,10 @@ class ClassicalTestCase(CalculatorTestCase):
         data = self.calc.datastore.read_df('source_data')
         self.assertGreater(data.nrupts.sum(), 0)
         self.assertIn('nctxs', self.calc.datastore)
-        self.assertGreater(self.calc.cfactor[2], 0)
         # the contexts without gridding are estimated in classical
         est = self.calc.datastore['nctxs'][0]
-        self.assertEqual(est['exact'], int(self.calc.cfactor[4]))
-        self.assertGreater(est['exact'], est['gridded'])
+        self.assertEqual(est['collapsed'], self.calc.cfactor[0])
+        self.assertGreater(est['exact'], est['collapsed'] * 3)
         [fname] = export(('hcurves/mean', 'csv'), self.calc.datastore)
         self.assertEqualFiles("expected/hazard_curve-mean-PGA.csv", fname)
         [fname] = export(('hmaps/mean', 'csv'), self.calc.datastore)
@@ -1623,117 +1621,32 @@ class FakeDatastoreCalculator:
 
 
 class ContextReductionTestCase(unittest.TestCase):
-    def setUp(self):
-        self.calc = object.__new__(ClassicalCalculator)
-        self.calc.oqparam = mock.Mock(
-            magnitude_rounding=0, ps_grid_spacing=50)
-        self.calc.datastore = {
-            'nctxs': numpy.array([(400, 0, 100, 0, 0)], CTX_EST)}
-
-    def test_magnitude_rounding(self):
-        self.calc.cfactor = numpy.array([50., 50., 100., 0., 0.])
+    def check(self, cfactor, expected, *msgs):
+        calc = object.__new__(ClassicalCalculator)
+        calc.datastore = {}
+        calc.cfactor = numpy.array(cfactor)
         with self.assertLogs(level='INFO') as logs:
-            self.calc.log_cfactor()
-        self.assertEqual(len(logs.output), 1)
-        self.assertIn('estimated reduction factor 8.00 '
-                      '(gridding 4.00 x rounding 2.00)', logs.output[0])
+            calc.store_cfactor()
+        self.assertEqual(tuple(calc.datastore['nctxs'][0]), expected)
+        self.assertEqual(len(logs.output), len(msgs))
+        for msg, out in zip(msgs, logs.output):
+            self.assertTrue(out.endswith(msg), out)
 
-    def test_store_grid(self):
-        self.calc.oqparam = mock.Mock(
-            magnitude_rounding=0, ps_grid_spacing=0)
-        self.calc.datastore = {}
-        self.calc.cfactor = numpy.array([96., 4., 100., 0., 0.])
-        self.calc.store_grid()
-        est = self.calc.datastore['nctxs'][0]
-        self.assertEqual(est['collapsed'], 96)  # computed
-        self.assertEqual(est['gridded'], 100)  # before rounding
-        self.assertEqual(est['exact'], 0)  # no estimate, not set
-
-    def test_store_nogrid(self):
-        # the estimate of the contexts without gridding goes in 'exact'
-        self.calc.oqparam = mock.Mock(
-            magnitude_rounding=0, ps_grid_spacing=50)
-        self.calc.datastore = {}
-        self.calc.cfactor = numpy.array([96., 4., 100., 0., 400.])
-        self.calc.store_grid()
-        est = self.calc.datastore['nctxs'][0]
-        self.assertEqual(est['exact'], 400)
-        self.assertEqual(est['gridded'], 100)
-
-    def test_store_exact(self):
-        self.calc.oqparam = mock.Mock(
-            magnitude_rounding=.3, ps_grid_spacing=50)
-        self.calc.datastore = {}
-        self.calc.cfactor = numpy.array([96., 4., 0., 0., 0.])
-        self.calc.store_grid()
-        est = self.calc.datastore['nctxs'][0]
-        self.assertEqual(est['exact'], 100)  # 96 after + 4 removed
-        # an existing estimate is kept
-        self.calc.datastore = {
-            'nctxs': numpy.array([(400, 0, 0, 0, 0)], CTX_EST)}
-        self.calc.store_grid()
-        self.assertEqual(self.calc.datastore['nctxs'][0]['exact'], 400)
-
-    def test_mixed_sources(self):
-        # Include 50 ungridded contexts as well as the 100 gridded ones.
-        self.calc.cfactor = numpy.array([130., 20., 100., 0., 0.])
-        with self.assertLogs(level='INFO') as logs:
-            self.calc.log_cfactor()
-        self.assertIn('estimated reduction factor 3.46', logs.output[0])
-        self.assertEqual(len(logs.output), 1)
-
-    def test_pointsource_distance(self):
-        self.calc.datastore = {
-            'nctxs': numpy.array([(330, 100, 0, 0, 0)], CTX_EST)}
-        self.calc.cfactor = numpy.array([100., 0., 0., 0., 0.])
-        with self.assertLogs(level='INFO') as logs:
-            self.calc.log_cfactor()
-        self.assertIn('cfactor = 100, reduction factor 3.30 (psdist)',
-                      logs.output[0])
-        # 20 contexts removed by magnitude_rounding: 3.30 * 120 / 100
-        self.calc.cfactor = numpy.array([100., 20., 0., 0., 0.])
-        with self.assertLogs(level='INFO') as logs:
-            self.calc.log_cfactor()
-        self.assertIn('cfactor = 100, reduction factor 3.96 (psdist 3.30 x '
-                      'rounding 1.20)',
-                      logs.output[0])
-
-    def test_gridding(self):
-        self.calc.cfactor = numpy.array([100., 0., 50., 0., 0.])
-        with self.assertLogs(level='INFO') as logs:
-            self.calc.log_cfactor()
-        self.assertIn('cfactor = 100, estimated reduction factor 4.50 '
-                      '(gridding)', logs.output[0])
-        self.assertEqual(len(logs.output), 1)
+    def test_approximations(self):
+        self.check([100., 296., 0.], (396, 100, 100),
+                   'cfactor = 100, estimated reduction factor 3.96')
 
     def test_no_reduction(self):
-        self.calc.datastore = {}
-        self.calc.cfactor = numpy.array([100., 0., 0., 0., 0.])
-        with self.assertLogs(level='INFO') as logs:
-            self.calc.log_cfactor()
-        self.assertTrue(logs.output[0].endswith(
-            'cfactor = 100, reduction factor 1.00'))
+        # the estimate can be a bit smaller than the computed contexts
+        self.check([100., -2., 0.], (100, 100, 100),
+                   'cfactor = 100, estimated reduction factor 1.00')
 
     def test_variants(self):
         # 300 contexts computed and 900 saved by the variant sources
         # optimization, i.e. 1200 contexts without the optimization
-        self.calc.oqparam = mock.Mock(
-            magnitude_rounding=0, ps_grid_spacing=0)
-        self.calc.datastore = {}
-        self.calc.cfactor = numpy.array([300., 0., 0., 900., 0.])
-        self.calc.store_grid()
-        self.assertEqual(self.calc.datastore['nctxs'][0]['separate'], 1200)
-        with self.assertLogs(level='INFO') as logs:
-            self.calc.log_cfactor()
-        self.assertIn('reduced the contexts from 1_200 to 300, a factor '
-                      '4.00', logs.output[1])
-        # an nctxs dataset stored by an older engine has no 'separate' field
-        old = numpy.dtype(CTX_EST.descr[:4])
-        self.calc.datastore = {'nctxs': numpy.array([(400, 0, 0, 0)], old)}
-        self.calc.store_grid()
-        est = self.calc.datastore['nctxs'][0]
-        self.assertEqual(est['exact'], 400)
-        self.assertEqual(est['separate'], 1200)
+        self.check([300., 0., 900.], (300, 300, 1200),
+                   'cfactor = 300, estimated reduction factor 1.00',
+                   'reduced the contexts from 1_200 to 300, a factor 4.00')
 
 
 class CalibrateBatchTestCase(unittest.TestCase):

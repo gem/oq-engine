@@ -19,7 +19,6 @@
 import os
 import copy
 import unittest
-from types import SimpleNamespace
 from unittest import mock
 import numpy
 
@@ -32,7 +31,6 @@ from openquake.hazardlib.const import TRT
 from openquake.hazardlib.tom import PoissonTOM
 from openquake.hazardlib.contexts import ContextMaker
 from openquake.hazardlib.contexts.maker import concat
-from openquake.hazardlib.contexts.point import count_psdist, estimate_nctxs
 from openquake.hazardlib import valid
 from openquake.hazardlib.geo.surface import SimpleFaultSurface as SFS
 from openquake.hazardlib.source.multi_fault import save_and_split
@@ -474,57 +472,35 @@ class PlanarDistancesTestCase(unittest.TestCase):
         self.assertTrue(numpy.all(numpy.isfinite(ctx.clon)))
 
 
-class EstimateNctxsTestCase(unittest.TestCase):
-    def setUp(self):
-        self.src = PointSource(
-            'ps', 'pointsource', '*',
+class CountExactTestCase(unittest.TestCase):
+    def check(self, srcs, cmaker, num_exact):
+        # computed contexts + saved contexts = contexts without approximations
+        for src in srcs:
+            src.grp_id = 0
+        cmaker.cfactor[:] = 0
+        ctx = cmaker.from_srcs(srcs, self.sites)
+        self.assertEqual(len(ctx) + cmaker.cfactor[1], num_exact)
+        return len(ctx)
+
+    def test(self):
+        srcs = [PointSource(
+            str(i), 'pointsource', '*',
             ArbitraryMFD([4., 5., 6., 7.], [.1] * 4), 1., PointMSR(), 1.,
-            tom, 0., 20., Point(0., 0.),
+            tom, 0., 20., Point(lon, 0.),
             PMF([(1., NodalPlane(0., 90., 0.))]),
-            PMF([(.5, 5.), (.5, 10.)]))
-        self.cmaker = contexts.simple_cmaker(
-            [valid.gsim('ToroEtAl2002')], ['PGA'],
-            maximum_distance={'default': [(5., 25.), (6., 25.)]},
-            pointsource_distance={'default': 10.})
-        self.sites = SiteCollection([Site(Point(0., 0., dep))
-                                     for dep in [0., 10., 20., 30.]])
-
-    def test_count_psdist(self):
-        self.cmaker.max_sites_disagg = 0
-        sf = SimpleNamespace(sitecol=self.sites, multiplier=2)
-        counts = count_psdist([self.src], sf, self.cmaker)
-        self.assertEqual(counts, {'psdist_ctxs': 20, 'exact_ctxs': 24})
-
-    def test_close_and_far(self):
-        # Two magnitudes survive. Each has two close sites (including the
-        # pointsource-distance boundary), one far site and one outside.
-        for max_sites, expected in [(0, 10), (10, 12)]:
-            self.cmaker.max_sites_disagg = max_sites
-            self.assertEqual(estimate_nctxs(
-                self.cmaker, [self.src], self.sites), expected)
-            self.assertEqual(estimate_nctxs(
-                self.cmaker, [self.src] * 2, self.sites), expected * 2)
-        self.assertEqual(estimate_nctxs(
-            self.cmaker, [], self.sites), 0)
-
-    def test_filtered_sites(self):
-        # The complete collection determines fewsites, even when the
-        # filtered collection is below the threshold.
-        self.cmaker.max_sites_disagg = 2
-        sites = self.sites.filtered([1, 2])
-        self.assertEqual(estimate_nctxs(
-            self.cmaker, [self.src], sites), 6)
-
-    def test_magnitude_distance_boundary(self):
-        # A site exactly at maximum_distance is counted by the estimate,
-        # although it generates no contexts: the estimate is approximate.
-        sites = SiteCollection.from_points([0.], [0.], [25.])
-        for max_sites in [0, 10]:
-            for psdist in [25., 30.]:
-                self.cmaker.max_sites_disagg = max_sites
-                self.cmaker.pointsource_distance = psdist
-                self.assertEqual(estimate_nctxs(
-                    self.cmaker, [self.src], sites), 4)
+            PMF([(.5, 5.), (.5, 10.)])) for i, lon in enumerate([0., .1])]
+        self.sites = SiteCollection([Site(Point(lon, 0.))
+                                     for lon in [0., .2, .5, 2.]])
+        cmaker = contexts.simple_cmaker(
+            [valid.gsim('ToroEtAl2002')], ['PGA'], max_sites_disagg=1,
+            maximum_distance={'default': [(5., 100.), (6., 100.)]},
+            pointsource_distance={'default': 1000.})
+        # 2 sources x 2 magnitudes in range x 2 hypocenters x 3 sites
+        nctxs = [self.check(srcs, cmaker, 24)]
+        cmaker.pointsource_distance = 10.
+        nctxs.append(self.check(srcs, cmaker, 24))
+        nctxs.append(self.check(grid_point_sources(srcs, 50.), cmaker, 24))
+        self.assertEqual(nctxs, [24, 14, 14])
 
 
 def _track_groups():
@@ -746,9 +722,6 @@ class SwitchingRadiiTestCase(unittest.TestCase):
         # some sites are close (2 ruptures) and some are far (1 rupture)
         self.assertGreater(counts[0], len(sites))
         self.assertLess(counts[0], 2 * len(sites))
-        # the estimate used by the engine is consistent
-        self.assertEqual(
-            contexts.point.estimate_nctxs(cmaker, [src], sites), len(ctx))
 
 
 class FromSrcsPsdistsTestCase(unittest.TestCase):
