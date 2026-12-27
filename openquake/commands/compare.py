@@ -122,7 +122,13 @@ class Comparator(object):
             high_sites.append(extractor.get('high_sites').array)
             arrays.append(get_mean(extractor, what, sids, oq0.imtls, p))
             extractor.close()
-        hsites = numpy.logical_and(*high_sites)[sids]
+        # NB: there can be more than two calculations
+        hsites = numpy.all(high_sites, axis=0)[sids]
+        if not hsites.any():
+            sys.exit('Cannot compare the UHS: there are no high hazard sites '
+                     'among the %d considered' % len(sids))
+        print('Comparing %d high hazard sites out of %d' %
+              (hsites.sum(), len(sids)))
         sids = sids[hsites]
         return numpy.array([a[hsites] for a in arrays]), sids  # shape (C, N, M*P)
 
