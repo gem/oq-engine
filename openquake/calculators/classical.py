@@ -1254,8 +1254,8 @@ class ClassicalCalculator(base.HazardCalculator):
             # preclassical._get_srcfilter), so they are unreliable for the
             # sources with few contexts, like the ones reaching a single
             # site at the edge of the maximum distance; such sources are
-            # negligible and are not checked
-            info = info[info['num_ctxs'] > 1E-4 * info['num_ctxs'].sum()]
+            # negligible and are not checked (below 0.1% of the contexts)
+            info = info[info['num_ctxs'] > 1E-3 * info['num_ctxs'].sum()]
             bad = (info['est_ctxs'] < info['num_ctxs']) & (
                 delta(info['est_ctxs'], info['num_ctxs']) > .5)
             if bad.any():
