@@ -764,9 +764,9 @@ class ClassicalTestCase(CalculatorTestCase):
 
     def test_calibration_only(self):
         # oq engine --calibrate job.ini: the calibration is stored and the
-        # preclassical stops before the splitting of the sources
+        # preclassical stops before the splitting of the sources; the original
+        # calculation_mode, classical, is ignored
         self.run_calc(case_43.__file__, 'job.ini',
-                      calculation_mode='preclassical',
                       calibration_only='true', concurrent_tasks='4')
         oq = self.calc.datastore['oqparam']
         self.assertEqual(oq.ps_grid_spacing, 30.)

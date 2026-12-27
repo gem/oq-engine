@@ -1,4 +1,6 @@
   [Michele Simionato]
+  * Fixed `calibration_only=true` raising an error at the end of the
+    calibration in classical calculations
   * Added an experimental parameter `ps_grid_levels` to use finer grids for
     the sites close to the gridded point sources; it is calibrated by
     `ps_grid_spacing=auto`, unless it is set by the user
