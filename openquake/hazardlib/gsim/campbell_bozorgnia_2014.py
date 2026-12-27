@@ -243,6 +243,8 @@ def _get_hanging_wall_term(C, ctx):
     """
     Returns the hanging wall scaling term defined in equations 7 to 16
     """
+    if (ctx.dip == 90.).all():  # zero for vertical faults, see equation 16
+        return np.zeros(len(ctx.rx))
     return (C["c10"] *
             _get_hanging_wall_coeffs_rx(C, ctx) *
             _get_hanging_wall_coeffs_rrup(ctx) *

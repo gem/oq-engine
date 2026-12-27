@@ -54,6 +54,20 @@ def zero_weight(gsim, imts, L1, out):
                 out[:, m * L1:(m + 1) * L1] = 0
 
 
+# The fields of a structured array are interleaved, so reading them is slow,
+# while the GMPEs read many fields several times. Since a recarray looks first
+# at its instance attributes, storing there contiguous copies of the fields is
+# enough to have them read by the GMPEs. NB: the arrays derived from the
+# context (slices, copies, etc) are regular arrays without the copies.
+def _with_columns(ctx):
+    new = ctx.view(numpy.recarray)
+    for name in ctx.dtype.names:
+        vars(new)[name] = numpy.array(ctx[name])
+    # keep the additional attributes, see can15.utils.add_distances_east
+    vars(new).update(getattr(ctx, '__dict__', {}))
+    return new
+
+
 class GsimComputer:
     """Evaluate prepared context arrays for a given set of IMTs."""
 
@@ -64,6 +78,7 @@ class GsimComputer:
 
     def get_mean_stds(self, recarrays, gsims):
         """Return mean, sigma, tau and phi in GSIM, IMT and row order."""
+        recarrays = [_with_columns(ctx) for ctx in recarrays]
         N = sum(len(ctx) for ctx in recarrays)
         M = len(self.imts)
         G = len(gsims)

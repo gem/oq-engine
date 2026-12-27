@@ -17,6 +17,7 @@
 # along with OpenQuake.  If not, see <http://www.gnu.org/licenses/>.
 
 import os
+import copy
 import unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -811,6 +812,30 @@ def _sorted_rows(ctx):
     fields = ['sids', 'mag', 'rrup', 'rjb', 'occurrence_rate']
     idx = numpy.lexsort([ctx[f] for f in reversed(fields)])
     return [ctx[f][idx] for f in fields]
+
+
+class WithColumnsTestCase(unittest.TestCase):
+    def test(self):
+        dt = [('mag', float), ('sids', numpy.uint32), ('rrup', float)]
+        ctx = numpy.zeros(5, dt).view(numpy.recarray)
+        ctx.rrup = numpy.arange(5.) * 10
+        ctx.repi = ctx.rrup + 2  # additional attribute
+        new = computer._with_columns(ctx)
+        self.assertFalse(ctx.rrup.flags.c_contiguous)
+        self.assertTrue(new.rrup.flags.c_contiguous)
+        aac(new.rrup, ctx.rrup)
+        aac(new.repi, ctx.repi)
+
+        # the derived arrays are regular arrays
+        far = new[new.rrup > 20]
+        far.rrup[:] = 1.  # changed in place
+        aac(far['rrup'], 1.)
+
+        # replacing a field in a copy does not change the original
+        cp = copy.copy(new)
+        cp.rrup = new.rrup + 1
+        aac(cp.rrup, ctx.rrup + 1)
+        aac(new.rrup, [0., 10., 20., 30., 40.])
 
 
 class FromSrcsPsdistsTestCase(unittest.TestCase):

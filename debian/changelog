@@ -1,4 +1,9 @@
   [Michele Simionato]
+  * Computed the mean and standard deviations ~1.4 times faster in large
+    calculations, by passing to the GMPEs contexts with contiguous fields
+  * Optimized KuehnEtAl2020 (interpolation of sigma_mu), the hanging wall
+    terms of CampbellBozorgnia2014 and ChiouYoungs2014 for vertical faults and
+    the conversion of the horizontal component
   * Added an experimental parameter `magnitude_rounding` to reduce the
     magnitudes of the point sources in classical calculations
   * Computed the PoEs 3-5 times faster for the GMPEs with a variable sigma and
@@ -18,6 +23,9 @@
     GridAdjustedGMPE via a new `clon_clat_cdep` distance variant.
 
   [Michele Simionato]
+  * Fixed `oq compare uhs` saying "There are no differences" without comparing
+    any site for short investigation times, and determining the high hazard
+    sites from the first two calculations only
   * Classical calculations: "updating pnes" is ~2.5x faster for parametric
     ruptures, thanks to a vectorized kernel and to the contexts being sorted
     by magnitude and site

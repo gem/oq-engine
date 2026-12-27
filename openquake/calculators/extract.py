@@ -2005,13 +2005,16 @@ def extract_med_gmv(dstore, what):
 @extract.add('high_sites')
 def extract_high_sites(dstore, what):
     """
-    Returns an array of boolean with the high hazard sites (max_poe > .04)
+    Returns an array of boolean with the high hazard sites, i.e. with a
+    probability of exceeding the lowest level > .04 in 50 years for all IMTs
+    (the threshold is rescaled to the investigation time).
     Example:
     http://127.0.0.1:8800/v1/calc/30/extract/high_sites
     """
     max_hazard = dstore.sel('hcurves-stats', stat='mean', lvl=0)[:, 0, :, 0]
     # NSML1 -> NM
-    return (max_hazard > .04).all(axis=1)  # shape N
+    min_poe = 1 - (1 - .04) ** (dstore['oqparam'].investigation_time / 50)
+    return (max_hazard > min_poe).all(axis=1)  # shape N
 
 
 def _get_data(dstore, dskey, loss_types, stats):
