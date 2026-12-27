@@ -23,6 +23,11 @@
                 WARNING: {{ warnings }}
             </div>
             {% endif %}
+            {% if report_notes %}
+            <div id="report-notes-box" class="alert alert-info">
+                {% for note in report_notes %}{{ note }}{% if not forloop.last %}<br/>{% endif %}{% endfor %}
+            </div>
+            {% endif %}
             <div id="my-outputs" class="well"></div>
             {% comment %}
             <div id="to-full-outputs">
