@@ -40,7 +40,6 @@ import numpy as np
 import os
 import functools
 import h5py
-from scipy.interpolate import RegularGridInterpolator
 
 from openquake.hazardlib.gsim.base import GMPE, CoeffsTable, add_alias
 from openquake.hazardlib import const
@@ -625,6 +624,14 @@ def _retrieve_sigma_mu_data(trt, region):
     return sigma_mu
 
 
+def _interp_table(x, xs, table):
+    # linear interpolation on the first axis of the table for a scalar x,
+    # constant outside the range of the xs
+    i = int(np.clip(np.searchsorted(xs, x) - 1, 0, len(xs) - 2))
+    f = np.clip((x - xs[i]) / (xs[i + 1] - xs[i]), 0., 1.)
+    return table[i] * (1. - f) + table[i + 1] * f
+
+
 def get_sigma_mu_adjustment(model, imt, mag, rrup):
     """
     Returns the sigma mu adjustment factor for the given scenario set by
@@ -646,58 +653,20 @@ def get_sigma_mu_adjustment(model, imt, mag, rrup):
     if not model:
         return np.zeros_like(mag)
 
-    # Get the correct sigma_mu model
-    is_SA = imt.string not in "PGA PGV"
-    sigma_mu_model = model["SA"] if is_SA else model[imt.string]
-
-    model_m = model["M"]
-    model_r = model["R"]
-
-    # Extend the sigma_mu_model as needed
-    # Prevents having to deal with values
-    # outside the model range manually
-    if np.any(mag > model["M"][-1]):
-        sigma_mu_model = np.concatenate(
-            (sigma_mu_model, sigma_mu_model[-1, :][np.newaxis, :]), axis=0)
-        model_m = np.concatenate((model_m, [mag.max()]), axis=0)
-    if np.any(mag < model["M"][0]):
-        sigma_mu_model = np.concatenate(
-            (sigma_mu_model[0, :][np.newaxis, :], sigma_mu_model), axis=0)
-        model_m = np.concatenate(([mag.min()], model_m), axis=0)
-    if np.any(rrup > model["R"][-1]):
-        sigma_mu_model = np.concatenate(
-            (sigma_mu_model, sigma_mu_model[:, -1][:, np.newaxis]), axis=1)
-        model_r = np.concatenate((model_r, [rrup.max()]), axis=0)
-    if np.any(rrup < model["R"][0]):
-        sigma_mu_model = np.concatenate(
-            (sigma_mu_model[:, 0][:, np.newaxis], sigma_mu_model), axis=1)
-        model_r = np.concatenate(([rrup.min()], model_r), axis=0)
-
-    if imt.string in "PGA PGV":
-        # Linear interpolation
-        interp = RegularGridInterpolator(
-            (model_m, model_r), sigma_mu_model, bounds_error=False, fill_value=None)
-        sigma_mu = interp(np.stack((mag, rrup), axis=1))
+    # Linear interpolation of the table, constant outside its range: first
+    # on the logarithm of the period, then on the magnitude (there are few
+    # unique magnitudes) and finally on the distance
+    if imt.string in ("PGA", "PGV"):
+        table = model[imt.string]
     else:
-        model_t = model["periods"]
-
-        # Extend for extreme periods as needed
-        if np.any(imt.period > model["periods"][-1]):
-            sigma_mu_model = np.concatenate(
-                (sigma_mu_model, sigma_mu_model[:, :, -1][:, :, np.newaxis]), axis=2)
-            model_t = np.concatenate((model_t, [imt.period]), axis=0)
-        if np.any(imt.period < model["periods"][0]):
-            sigma_mu_model = np.concatenate(
-                (sigma_mu_model[:, :, 0][:, :, np.newaxis], sigma_mu_model), axis=2)
-            model_t = np.concatenate(([imt.period], model_t), axis=0)
-
-        # Linear interpolation
-        interp = RegularGridInterpolator(
-            (model_m, model_r, np.log(model_t)), sigma_mu_model,
-            bounds_error=False, fill_value=None)
-        sigma_mu = interp(
-            np.stack((mag, rrup, np.ones_like(mag) * np.log(imt.period)), axis=1))
-
+        table = _interp_table(
+            np.log(imt.period), np.log(model["periods"]),
+            np.moveaxis(model["SA"], 2, 0))
+    sigma_mu = np.empty(len(rrup))
+    for m in np.unique(mag):
+        idx = mag == m
+        sigma_mu[idx] = np.interp(
+            rrup[idx], model["R"], _interp_table(m, model["M"], table))
     return sigma_mu
 
 
