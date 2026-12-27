@@ -107,8 +107,6 @@ def estimate_weight(cmaker, src, srcfilter):
         return EPS
     N = len(srcfilter.sitecol.complete)
     src.nctxs = C * srcfilter.multiplier
-    # used to size the tiles in _collapse_by_mag
-    src.ctx_frac = min(C / (src.num_ruptures * src.nsites), 1.)
     # NB: a collapsed point source with thousands of ruptures and
     # a couple of surviving contexts is much more expensive than
     # its nctxs suggests. The number of pairs is the relevant

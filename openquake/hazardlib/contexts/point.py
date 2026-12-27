@@ -21,7 +21,6 @@
 import numpy
 
 from openquake.baselib.general import RecordBuilder
-from .collapse import collapse_ctx, UNCLIPPED_DISTANCE_COLS
 from openquake.hazardlib.geo.mesh import Mesh
 from openquake.hazardlib.geo.surface.planar import (
     project, project_back, get_distances_planar)
@@ -33,6 +32,12 @@ PSD_EXACT = 1000  # km, pointsource_distance considered exact (see autogrid)
 # all four populate ctx.clon / ctx.clat / ctx.cdep as a triple from the
 # single surface.get_closest_points() call.
 CLOSEST_KEYS = frozenset({'clon', 'clat', 'cdep', 'clon_clat'})
+
+# Fields skipped by minimum_distance clipping. The floor is only
+# meaningful for scalar distance magnitudes (rrup, rjb, rhypo, repi);
+# clipping angular lon/lat or the signed rx / ry0 would silently
+# corrupt the GMM's hanging-wall / on-strike branches.
+UNCLIPPED_DISTANCE_COLS = frozenset({'clon', 'clat', 'cdep', 'rx', 'ry0'})
 
 
 # estimate of the contexts that the point sources underlying a gridded
@@ -199,7 +204,7 @@ def _get_ctx_planar(cmaker, builder, mag, mrate, magi, planar, sites,
     for par in cmaker.REQUIRES_DISTANCES - {'rrup'} - closest_keys:
         zeroctx[par] = get_distances_planar(planar, sites, par)
     # Skip coordinate-like fields so minimum_distance only floors scalar
-    # distance magnitudes (see collapse.UNCLIPPED_DISTANCE_COLS).
+    # distance magnitudes (see UNCLIPPED_DISTANCE_COLS).
     for par in cmaker.REQUIRES_DISTANCES - closest_keys - UNCLIPPED_DISTANCE_COLS:
         dst = zeroctx[par]
         if cmaker.minimum_distance:
@@ -253,10 +258,9 @@ def _get_ctx_planar(cmaker, builder, mag, mrate, magi, planar, sites,
     return zeroctx.flatten()  # shape N*U
 
 
-def genctxs_Pp(src, sitecol, cmaker, prec=0, psdists=()):
+def genctxs_Pp(src, sitecol, cmaker, psdists=()):
     """
-    Context generator for point sources and collapsed point sources;
-    the contexts are collapsed with precision `prec` if it is nonzero.
+    Context generator for point sources and collapsed point sources.
     Yields pairs (ks, ctx), being ks the indices of the pointsource
     distances `psdists` (sorted, by default the one of the cmaker)
     for which the context array is valid
@@ -304,13 +308,6 @@ def genctxs_Pp(src, sitecol, cmaker, prec=0, psdists=()):
             cmaker.cfactor[2] += len(ctxt) * mfactor
         if mfactor > 1:  # estimate of the contexts removed
             cmaker.cfactor[1] += len(ctxt) * (mfactor - 1)
-        # summing the rates is exact only for Poissonian occurrences
-        poissonian = not isinstance(tom, NegativeBinomialTOM)
-        if prec and poissonian and len(ctxt):
-            nctxt = len(ctxt)
-            ctxt = collapse_ctx(ctxt, cmaker.REQUIRES_RUPTURE_PARAMETERS,
-                                 cmaker.REQUIRES_DISTANCES, prec)
-            cmaker.cfactor[1] += nctxt - len(ctxt)  # removed by collapsing
         if len(ctxt):
             yield ks, ctxt
 
