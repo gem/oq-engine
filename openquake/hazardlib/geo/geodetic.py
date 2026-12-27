@@ -181,82 +181,58 @@ def distance(lons1, lats1, depths1, lons2, lats2, depths2):
     return np.sqrt(hdist ** 2 + vdist ** 2)
 
 
-def min_distance_to_segment(seglons, seglats, lons, lats):
+@compile("f8[:](f8[:], f8[:], f8[:], f8[:])")
+def min_distance_to_trace(tlons, tlats, lons, lats):
     """
-    This function computes the shortest distance to a segment in a 2D reference
-    system.
+    Signed distance from each site to a trace, with the first and the last
+    segments extended to infinity.
 
-    :parameter seglons:
-        A list or an array of floats specifying the longitude values of the two
-        vertexes delimiting the segment.
-    :parameter seglats:
-        A list or an array of floats specifying the latitude values of the two
-        vertexes delimiting the segment.
-    :parameter lons:
-        A list or a 1D array of floats specifying the longitude values of the
-        points for which the calculation of the shortest distance is requested.
-    :parameter lats:
-        A list or a 1D array of floats specifying the latitude values of the
-        points for which the calculation of the shortest distance is requested.
-    :returns:
-        An array of the same shape as lons which contains for each point
-        defined by (lons, lats) the shortest distance to the segment.
-        Distances are negative for those points that stay on the 'left side'
-        of the segment direction and whose projection lies within the segment
-        edges. For all other points, distance is positive.
+    :param tlons, tlats: coordinates of the points of the trace in degrees
+    :param lons, lats: coordinates of the N sites in degrees
+    :returns: N distances in km, positive on the right of the trace
+
+    Working with unit vectors there is no need to compute the azimuths. If r
+    is the direction on the right of the segment p1-p2, i.e. the pole of its
+    great circle, then the sine of the distance of the site x from the great
+    circle is x.r and x is ahead of the point p if x.(p x r) > 0.
     """
-
-    # Check the size of the seglons, seglats arrays
-    assert len(seglons) == len(seglats) == 2
-
-    # Compute the azimuth of the segment
-    seg_azim = azimuth(seglons[0], seglats[0], seglons[1], seglats[1])
-
-    # Compute the azimuth of the direction obtained
-    # connecting the first point defining the segment and each site
-    azimuth1 = azimuth(seglons[0], seglats[0], lons, lats)
-
-    # Compute the azimuth of the direction obtained
-    # connecting the second point defining the segment and each site
-    azimuth2 = azimuth(seglons[1], seglats[1], lons, lats)
-
-    # Find the points inside the band defined by the two lines perpendicular
-    # to the segment direction passing through the two vertexes of the segment.
-    # For these points the closest distance is the distance from the great arc.
-    idx_in = np.nonzero(
-        (np.cos(np.radians(seg_azim-azimuth1)) >= 0.0) &
-        (np.cos(np.radians(seg_azim-azimuth2)) <= 0.0))
-
-    # Find the points outside the band defined by the two line perpendicular
-    # to the segment direction passing through the two vertexes of the segment.
-    # For these points the closest distance is the minimum of the distance from
-    # the two point vertexes.
-    idx_out = np.nonzero(
-        (np.cos(np.radians(seg_azim-azimuth1)) < 0.0) |
-        (np.cos(np.radians(seg_azim-azimuth2)) > 0.0))
-
-    # Find the indexes of points 'on the left of the segment'
-    idx_neg = np.nonzero(np.sin(np.radians(
-        (azimuth1-seg_azim))) < 0.0)
-
-    # Now let's compute the distances for the two cases.
-    dists = np.zeros_like(lons)
-    if len(idx_in[0]):
-        dists[idx_in] = distance_to_arc(
-            seglons[0], seglats[0], seg_azim, lons[idx_in], lats[idx_in])
-    if len(idx_out[0]):
-        dists[idx_out] = min_geodetic_distance(
-            (seglons, seglats), (lons[idx_out], lats[idx_out]))
-
-    # Finally we correct the sign of the distances in order to make sure that
-    # the points on the right semispace defined using as a reference the
-    # direction defined by the segment (i.e. the direction defined by going
-    # from the first point to the second one) have a positive distance and
-    # the others a negative one.
-    dists = abs(dists)
-    dists[idx_neg] = - dists[idx_neg]
-
-    return dists
+    S = len(tlons) - 1
+    lon, lat = np.radians(tlons), np.radians(tlats)
+    p = np.column_stack((
+        np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)))
+    r = np.cross(p[1:], p[:-1])
+    for s in range(S):
+        r[s] /= np.sqrt((r[s] ** 2).sum())
+    u1 = np.cross(p[:-1], r)
+    u2 = np.cross(p[1:], r)
+    out = np.full(len(lons), np.nan)
+    for i in range(len(lons)):
+        lon_, lat_ = np.radians(lons[i]), np.radians(lats[i])
+        x = np.cos(lat_) * np.cos(lon_)
+        y = np.cos(lat_) * np.sin(lon_)
+        z = np.sin(lat_)
+        best = np.inf
+        for s in range(S):
+            right = x * r[s, 0] + y * r[s, 1] + z * r[s, 2]
+            if s > 0 and x * u1[s, 0] + y * u1[s, 1] + z * u1[s, 2] < 0:
+                q = p[s]  # the site is before the segment
+            elif s < S - 1 and (
+                    x * u2[s, 0] + y * u2[s, 1] + z * u2[s, 2] > 0):
+                q = p[s + 1]  # the site is after the segment
+            else:
+                q = None
+            if q is None:
+                dist = np.arcsin(min(abs(right), 1.))
+            else:
+                chord = np.sqrt(
+                    (x - q[0]) ** 2 + (y - q[1]) ** 2 + (z - q[2]) ** 2)
+                dist = 2 * np.arcsin(min(chord / 2, 1.))
+            if dist < best:
+                best = dist
+                # NB: the GMPEs consider the sites with rx=0 on the hanging
+                # wall, so the numerical noise (< .1 mm) must be ignored
+                out[i] = -dist if right < -1E-11 else dist
+    return out * EARTH_RADIUS
 
 
 def _reshape(array, orig_shape):
@@ -560,60 +536,6 @@ def point_at(lon, lat, azimuth, distance):
     lons = np.degrees(lons)
 
     return lons, lats
-
-
-def distance_to_semi_arc(alon, alat, aazimuth, plons, plats):
-    """
-    In this method we use a reference system centerd on (alon, alat) and with
-    the y-axis corresponding to aazimuth direction to calculate the minimum
-    distance from a semiarc with generates in (alon, alat).
-
-    Parameters are the same as for :func:`distance_to_arc`.
-    """
-
-    if isinstance(plons, float):
-        plons = np.array([plons])
-        plats = np.array([plats])
-
-    azimuth_to_target = azimuth(alon, alat, plons, plats)
-
-    # Find the indexes of the points in the positive y halfspace
-    idx = np.nonzero(np.cos(
-        np.radians((aazimuth-azimuth_to_target))) > 0.0)
-
-    # Find the indexes of the points in the negative y halfspace
-    idx_not = np.nonzero(np.cos(
-        np.radians((aazimuth-azimuth_to_target))) <= 0.0)
-
-    idx_ll_quadr = np.nonzero(
-        (np.cos(np.radians((aazimuth-azimuth_to_target))) <= 0.0) &
-        (np.sin(np.radians((aazimuth-azimuth_to_target))) > 0.0))
-
-    # Initialise the array containing the final distances
-    distance = np.zeros_like(plons)
-
-    # Compute the distance between the semi-arc with 'aazimuth' direction
-    # and the set of sites in the positive half-space. The shortest distance to
-    # the semi-arc in this case can be computed using the function
-    # :func:`openquake.hazardlib.geo.geodetic.distance_to_arc`.
-    if len(idx):
-        distance_to_target = geodetic_distance(alon, alat,
-                                               plons[idx], plats[idx])
-        t_angle = (azimuth_to_target[idx] - aazimuth + 360) % 360
-        angle = np.arccos((np.sin(np.radians(t_angle)) *
-                           np.sin(distance_to_target / EARTH_RADIUS)))
-        distance[idx] = (np.pi / 2 - angle) * EARTH_RADIUS
-
-    # Compute the distance between the reference point and the set of sites
-    # in the negative half-space. The shortest distance for the semi-arc for
-    # all the points in the negative semi-space simply corresponds to the
-    # shortest distance to its origin.
-    if len(idx_not):
-        distance[idx_not] = geodetic_distance(alon, alat,
-                                              plons[idx_not], plats[idx_not])
-        distance[idx_ll_quadr] = -1 * distance[idx_ll_quadr]
-
-    return distance
 
 
 def distance_to_arc(alon, alat, aazimuth, plons, plats):

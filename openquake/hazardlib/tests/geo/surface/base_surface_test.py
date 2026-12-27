@@ -17,6 +17,7 @@ import unittest
 
 import numpy
 
+from openquake.hazardlib.geo import geodetic
 from openquake.hazardlib.geo.point import Point
 from openquake.hazardlib.geo.line import Line
 from openquake.hazardlib.geo.mesh import Mesh, RectangularMesh
@@ -142,12 +143,70 @@ class GetRY0DistanceTestCase(unittest.TestCase):
         numpy.testing.assert_allclose(dists, expected_dists, rtol=.01)
 
 
+def slow_rx(lons, lats, sites):
+    # reference implementation of get_rx_distance, using the azimuths; the
+    # first and last segments are extended to infinity
+    dists = []
+    S = len(lons) - 1
+    for i in range(S):
+        p1, p2 = (lons[i], lats[i]), (lons[i + 1], lats[i + 1])
+        az1 = geodetic.azimuth(*p1, *p2)  # direction in p1
+        az2 = geodetic.azimuth(*p2, *p1) + 180.  # direction in p2
+        dst = geodetic.distance_to_arc(*p1, az1, sites.lons, sites.lats)
+        for p, az, before in [(p1, az1, True), (p2, az2, False)]:
+            angle = az - geodetic.azimuth(*p, sites.lons, sites.lats)
+            ahead = numpy.cos(numpy.radians(angle)) > 0
+            if before and i > 0 or not before and i < S - 1:
+                dist = geodetic.geodetic_distance(*p, sites.lons, sites.lats)
+                dst = numpy.where(ahead != before, numpy.sign(dst) * dist, dst)
+        dists.append(dst)
+    dists = numpy.array(dists)
+    return dists[numpy.abs(dists).argmin(axis=0), range(len(sites))]
+
+
 class GetRXDistanceTestCase(unittest.TestCase):
+    def test_slow_rx(self):
+        # compare with the reference implementation on random traces, also at
+        # high latitudes and across the international date line
+        rng = numpy.random.default_rng(42)
+        for lon0, lat0 in [(0, 0), (-150, 61), (179.8, -40), (20, 85)]:
+            for num_points in (2, 3, 4, 10, 30):
+                azim = rng.uniform(0, 360) + rng.normal(
+                    0, 15, num_points).cumsum()
+                lons, lats = [float(lon0)], [float(lat0)]
+                for az in azim[1:]:
+                    lon, lat = geodetic.point_at(lons[-1], lats[-1], az, 5.)
+                    lons.append(float(lon))
+                    lats.append(float(lat))
+                corners = [[(lon, lat, dep) for lon, lat in zip(lons, lats)]
+                           for dep in (0, 10)]
+                slons, slats = geodetic.point_at(
+                    lons[0], lats[0], rng.uniform(0, 360, 1000),
+                    rng.uniform(.1, 400, 1000))
+                sites = Mesh(slons, slats)
+                rx = FakeSurface(corners).get_rx_distance(sites)
+                expected = slow_rx(
+                    numpy.array(lons), numpy.array(lats), sites)
+                numpy.testing.assert_allclose(rx, expected, atol=1E-6)
+
     def _test1to7surface(self):
         corners = [[(0, 0, 8), (-0.05, 0, 8), (-0.1, 0, 8)],
                    [(0, 0, 9), (-0.05, 0, 9), (-0.1, 0, 9)]]
         surface = FakeSurface(corners)
         return surface
+
+    def test_site_on_the_trace(self):
+        # rx must be zero and not -1E-15, otherwise the site would be
+        # considered on the foot wall by the GMPEs
+        for azim in (0, 30, 90, 200, 330):
+            lons, lats = geodetic.point_at(
+                10., 45., azim, numpy.array([0., 5., 10., 15.]))
+            corners = [[(lon, lat, dep) for lon, lat in zip(lons, lats)]
+                       for dep in (0, 10)]
+            surface = FakeSurface(corners)
+            rx = surface.get_rx_distance(Mesh(lons, lats))
+            self.assertTrue((rx >= 0).all(), rx)
+            numpy.testing.assert_allclose(rx, 0, atol=1E-9)
 
     def test1_site_on_the_hanging_wall(self):
         surface = self._test1to7surface()
