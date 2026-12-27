@@ -156,11 +156,6 @@ class SectionCache(dict):
         return (getsizeof(self) + self.sids.nbytes +
                 sum(coord.nbytes for coord in self.coords)) / 2**20
 
-    def get_indices(self, sites):
-        # The cache covers all sites, but _collapse_by_mag can use tiles.
-        if len(sites) < len(self.sids):
-            return numpy.searchsorted(self.sids, sites.sids)
-
 
 def _get_zbot(rup, msparam):
     # Bottom-edge depth, needed for width estimation in CampbellBozorgnia2014.
@@ -251,19 +246,17 @@ def get_rparams(rup, required, msparam, owner):
     return dic
 
 
-def gen_rupture_context(cmaker, rup, sites, src_id, magdist, pos=None):
+def gen_rupture_context(cmaker, rup, sites, src_id, magdist):
     """
     :param rup: a rupture
     :param sites: a (filtered) site collection
     :param src_id: source index
     :param magdist: the maximum integration distance
-    :param pos: positions of the sites in the multifault cache or None
     :yields: a context array for the given rupture
     """
     dparam = cmaker.dparam
     if dparam:
-        idx = slice(None) if pos is None else pos
-        rrups = _get(rup.surface.surfaces, 'rrup', dparam, idx)
+        rrups = _get(rup.surface.surfaces, 'rrup', dparam)
         rrup = numpy.min(rrups, axis=0)
     else:
         rrup = get_distances(rup, sites, 'rrup')
@@ -282,7 +275,6 @@ def gen_rupture_context(cmaker, rup, sites, src_id, magdist, pos=None):
     '''
     rparams = cmaker.get_rparams(rup)
     ctx = _make_ctx(cmaker.defaultdict, rparams, r_sites, rrup, mask)
-    dmask = mask if pos is None else pos[mask]  # for the cache
 
     params = cmaker.REQUIRES_DISTANCES - {'rrup'}
     if (cmaker.fewsites or 'clon' in params or 'clat' in params
@@ -291,11 +283,11 @@ def gen_rupture_context(cmaker, rup, sites, src_id, magdist, pos=None):
 
     # compute tu only once
     if dparam and ('rx' in params or 'ry0' in params):
-        tu = _get_tu(rup, dparam, dmask)
+        tu = _get_tu(rup, dparam, mask)
     else:
         tu = None
     for param in params - {'clon', 'clat', 'cdep'}:
-        set_distances(ctx, rup, r_sites, param, dparam, dmask, tu)
+        set_distances(ctx, rup, r_sites, param, dparam, mask, tu)
 
     # PFD multi-fault reference-line metrics: fill only the methods
     # the configured PFD models declare (cmaker.pfd_methods); single

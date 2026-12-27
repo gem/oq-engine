@@ -878,5 +878,5 @@ length is 1 they are treated as homogeneous vectors of size size. If their lengt
 to size, otherwise you will get an error at instantiation time.
 
 The approximations used to speed up the classical calculations, i.e. the point source gridding, the
-``pointsource_distance`` and the ``collapse_precision`` parameters, are documented in
+``pointsource_distance`` and the ``magnitude_rounding`` parameters, are documented in
 :ref:`performance-approximations`.
