@@ -696,6 +696,98 @@ class PathCapTest(_GridAdjustedBase):
         self.assertFalse(np.array_equal(out[0, 1], out[0, 2]))
 
 
+class PGAFloorTest(_GridAdjustedBase):
+    """
+    Floor of the adjusted SA(T <= 0.1 s) at the adjusted PGA.
+
+    The test HDF5 adjusts PGA but has no group for SA(0.05), SA(0.1) and
+    SA(0.2), so the positive path adjustments take PGA above them.
+    """
+
+    IMTS = ["PGA", "SA(0.05)", "SA(0.1)", "SA(0.2)"]
+    BRANCH = dict(epsilons={"dL2L": 1.0, "dS2S": -1.0, "adj_per_km": 1.732},
+                  path_cap=1.5)
+
+    def _compute(self, imts, **kwargs):
+        # Mean and std devs of the adjusted GMM only, shape (4, M, N)
+        adj = GridAdjustedGMPE(gmpe_name=BASE_GSIM, grid_hdf5_file=GRID_HDF5,
+                               **kwargs)
+        cmaker = simple_cmaker([adj], imts)
+        return cmaker.get_mean_stds([self._make_ctx(cmaker)])[:, 0]
+
+    def test_floor_applies_to_short_period_sa_only(self):
+        for kwargs in ({}, self.BRANCH):
+            free = self._compute(self.IMTS, **kwargs)
+            floored = self._compute(self.IMTS, pga_floor=True, **kwargs)
+            pga = free[0, 0]
+            # The floor must bind at some sites and not at others
+            low = free[0, 1:3] < pga
+            self.assertTrue(low.any() and not low.all())
+            np.testing.assert_array_equal(
+                floored[0, 1:3], np.maximum(free[0, 1:3], pga))
+            # PGA, SA(0.2) and the std devs are unchanged, although SA(0.2)
+            # is also below PGA
+            self.assertTrue((free[0, 3] < pga).any())
+            np.testing.assert_array_equal(floored[0, [0, 3]], free[0, [0, 3]])
+            np.testing.assert_array_equal(floored[1:], free[1:])
+
+    def test_floor_does_not_depend_on_the_requested_imts(self):
+        # PGA is evaluated internally if it is not a requested IMT
+        for kwargs in ({}, self.BRANCH):
+            with_pga = self._compute(self.IMTS, pga_floor=True, **kwargs)
+            without = self._compute(self.IMTS[1:], pga_floor=True, **kwargs)
+            np.testing.assert_allclose(without, with_pga[:, 1:], rtol=1e-12)
+
+    def test_floor_without_pga_in_shared_branches(self):
+        # Branches sharing the central part must match the same branches
+        # computed one by one with PGA as a requested IMT
+        branches = [
+            dict(epsilons={"dL2L": eps, "dS2S": -eps, "adj_per_km": eps},
+                 path_cap=cap, pga_floor=floor)
+            for eps in (-1.732, 0.0, 1.732)
+            for cap in ('', 0.5, 1.5)
+            for floor in (False, True)]
+        gsims = [GridAdjustedGMPE(gmpe_name=BASE_GSIM,
+                                  grid_hdf5_file=GRID_HDF5, **kwargs)
+                 for kwargs in branches]
+        self.assertEqual(len({gsim.central_key for gsim in gsims}), 1)
+        cmaker = simple_cmaker(gsims, self.IMTS[1:])
+        ctx = self._make_ctx(cmaker)
+        with mock.patch.object(mod, "_resolve_adjs",
+                               wraps=mod._resolve_adjs) as resolve:
+            out = cmaker.get_mean_stds([ctx])
+        for g, kwargs in enumerate(branches):
+            expected = self._compute(self.IMTS, **kwargs)[:, 1:]
+            np.testing.assert_allclose(out[:, g], expected, rtol=1e-12)
+        # The floor must bind in some of the branches
+        self.assertTrue((out[0, 1::2] > out[0, ::2]).any())
+        # One lookup per term for each requested IMT and for the central PGA,
+        # whatever the number of branches
+        n_terms = len(gsims[0].grid_data["res_terms"])
+        self.assertEqual(resolve.call_count, n_terms * len(self.IMTS))
+
+    def test_floor_requires_pga_support(self):
+        kwargs = dict(gmpe_name="GulerceEtAl2017", grid_hdf5_file=GRID_HDF5)
+        GridAdjustedGMPE(**kwargs)
+        with self.assertRaisesRegex(ValueError, "GulerceEtAl2017"):
+            GridAdjustedGMPE(**kwargs, pga_floor=True)
+
+    def test_floor_from_toml(self):
+        # As written in a gmmLT file; the central part is still shared
+        toml = f'''[GridAdjustedGMPE]
+        gmpe_name = "{BASE_GSIM}"
+        grid_hdf5_file = {json.dumps(GRID_HDF5)}'''
+        free = valid.gsim(toml)
+        floored = valid.gsim(toml + "\npga_floor = true")
+        self.assertFalse(free.pga_floor)
+        self.assertTrue(floored.pga_floor)
+        self.assertEqual(free.central_key, floored.central_key)
+        cmaker = simple_cmaker([free, floored], self.IMTS)
+        mean = cmaker.get_mean_stds([self._make_ctx(cmaker)])[0]
+        np.testing.assert_array_equal(
+            mean[1, 1:3], np.maximum(mean[0, 1:3], mean[0, 0]))
+
+
 class GridLoaderAndSharingTest(_GridAdjustedBase):
     """File loading, logic-tree round trips, pickling, grid sharing,
     and wrapping by ModifiableGMPE."""
