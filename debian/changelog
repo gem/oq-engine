@@ -56,6 +56,8 @@
     circulant embedding and local kriging
   * Fall back to Cholesky when regular or irregular grid sampling
     fails and the dense factorization fits in memory
+  * Enabled correlated event-based GMFs on large site models by sampling
+    only the sites affected by each rupture
 
   [Christopher Brooks]
   * Added an optional `pga_floor` parameter to GridAdjustedGMPE, raising the

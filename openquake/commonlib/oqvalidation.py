@@ -215,7 +215,9 @@ correlation_cutoff:
 correlation_strategy:
   How the spatially correlated within-event residuals are sampled:
   *cholesky_decomposition* factorizes the dense correlation matrix of the
-  sites, *circulant_embedding* uses an FFT on a regular grid of sites. It
+  sites, *circulant_embedding* uses an FFT on a regular grid. For rupture
+  calculations, the engine can build an internal grid and sample irregular
+  output locations by local kriging. It
   defaults to *circulant_embedding* in impact mode unless explicitly set.
   Example: *correlation_strategy = circulant_embedding*
   Default: cholesky_decomposition
@@ -614,7 +616,8 @@ max_potential_paths:
   Default: 15_000
 
 max_sites_correl:
-  Maximum number of sites for GMF-correlation.
+  Maximum number of sites for event-based GMF correlation with dense
+  sampling. CE-enabled models use per-rupture memory checks instead.
   Example: *max_sites_correl = 2000*
   Default: 1200
 

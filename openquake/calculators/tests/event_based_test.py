@@ -191,6 +191,22 @@ class EventBasedTestCase(CalculatorTestCase):
             gmf_df, weights, min_iml).items()
         aac(avgstd, [[0.134056], [1.620217]], atol=1E-6)
 
+    def test_national_correlation(self):
+        # Exceed max_sites_correl, with an irregular cluster and a far site.
+        xy = numpy.random.default_rng(42).uniform(-.3, .3, (1200, 2))
+        sites = ', '.join(f'{x:.6f} {y:.6f}' for x, y in xy) + ', 6 6'
+        self.run_calc(
+            sc1.__file__, 'job.ini', sites=sites, investigation_time='2',
+            minimum_intensity='0.00001',
+            ses_per_logic_tree_path='1', concurrent_tasks='1',
+            within_event_correlation_model='DuNing2021',
+            within_event_correlation_params='{}',
+            correlation_strategy='circulant_embedding')
+        gmfs = self.calc.datastore.read_df('gmf_data')
+        self.assertEqual(gmfs.sid.nunique(), 1200)
+        self.assertGreater(gmfs.eid.nunique(), 1)
+        self.assertTrue(numpy.isfinite(gmfs.PGA).all())
+
     def test_spatial_correlation(self):
         expected = {sc1: [0.99, 0.41],
                     sc2: [0.99, 0.64],

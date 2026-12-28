@@ -136,8 +136,12 @@ def check_num_sites(oq, sitecol):
     if (oq.calculation_mode == 'event_based' and
             oq.within_event_correlation_model and
             len(sitecol) > oq.max_sites_correl):
-        raise ValueError('You cannot use a correlation model with '
-                         f'{len(sitecol)} sites [{oq.max_sites_correl=}]')
+        # CE checks the workspace for each rupture's affected sites.
+        use_ce = oq.correlation_strategy == 'circulant_embedding'
+        model = use_ce and oq.get_within_event_correlation_model()
+        if not (model and model.SUPPORTS_CIRCULANT_EMBEDDING):
+            raise ValueError('You cannot use a correlation model with '
+                             f'{len(sitecol)} sites [{oq.max_sites_correl=}]')
     if (oq.calculation_mode == 'disaggregation' and
             oq.max_sites_disagg < len(sitecol)):
         raise ValueError(
