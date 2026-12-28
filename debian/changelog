@@ -1,6 +1,8 @@
   [Michele Simionato]
-  * Optimized AbrahamsonEtAl2014 (from 30% to 40% faster) and
-    CampbellBozorgnia2014 (around 10% faster)
+  * Optimized KothaEtAl2020regional (up to 60% faster), Stafford2022 (from 25%
+    to 45% faster), AbrahamsonEtAl2014 (from 30% to 40% faster),
+    CampbellBozorgnia2014 (around 10% faster) and AristeidouEtAl2024 (only
+    for small calculations)
   * Optimized the generation of the ruptures of the point sources (up to 33%
     faster)
   * Processed together all the magnitudes of the point sources also without

@@ -153,134 +153,73 @@ def _neff_model(T):
         return β1 / ((T / 0.3) ** β4)
 
 
-def get_adjustments(T, ctx, adjust_c1, adjust_chm, adjust_c7, adjust_cg1):
+def get_adjustments(
+    T, ctx, mu_branch, adjust_c1, adjust_chm, adjust_c7, adjust_cg1
+):
+    """
+    Returns a dictionary with the adjustments to the mean for the given branch
+    """
     ρEhEx = 0.4
     epistemic_scale_factor = 0.893
     # The scale factor of 0.9 is applied based upon the discussion that it
     # accounts for the reduction in epistemic uncertainty when no perfect
     # correlation is assumed between rupture scenarios. See the note of Peter
     # and Brendon on slack.
-    MEAN_ADJUSTMENT_TERMS_IF = {
-        "Lower": {
-            "delta_c1": (
-                -1.28155
-                * epistemic_scale_factor
-                * _empirical_sigma(T, ctx.rrup, ctx.mag)
-                if adjust_c1
-                else 0.0),
-            "delta_c1hm": (
-                -1.28155
-                * epistemic_scale_factor
-                * ρEhEx
-                * _saturation_sigma(ctx.mag, ctx.rrup)
-                if adjust_chm
-                else 0.0),
-            "delta_c7": (-0.02578 if adjust_c7 else 0.0),
-            "delta_c7b": (
-                _sigmoid1d(np.log(T), -0.05737, 0.05733, -1.0324, 0.04875)
-                if adjust_c7
-                else 0.0),
-            "delta_cg1": (
-                _anelastic_correction(T)
-                - 1.28155 * epistemic_scale_factor * _anelastic_sigma(T)
-                if adjust_cg1
-                else 0.0
-            ),},
-        "Central": {
-            "delta_c1": 0.0,
-            "delta_c1hm": 0.0,
-            "delta_c7": 0.0,
-            "delta_c7b": (
-                _sigmoid1d(np.log(T), -0.0865, 0.0, -1.5364, 0.3266)
-                if adjust_c7
-                else 0.0),
-            "delta_cg1": (_anelastic_correction(T) if adjust_cg1 else 0.0),},
-        "Upper": {
-            "delta_c1": (
-                1.28155
-                * epistemic_scale_factor
-                * _empirical_sigma(T, ctx.rrup, ctx.mag)
-                if adjust_c1
-                else 0.0),
-            "delta_c1hm": (
-                1.28155
-                * epistemic_scale_factor
-                * ρEhEx
-                * _saturation_sigma(ctx.mag, ctx.rrup)
-                if adjust_chm
-                else 0.0),
-            "delta_c7": 0.0,
-            "delta_c7b": 0.0,
-            "delta_cg1": (
-                _anelastic_correction(T)
-                + 1.28155 * epistemic_scale_factor * _anelastic_sigma(T)
-                if adjust_cg1
-                else 0.0),
-        },}
-    return MEAN_ADJUSTMENT_TERMS_IF
+    epsilon = {"Lower": -1.28155, "Central": 0.0, "Upper": 1.28155}[mu_branch]
+    adj = dict(delta_c1=0.0, delta_c1hm=0.0, delta_c7=0.0, delta_c7b=0.0,
+               delta_cg1=0.0)
+    if adjust_c1 and epsilon:
+        adj["delta_c1"] = (
+            epsilon * epistemic_scale_factor
+            * _empirical_sigma(T, ctx.rrup, ctx.mag))
+    if adjust_chm and epsilon:
+        adj["delta_c1hm"] = (
+            epsilon * epistemic_scale_factor * ρEhEx
+            * _saturation_sigma(ctx.mag, ctx.rrup))
+    if adjust_c7 and mu_branch == "Lower":
+        adj["delta_c7"] = -0.02578
+        adj["delta_c7b"] = _sigmoid1d(
+            np.log(T), -0.05737, 0.05733, -1.0324, 0.04875)
+    elif adjust_c7 and mu_branch == "Central":
+        adj["delta_c7b"] = _sigmoid1d(
+            np.log(T), -0.0865, 0.0, -1.5364, 0.3266)
+    if adjust_cg1:
+        adj["delta_cg1"] = (
+            _anelastic_correction(T)
+            + epsilon * epistemic_scale_factor * _anelastic_sigma(T))
+    return adj
 
 
 # Modified CY14 fucntions:
 
 
-def get_stress_scaling(
-    T, C, ctx, mu_branch, adjust_c1, adjust_chm, adjust_c7, adjust_cg1
-):
+def get_stress_scaling(C, adj):
     """This term includes adjustments related to stress scaling."""
-    delta_c1 = get_adjustments(
-        T, ctx, adjust_c1, adjust_chm, adjust_c7, adjust_cg1
-    )[mu_branch]["delta_c1"]
-    delta_c1hm = get_adjustments(
-        T, ctx, adjust_c1, adjust_chm, adjust_c7, adjust_cg1
-    )[mu_branch]["delta_c1hm"]
-    return C["c1"] + delta_c1 + delta_c1hm
+    return C["c1"] + adj["delta_c1"] + adj["delta_c1hm"]
 
 
-def get_far_field_distance_scaling(
-    T, C, ctx, mu_branch, adjust_c1, adjust_chm, adjust_c7, adjust_cg1
-):
+def get_far_field_distance_scaling(C, ctx, adj):
     """
     Returns the far-field distance scaling term - both magnitude and
     distance. It includes adjustments made for NZ through delta_cg1.
     """
-    delta_cg1 = get_adjustments(
-        T, ctx, adjust_c1, adjust_chm, adjust_c7, adjust_cg1
-    )[mu_branch]["delta_cg1"]
-
     # Get the attenuation distance scaling
     f_r = (CONSTANTS["c4a"] - CONSTANTS["c4"]) * np.log(
         np.sqrt(ctx.rrup**2.0 + CONSTANTS["crb"] ** 2.0))
     # Get the magnitude dependent term
     f_rm = (
         C["cg1"]
-        + delta_cg1
+        + adj["delta_cg1"]
         + C["cg2"] / np.cosh(np.clip(ctx.mag - C["cg3"], 0.0, None)))
     return f_r + f_rm * ctx.rrup
 
 
-def get_source_scaling_terms(
-    T,
-    C,
-    ctx,
-    delta_ztor,
-    mu_branch,
-    adjust_c1,
-    adjust_chm,
-    adjust_c7,
-    adjust_cg1,
-):
+def get_source_scaling_terms(C, ctx, delta_ztor, adj):
     """
     Returns additional source scaling parameters related to style of
     faulting, dip and top of rupture depth. It includes adjustments for NZ backbone model through
     delta_c7 and delta_c7b.
     """
-    delta_c7 = get_adjustments(
-        T, ctx, adjust_c1, adjust_chm, adjust_c7, adjust_cg1
-    )[mu_branch]["delta_c7"]
-    delta_c7b = get_adjustments(
-        T, ctx, adjust_c1, adjust_chm, adjust_c7, adjust_cg1
-    )[mu_branch]["delta_c7b"]
-
     # Style of faulting term
     coshm = np.cosh(2.0 * np.maximum(ctx.mag - 4.5, 0.0))
     # Style of faulting term: reverse (pos rake) / normal (neg rake) /
@@ -293,7 +232,8 @@ def get_source_scaling_terms(
                      np.where(neg, C["c1b"] + C["c1d"] / coshm, 0.))
     # Top of rupture term
     f_src += (
-        (C["c7"] + delta_c7) + ((C["c7b"] + delta_c7b) / coshm)
+        (C["c7"] + adj["delta_c7"])
+        + ((C["c7b"] + adj["delta_c7b"]) / coshm)
     ) * delta_ztor
     # Dip term
     f_src += (CONSTANTS["c11"] + (C["c11b"] / coshm)) * np.cos(
@@ -309,24 +249,15 @@ def get_ln_y_ref(
     Returns the ground motion on the reference rock.
     """
     delta_ztor = _get_centered_ztor(ctx)
+    adj = get_adjustments(
+        T, ctx, mu_branch, adjust_c1, adjust_chm, adjust_c7, adjust_cg1)
     return (
-        get_stress_scaling(
-            T, C, ctx, mu_branch, adjust_c1, adjust_chm, adjust_c7, adjust_cg1)
+        get_stress_scaling(C, adj)
         + get_magnitude_scaling(C, ctx.mag, delta_cm=0)
-        + get_source_scaling_terms(
-            T,
-            C,
-            ctx,
-            delta_ztor,
-            mu_branch,
-            adjust_c1,
-            adjust_chm,
-            adjust_c7,
-            adjust_cg1,)
+        + get_source_scaling_terms(C, ctx, delta_ztor, adj)
         + get_hanging_wall_term(C, ctx)
         + get_geometric_spreading(C, ctx.mag, ctx.rrup)
-        + get_far_field_distance_scaling(
-            T, C, ctx, mu_branch, adjust_c1, adjust_chm, adjust_c7, adjust_cg1)
+        + get_far_field_distance_scaling(C, ctx, adj)
         + get_directivity(C, ctx))
 
 

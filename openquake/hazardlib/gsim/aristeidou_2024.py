@@ -229,9 +229,7 @@ def _generate_function(x, biases, weights):
     """
     Returns the output of a layer based on the input, biases, and weights
     """
-    biases = np.asarray(biases)
-    weights = np.asarray(weights).T
-    return biases.reshape(1, -1) + (weights @ x.T).T
+    return biases.reshape(1, -1) + (weights.T @ x.T).T
 
 
 def _minmax_scaling(DATA, x, SUGGESTED_LIMITS, feature_range=(-3, 3)):
@@ -297,6 +295,9 @@ class AristeidouEtAl2024(GMPE):
             self.DATA = {}
             for key in h5:
                 self.DATA[key] = load_hdf5_to_list(h5[key])
+        # Convert the layers into arrays once, since it is slow
+        for key in ("biases", "weights"):
+            self.DATA[key] = [np.array(layer) for layer in self.DATA[key]]
 
     def compute(self, ctx: np.recarray, imts, mean, sig, tau, phi):
         """
