@@ -478,9 +478,23 @@ class CollapsedPointSourceTestCase(unittest.TestCase):
             mfd=EvenlyDiscretizedMFD(5, 1, [3]))
         cps = CollapsedPointSource('1', [ps1, ps2])
         blocks = cps.get_planar()[5]
-        aac([block.wlr[0, 2] for block in blocks], [.25, .75])
+        aac(blocks.wlr[:, 2], [.25, .75])
         rate = dict(cps.get_annual_occurrence_rates())[5]
-        aac([rate * block.wlr[0, 2] for block in blocks], [1., 3.])
+        aac(rate * blocks.wlr[:, 2], [1., 3.])
+
+    def test_get_mags_planar(self):
+        # restricting the magnitudes is the same as filtering the ruptures
+        ps1 = make_point_source(mfd=EvenlyDiscretizedMFD(5, 1, [1, 2, 3]))
+        ps2 = make_point_source(mfd=EvenlyDiscretizedMFD(6, 1, [3, 4]))
+        for src in (ps1, CollapsedPointSource('1', [ps1, ps2])):
+            for iruptures in (False, True):
+                planardict = src.get_planar(iruptures=iruptures)
+                mags, planar = src.get_mags_planar(
+                    iruptures=iruptures, mags=[5, 7])
+                self.assertEqual(set(mags), {5, 7})
+                for mag in (5, 7):
+                    numpy.testing.assert_array_equal(
+                        planar[mags == mag], planardict[mag])
 
     def test_rate_weights_nodal_plane_average(self):
         ps1 = make_point_source(
@@ -591,12 +605,12 @@ class PointSourceDipFracsTestCase(unittest.TestCase):
                                 nodal_plane_distribution=npd)
         expected = src.restrict(NodalPlane(0, 60, 90), 3.5, .625)
         means = src.get_planar(iruptures=True)
-        for mag, [pla] in expected.get_planar().items():
-            [mean] = means[mag]
+        for mag, pla in expected.get_planar().items():
+            mean = means[mag]
             aac(mean.hypo, pla.hypo)
             aac(mean.corners, pla.corners)
             aac(mean.wlr, pla.wlr)
-        self.assertEqual(len(src.get_planar()[3.5][0]), 4)
+        self.assertEqual(len(src.get_planar()[3.5]), 4)
 
     def test_stored(self):
         # hypo_dip_fracs tuple is stored as-is on the source
@@ -618,8 +632,8 @@ class PointSourceDipFracsTestCase(unittest.TestCase):
                       nodal_plane_distribution=PMF([(1, NodalPlane(0, 60, 90))]))
         src_cen = make_point_source(hypocenter_distribution=hdd, **kwargs)
         src_off = make_point_source(hypocenter_distribution=hdd_off, **kwargs)
-        pla_cen = list(src_cen.get_planar().values())[0][0]
-        pla_off = list(src_off.get_planar().values())[0][0]
+        pla_cen = list(src_cen.get_planar().values())[0]
+        pla_off = list(src_off.get_planar().values())[0]
         self.assertFalse(numpy.array_equal(pla_cen, pla_off))
 
 

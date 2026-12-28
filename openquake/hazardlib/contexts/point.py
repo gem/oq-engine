@@ -191,22 +191,20 @@ def _quintets_multi(cmaker, src, magdist, sites, cd, radii):
 def _quintets_levels(cmaker, src, sites, far):
     magdist = _get_magdist(cmaker, src)
     kept = getattr(src, 'mag_rates', magdist)  # see round_sources
+    kept = [mag for mag in magdist if magdist[mag] > 0 and mag in kept]
     with cmaker.ir_mon:
         if far:
-            radii = src._get_rupture_projection_radii()
-            planes_mag = min([mag for mag, radius in zip(magdist, radii)
+            radii = src._get_rupture_projection_radii(
+                [(0., mag) for mag in kept])
+            planes_mag = min([mag for mag, radius in zip(kept, radii)
                               if radius > PLANES_RADIUS], default=numpy.inf)
-            dic = src.get_planar(iruptures=True, planes_mag=planes_mag)
+            mags, planar = src.get_mags_planar(
+                iruptures=True, planes_mag=planes_mag, mags=kept)
         else:
-            dic = src.get_planar(cmaker.shift_hypo)
-    items = [(mag, numpy.concatenate(plas)) for mag, plas in dic.items()
-             if magdist[mag] > 0 and mag in kept]
-    if items:
-        nums = [len(pla) for _mag, pla in items]
-        mags = numpy.repeat([mag for mag, _pla in items], nums)
-        mdists = numpy.repeat([magdist[mag] for mag, _pla in items], nums)
-        planar = numpy.concatenate([pla for _mag, pla in items])
-        yield 0, mags, mdists, [planar.view(numpy.recarray)], sites
+            mags, planar = src.get_mags_planar(cmaker.shift_hypo, mags=kept)
+    if len(mags):
+        mdists = numpy.array([magdist[mag] for mag in mags])
+        yield 0, mags, mdists, planar.view(numpy.recarray), sites
 
 
 # helper used to populate contexts for planar ruptures
@@ -327,11 +325,10 @@ def _average_strikes(ctx, planar, mags):
 # limited by MAX_RADIUS, as in _get_switching_radii
 def _split_sites(src, sites, cmaker, psdist, levels):
     magdist = _get_magdist(cmaker, src)
-    allmags = list(magdist)
-    last = max([mag for mag in allmags if magdist[mag] > 0], default=None)
+    last = max([mag for mag in magdist if magdist[mag] > 0], default=None)
     if last is None:  # the source is irrelevant
         return
-    radius = src._get_rupture_projection_radii()[allmags.index(last)]
+    [radius] = src._get_rupture_projection_radii([(0., last)])
     dist = src.extent + psdist + min(radius, magdist[last] / 2, MAX_RADIUS)
     close = sites.get_cdist(src.location) <= dist
     far = sites.filter(~close)
@@ -447,15 +444,7 @@ def _genctxs(src, sitecol, cmaker, far=None):
         quintets = _quintets(cmaker, src, sitecol)
     else:
         quintets = _quintets_levels(cmaker, src, sitecol, far)
-    for magi, mag, magdist, planars, sites in quintets:
-        if not planars:
-            continue
-        elif len(planars) > 1:  # when using ps_grid_spacing, case_43
-            # CollapsedPointSource.get_planar() has already normalized each
-            # source block by its own magnitude rate.
-            pla = numpy.concatenate(planars).view(numpy.recarray)
-        else:
-            pla = planars[0]
+    for magi, mag, magdist, pla, sites in quintets:
         batched = isinstance(mag, numpy.ndarray)
         rate = numpy.array([mrate[m] for m in mag]) if batched else mrate[mag]
         # building contexts
