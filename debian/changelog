@@ -1,4 +1,6 @@
   [Michele Simionato]
+  * Optimized the generation of the ruptures of the point sources (up to 33%
+    faster)
   * Processed together all the magnitudes of the point sources also without
     `ps_grid_spacing`, making such calculations up to 2 times faster
   * Made the calibration of `ps_grid_spacing` and `pointsource_distance` faster

@@ -239,17 +239,30 @@ def build_planar(planin, hdd, lon, lat, usd, lsd, rar, shift_hypo=False,
                     lon, lat, hdd[:, 1], dip_fracs)
     else:
         # Regular scalar aratio
+        pla = planin.view(numpy.ndarray)
         corners = build_corners(
-            usd, lsd, rar, planin.area, planin.mag,
-            planin.strike, planin.dip, planin.rake, hdd, lon, lat, dip_fracs)
+            usd, lsd, rar, pla['area'], pla['mag'], pla['strike'],
+            pla['dip'], pla['rake'], hdd, lon, lat, dip_fracs)
     planar_array = build_planar_array(corners[:4], corners[4], corners[5])
-    for d, (drate, dep) in enumerate(hdd):
-        planar_array.wlr[:, :, d, 2] = planin.rate * drate
-        if not shift_hypo:  # use the original hypocenter
-            planar_array.hypo[:, :, d, 0] = lon
-            planar_array.hypo[:, :, d, 1] = lat
-            planar_array.hypo[:, :, d, 2] = dep
+    # NB: using a regular array, since the recarrays have a large overhead
+    arr = planar_array.view(numpy.ndarray)
+    arr['wlr'][..., 2] = planin['rate'][:, :, None] * hdd[:, 0]
+    if not shift_hypo:  # use the original hypocenter
+        arr['hypo'][..., 0] = lon
+        arr['hypo'][..., 1] = lat
+        arr['hypo'][..., 2] = hdd[:, 1]
     return planar_array
+
+
+# much faster than numpy.cross on small arrays
+def cross(a, b):
+    a0, a1, a2 = a[..., 0], a[..., 1], a[..., 2]
+    b0, b1, b2 = b[..., 0], b[..., 1], b[..., 2]
+    out = numpy.empty(a.shape)
+    out[..., 0] = a1 * b2 - a2 * b1
+    out[..., 1] = a2 * b0 - a0 * b2
+    out[..., 2] = a0 * b1 - a1 * b0
+    return out
 
 
 def dot(a, b):
@@ -266,8 +279,8 @@ def build_planar_array(corners, sdr=None, hypo=None, check=False):
     :returns: a planar_array array of length (M, N, D, 3)
     """
     shape = corners.shape[:-1]  # (4, M, N, D)
-    planar_array = numpy.zeros(corners.shape[1:], planar_array_dt).view(
-        numpy.recarray)
+    # NB: using a regular array, since the recarrays have a large overhead
+    planar_array = numpy.zeros(corners.shape[1:], planar_array_dt)
     if sdr is not None:
         planar_array['sdr'] = sdr  # strike, dip, rake
     if hypo is not None:
@@ -280,7 +293,7 @@ def build_planar_array(corners, sdr=None, hypo=None, check=False):
     # these two parameters define the plane that contains the surface
     # (in 3d Cartesian space): a normal unit vector,
     planar_array['normal'] = n = geo_utils.normalized(
-        numpy.cross(tl - tr, tl - bl))
+        cross(tl - tr, tl - bl))
 
     # these two 3d vectors together with a zero point represent surface's
     # coordinate space (the way to translate 3d Cartesian space with
@@ -288,7 +301,7 @@ def build_planar_array(corners, sdr=None, hypo=None, check=False):
     # left corner with basis vectors directed to top right and bottom left
     # corners. see :meth:`_project`.
     planar_array['uv1'] = uv1 = geo_utils.normalized(tr - tl)
-    planar_array['uv2'] = uv2 = numpy.cross(n, uv1)
+    planar_array['uv2'] = uv2 = cross(n, uv1)
 
     # translate projected points to surface coordinate space, shape (N, 3)
     delta = xyz - xyz[0]
@@ -318,7 +331,7 @@ def build_planar_array(corners, sdr=None, hypo=None, check=False):
             raise ValueError("corners are in the wrong order")
         if numpy.abs(length1 - length2).max() > tolerance:
             raise ValueError("top and bottom edges have different lengths")
-    return planar_array
+    return planar_array.view(numpy.recarray)
 
 
 # numbified below
