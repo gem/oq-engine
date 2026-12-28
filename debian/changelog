@@ -29,6 +29,8 @@
     cache of tables of PoEs which was using up to 200 MB per core
 
   [Christopher Brooks]
+  * Added an optional `pga_floor` parameter to GridAdjustedGMPE, raising the
+    adjusted mean SA(T <= 0.1 s) to the adjusted mean PGA if it is lower
   * Added closest-rupture-point ray origin as an alternative to the
     epicentral default in GridAdjustedGMPE. The convention is picked
     from the path_ray_origin attribute of the HDF5 grid file. When

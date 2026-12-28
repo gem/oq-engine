@@ -36,6 +36,7 @@ from openquake.hazardlib.geo.geodetic import (
     npoints_between, geodetic_distance, spherical_to_cartesian)
 from openquake.hazardlib.geo.utils import cartesian_to_spherical
 from openquake.hazardlib.gsim.base import GMPE, registry
+from openquake.hazardlib.imt import PGA
 
 
 SUPPORTED_RAY_ORIGINS = frozenset({"epicentre", "closest_rupture"})
@@ -817,9 +818,34 @@ def _check_sigma_adjustment_compat(res_terms, supported_std_dev_types):
             "random-effects residuals.")
 
 
-def apply_epsilons(gsim, ctx, imts, mean_stds, adj, epsilons, path_cap):
+def _apply_pga_floor(gsim, ctx, imts, mean, epsilons, path_cap):
     """
-    Add this branch's eps * mean_se shift to the central mean.
+    Raise the mean SA for T <= 0.1 s to this branch's adjusted mean PGA
+    wherever it is lower. Modifies ``mean`` in place.
+    """
+    short = [m for m, imt in enumerate(imts)
+             if imt.string.startswith("SA") and imt.period <= 0.1]
+    if not short:
+        return
+    names = [imt.string for imt in imts]
+    if "PGA" in names:
+        pga = mean[names.index("PGA")]
+    else:
+        # PGA is not a requested IMT, so evaluate it for this branch
+        pga_stds = np.zeros((4, 1, len(ctx)))
+        pga_adj = gsim.compute_adj(ctx, [PGA()], pga_stds)
+        apply_epsilons(gsim, ctx, [PGA()], pga_stds, pga_adj,
+                       epsilons, path_cap, False)
+        pga = pga_stds[0, 0]
+    for m in short:
+        mean[m] = np.maximum(mean[m], pga)
+
+
+def apply_epsilons(gsim, ctx, imts, mean_stds, adj, epsilons, path_cap,
+                   pga_floor):
+    """
+    Add this branch's eps * mean_se shift to the central mean, then apply
+    the PGA floor if requested.
 
     :param gsim: GridAdjustedGMPE instance
     :param ctx: the context
@@ -848,6 +874,8 @@ def apply_epsilons(gsim, ctx, imts, mean_stds, adj, epsilons, path_cap):
             shift = np.clip(mean_adj + shift,
                             -path_cap, path_cap) - mean_adj
         mean += shift
+    if pga_floor:
+        _apply_pga_floor(gsim, ctx, imts, mean, epsilons, path_cap)
 
 
 class GridAdjustedGMPE(GMPE):
@@ -990,6 +1018,15 @@ class GridAdjustedGMPE(GMPE):
         would count the same uncertainty twice. Rejected at GSIM
         construction.
 
+    :param pga_floor:
+        If True, the mean SA for T <= 0.1 s is raised to the adjusted mean
+        PGA wherever it is lower, after all the adjustments of the branch
+        (including epsilons and path_cap). Some GMMs apply this floor to
+        their own mean (e.g. KuehnEtAl2020SInter), but adjustments which
+        vary with period can take the adjusted SA below the adjusted PGA.
+        Sigma is unaffected. PGA is computed internally if it is not one
+        of the requested IMTs. Default is False.
+
     :param gmpe_options:
         Additional keyword arguments accepted by the model selected by
         ``gmpe_name``. In a logic tree, put them alongside ``gmpe_name``
@@ -1012,7 +1049,8 @@ class GridAdjustedGMPE(GMPE):
     experimental = True # It's not extensively tested yet
 
     def __init__(self, gmpe_name, grid_hdf5_file, epsilons='',
-                 path_cap='', realization_index='', **gmpe_options):
+                 path_cap='', realization_index='', pga_floor=False,
+                 **gmpe_options):
 
         # Instantiate the underlying GMM
         self.gmpe = registry[gmpe_name](**gmpe_options)
@@ -1037,6 +1075,9 @@ class GridAdjustedGMPE(GMPE):
                 f"path_cap must be positive (natural-log units) or empty, "
                 f"got {path_cap!r}.")
         self.path_cap = path_cap
+
+        # Keep the adjusted SA for T <= 0.1 s at or above the adjusted PGA
+        self.pga_floor = pga_floor
 
         # Per-term epsilons for epistemic SE shift (default 0.0 = central)
         _check_epsilons_known(epsilons, self.grid_data["res_terms"])
