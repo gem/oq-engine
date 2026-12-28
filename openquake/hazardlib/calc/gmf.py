@@ -21,6 +21,8 @@ Module :mod:`~openquake.hazardlib.calc.gmf` exports
 :func:`ground_motion_fields`.
 """
 import logging
+from collections import OrderedDict
+from dataclasses import replace
 
 import numpy as np
 import pandas
@@ -39,7 +41,7 @@ from openquake.hazardlib.correlation_models.base import (
 from openquake.hazardlib.correlation_models.circulant_embedding import (
     CE_FAILURES, CirculantEmbeddingFactor, FLOAT64_BYTES, RegularGridLayout)
 from openquake.hazardlib.correlation_models.local_kriging import (
-    IrregularGridFactor, LocalKrigingFactor)
+    IrregularGridFactor, KrigingCache, LocalKrigingFactor)
 from openquake.hazardlib.contexts import ContextMaker
 from openquake.hazardlib.contexts.maker import FarAwayRupture
 from openquake.hazardlib.imt import from_string
@@ -91,6 +93,91 @@ class _DenseSubset:
 
     def apply(self, samples):
         return self.factor.apply(samples)
+
+
+class EventSamplingGrid:
+    """Task-local lattice and factors, shared by a worker's ruptures."""
+
+    def __init__(self, sites):
+        self.sites = sites
+        self.key = None
+        self.layout = None
+        self.grids = OrderedDict()
+        self.budget = _correlation_budget() // 4
+
+    def _project(self):
+        # Only coordinates and cell indices span the complete site model.
+        try:
+            self.layout = RegularGridLayout.from_sites(self.sites)
+        except ValueError:
+            self.layout, self.points = RegularGridLayout.covering(
+                self.sites, margin=4)
+            self.regular = False
+        else:
+            self.points = np.column_stack(np.divmod(
+                self.layout.site_indices, self.layout.grid_shape[1]))
+            self.regular = True
+        self.order = np.argsort(self.sites.sids)
+        self.sids = self.sites.sids[self.order]
+
+    def _configure(self, computer):
+        model = computer.within_event_model
+        params = computer.cmaker.oq.within_event_correlation_params
+        context = computer.correlation_context
+        if getattr(model, 'RUPTURE_INDEPENDENT', False):
+            context = None
+        key = (type(model), repr(params), tuple(computer.imts), context)
+        if self.key != key:
+            self.key = key
+            self.grids.clear()
+            self.remaining = self.budget // 2
+            self.kriging = KrigingCache(self.budget // 2)
+
+    def factor(self, computer, budget):
+        """Restrict the common lattice to the current rupture's sites."""
+        if self.layout is None:
+            self._project()
+        self._configure(computer)
+        sids = computer.sites.sids
+        indices = self.order[np.searchsorted(self.sids, sids)]
+        layout, points = self.layout.window(
+            self.points[indices], 0 if self.regular else 4, step=64)
+        # Windows smaller than the minimum embedding share one FFT size.
+        shape = tuple(max(225, n) for n in layout.grid_shape)
+        layout = replace(layout, grid_shape=shape)
+        if self.regular:
+            grid = self._grid(computer, layout, budget)
+            cells = np.ravel_multi_index(points.T, layout.grid_shape)
+            return replace(grid, site_indices=cells)
+
+        local = LocalKrigingFactor.from_points(
+            computer.within_event_model, computer.imts, layout, points,
+            component=ResidualComponent.WITHIN_EVENT,
+            context=computer.correlation_context, memory_budget=budget,
+            cache=self.kriging, sids=sids)
+        grid = self._grid(computer, layout, budget - local.nbytes)
+        return IrregularGridFactor(grid, local)
+
+    def _grid(self, computer, layout, budget):
+        # Round the FFT dimensions up for reuse, never the site coordinates.
+        shape = layout.grid_shape
+        if shape in self.grids:
+            self.grids.move_to_end(shape)
+            return self.grids[shape]
+        grid = CirculantEmbeddingFactor.build(
+            computer.within_event_model, computer.imts, shape,
+            layout.spacing, ResidualComponent.WITHIN_EVENT,
+            computer.correlation_context, memory_budget=budget,
+            min_embedding=448)
+        size = grid.spectral_root.nbytes + grid.site_indices.nbytes
+        if size <= self.budget // 2:
+            while size > self.remaining:
+                _, oldest = self.grids.popitem(last=False)
+                self.remaining += (oldest.spectral_root.nbytes +
+                                   oldest.site_indices.nbytes)
+            self.grids[shape] = grid
+            self.remaining -= size
+        return grid
 
 
 def _correlation_budget():
@@ -647,9 +734,16 @@ class GmfComputer(object):
             recorded_gsims.add(g)
             yield df, idxs, number == len(batches)
 
+    event_grid = None
+
+    def _workspace(self):
+        # Reserve cache capacity even while building a new factor.
+        return _correlation_budget() - (
+            self.event_grid.budget if self.event_grid is not None else 0)
+
     def _ce_batch_size(self, factor):
         """Bound a batch by both FFT workspace and returned GMF rows."""
-        fft_events = factor.batch_size(_correlation_budget())
+        fft_events = factor.batch_size(self._workspace())
         max_rows = int(config.memory.max_gmvs_chunk)
         output_events = max(1, max_rows // self.N)
         return min(fft_events, output_events)
@@ -682,7 +776,7 @@ class GmfComputer(object):
         if self._ce_checked:
             return self._ce_factor
         model = self.within_event_model
-        budget = _correlation_budget()
+        budget = self._workspace()
         if (model.SUPPORTS_CIRCULANT_EMBEDDING and
                 self.cmaker.oq.correlation_strategy == 'circulant_embedding'):
             self._ce_factor = self._sampling_factor(budget)
@@ -728,12 +822,17 @@ class GmfComputer(object):
         model = self.within_event_model
         component = ResidualComponent.WITHIN_EVENT
         context = self.correlation_context
+        dimension = self.N * self.M
+        dense_bytes = dense_factor_bytes(model, self.N, self.M)
+        small = dimension <= DENSE_DIMENSION and dense_bytes <= budget
+        if self.event_grid is not None:
+            if small:
+                return None
+            return self.event_grid.factor(self, budget)
         try:
             complete, layout = _ce_layout(self.sites)
         except ValueError:
-            dimension = self.N * self.M
-            if (dimension <= DENSE_DIMENSION and
-                    dense_factor_bytes(model, self.N, self.M) <= budget):
+            if small:
                 return None
             layout, points = RegularGridLayout.covering(self.sites, margin=4)
             local = LocalKrigingFactor.from_points(
@@ -763,7 +862,7 @@ class GmfComputer(object):
         if rng is None:
             rng = self.rng
         batch_size = min(
-            num_events, factor.batch_size(_correlation_budget()))
+            num_events, factor.batch_size(self._workspace()))
         correlated = np.empty(
             (factor.output_size, num_events), dtype=F32)
         for start in range(0, num_events, batch_size):

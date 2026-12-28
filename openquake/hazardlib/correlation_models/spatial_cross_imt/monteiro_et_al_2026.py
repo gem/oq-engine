@@ -328,6 +328,7 @@ class MonteiroEtAl2026(SpatialCrossIMTCorrelationModel):
     # (both decays, partial sum and scaled term).
     DENSE_SITE_ARRAYS = 2 + 4 * len(_SILLS)
     SUPPORTS_CIRCULANT_EMBEDDING = True
+    RUPTURE_INDEPENDENT = True
     DEFINED_FOR_RESIDUAL_COMPONENT = ResidualComponent.WITHIN_EVENT
     # Note: aside from FIV3, all intensity measures are defined for RotD50
     # (FIV3 is defined for the geometric mean), therefore

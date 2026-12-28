@@ -25,8 +25,8 @@ from scipy import stats
 
 from openquake.baselib.performance import Monitor
 from openquake.hazardlib.calc.gmf import (
-    F32, GmfComputer, _dense_correlation_bytes, _truncated_normals,
-    dense_factor_bytes)
+    F32, EventSamplingGrid, GmfComputer, _dense_correlation_bytes,
+    _truncated_normals, dense_factor_bytes)
 from openquake.hazardlib.const import StdDev
 from openquake.hazardlib.correlation_models.base import CorrelationContext
 from openquake.hazardlib.correlation_models.circulant_embedding import (
@@ -423,3 +423,31 @@ def test_irregular_scenario(monkeypatch):
         small.sid, numpy.tile(computer.ctx.sids, 3))
     numpy.testing.assert_allclose(small, large, atol=1E-6)
     assert not numpy.array_equal(small.PGA[:6], small.PGA[6:12])
+
+
+def test_event_windows(monkeypatch):
+    # Reuse the common lattice, but not the site mask or sampled fields.
+    complete = regular_sites((40, 40))
+    complete.array['lon'][0] += .001
+    grid = EventSamplingGrid(complete)
+
+    def computer_for(sids, seed):
+        computer = build_computer(complete.filtered(sids), seed=seed)
+        computer.cmaker.oq.within_event_correlation_params = {}
+        computer.event_grid = grid
+        return computer
+
+    first = computer_for([1, 21, 100], 1)
+    assert first._get_ce_factor().input_size == 6
+    assert grid.layout is None
+    monkeypatch.setattr('openquake.hazardlib.calc.gmf.DENSE_DIMENSION', 0)
+    second = computer_for([1, 21, 100], 2)
+    third = computer_for([21, 100, 101, 102], 3)
+    a = second._get_ce_factor()
+    b = third._get_ce_factor()
+    assert a.grid is b.grid
+    assert a.output_size == 6 and b.output_size == 8
+    assert len(grid.kriging.weights) == 5
+    x = second._draw_ce_eps(a, 1)
+    y = third._draw_ce_eps(b, 1)
+    assert not numpy.array_equal(x[:, 1:], y[:, :2])
