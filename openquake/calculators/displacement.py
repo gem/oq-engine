@@ -551,10 +551,6 @@ class DisplacementCalculator(base.HazardCalculator):
         check_apply_to_sources(pfd_lt, self.full_lt.source_model_lt, oq)
         check_independent(self.csm)
         cmakers = self.csm.get_cmakers()
-        for cmaker in cmakers:
-            # one rupture per context: the task reads the rake, rate and
-            # probabilities of occurrence of a context from its first row
-            cmaker.collapse_precision = 0
         # only the reference-line methods the PFD models actually declare
         set_pfd_methods(cmakers, pfd_methods(pfd_lt))
         for branch_id, class_name, pinned in pinned_geometry(pfd_lt):
