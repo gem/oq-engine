@@ -194,7 +194,8 @@ main_cmd.make_impact_reports = dict(
     help='Make two-page report for each involved country',
     type=valid.boolean)
 main_cmd.within_event_correlation_model = (
-    'Within-event correlation model (by default LothBaker2013)')
+    'Within-event correlation model (LothBaker2013 for ShakeMaps, '
+    'DuNing2021Interpolated for ruptures by default)')
 main_cmd.between_event_correlation_model = (
     'Between-event correlation model (by default '
     'AbrahamsonEtAl2014BetweenEvent)')

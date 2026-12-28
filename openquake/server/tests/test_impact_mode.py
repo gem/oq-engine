@@ -614,7 +614,7 @@ class ImpactModeTestCase(django.test.TransactionTestCase):
                 raise Exception('\n'.join(tb))
             self.assertEqual(job_dic['status'], 'complete')
             page = self.get(f'/engine/{job_id}/outputs_impact', prefix='')
-            self.assertIn(b'LothBaker2013', page.content)
+            self.assertIn(b'DuNing2021Interpolated', page.content)
             self.assertIn(b'AbrahamsonEtAl2014BetweenEvent', page.content)
             self.assertNotIn(b'JayaramBaker2009', page.content)
             ret = self.post('%s/remove' % job_id)
@@ -631,7 +631,7 @@ class ImpactModeTestCase(django.test.TransactionTestCase):
                     truncation_level='3', ses_seed='42',
                     number_of_ground_motion_fields='10',
                     asset_hazard_distance='15',
-                    within_event_correlation_model='DuNing2021Interpolated',
+                    within_event_correlation_model='LothBaker2013',
                     between_event_correlation_model='GodaAtkinson2009')
         # NOTE: no MMI outputs without a ShakeMap, so the checks done by
         #       impact_run_then_remove do not apply here
@@ -648,7 +648,7 @@ class ImpactModeTestCase(django.test.TransactionTestCase):
             self.assertEqual(job_dic['status'], 'complete')
             # the outputs page must say which correlation models were used
             page = self.get(f'/engine/{job_id}/outputs_impact', prefix='')
-            self.assertIn(b'DuNing2021Interpolated', page.content)
+            self.assertIn(b'LothBaker2013', page.content)
             self.assertIn(b'GodaAtkinson2009', page.content)
             ret = self.post('%s/remove' % job_id)
             self.assertEqual(ret.status_code, 200)

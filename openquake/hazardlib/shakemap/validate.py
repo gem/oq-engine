@@ -233,9 +233,14 @@ IMPACT_IMTS = {
     'shakemap': 'PGA, PGV, SA(0.3), SA(0.6), SA(1.0)',
     'rupture': 'PGA, SA(0.3), SA(0.6), SA(1.0)'}
 
-DEFAULT_CORRELATION_MODELS = {
-    'within_event_correlation_model': 'LothBaker2013',
-    'between_event_correlation_model': 'AbrahamsonEtAl2014BetweenEvent'}
+
+# Rupture jobs include SA(0.6), between Du and Ning's published periods.
+def _correlation_defaults(scope):
+    within = ('LothBaker2013' if scope == 'shakemap'
+              else 'DuNing2021Interpolated')
+    return dict(
+        within_event_correlation_model=within,
+        between_event_correlation_model='AbrahamsonEtAl2014BetweenEvent')
 
 
 # True if the model class accepts all the given IMTs
@@ -262,10 +267,11 @@ def _impact_correlation_models():
         if spec.residual_component == ResidualComponent.BETWEEN_EVENT}
     models = {}
     for scope, imts in IMPACT_IMTS.items():
+        defaults = _correlation_defaults(scope)
         for field, classes in (
                 ('within_event_correlation_model', within),
                 ('between_event_correlation_model', between)):
-            default = DEFAULT_CORRELATION_MODELS[field]
+            default = defaults[field]
             # the default model first, then in alphabetical order
             models[field, scope] = sorted(
                 (name for name, cls in classes.items()
@@ -352,7 +358,7 @@ IMPACT_FORM_DEFAULTS = {
     'station_data_file_input': '',
     'station_data_file_loaded': '',
     'description': '',
-    **DEFAULT_CORRELATION_MODELS,
+    **_correlation_defaults('shakemap'),  # initial approach
 }
 
 IMPACT_APPROACHES = {
@@ -514,7 +520,7 @@ def _check_maximum_distance(params, user):
 # choose among the models of their kind of job, see IMPACT_CORRELATION_MODELS
 def _check_correlation_models(params, user, use_shakemap):
     scope = 'shakemap' if use_shakemap else 'rupture'
-    for field, default in DEFAULT_CORRELATION_MODELS.items():
+    for field, default in _correlation_defaults(scope).items():
         if user.level < 2 or not params.get(field):
             params[field] = default
         allowed = IMPACT_CORRELATION_MODELS[field, scope]

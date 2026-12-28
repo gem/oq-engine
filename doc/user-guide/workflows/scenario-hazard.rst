@@ -21,6 +21,16 @@ style-of-faulting of the rupture, a more simplified NRML structure is sufficient
 described in :ref:`source typologies <source-typologies>`. A rupture model XML can be defined as presented in the 
 section :ref:`rupture-model`.
 
+Default correlation models for impact calculations
+--------------------------------------------------
+
+When computing ground motions from a rupture, with or without station
+data, the impact calculator uses ``DuNing2021Interpolated`` by default
+for within-event correlation. Interpolation is needed for SA(0.6).
+When sampling ground motions from a ShakeMap, the default remains
+``LothBaker2013``. Both approaches use ``AbrahamsonEtAl2014BetweenEvent``
+by default for between-event correlation.
+
 Conditioning ground shaking to observations
 -------------------------------------------
 
@@ -46,11 +56,9 @@ standard deviation of the between-event term; its ``phi`` is the prior
 within-event standard deviation and is not used.
 
 Without correlation, the residuals are sampled independently with
-:math:`\sigma_c`. With a ``within_event_correlation_model`` (in impact jobs
-``LothBaker2013`` and ``AbrahamsonEtAl2014BetweenEvent`` by default), the
-engine uses the same sampler of the scenario calculations, i.e. circulant
-embedding for sites on a regular grid and a dense factorization otherwise,
-on the conditional ShakeMap values:
+:math:`\sigma_c`. With a ``within_event_correlation_model``, the engine
+uses circulant embedding on a regular grid or dense factorization to
+sample the residuals and applies them to the conditional ShakeMap values
 
 .. math::
 
