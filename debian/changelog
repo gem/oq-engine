@@ -1,5 +1,6 @@
   [Michele Simionato]
-  * Optimized CampbellBozorgnia2014 (around 10% faster)
+  * Optimized AbrahamsonEtAl2014 (from 30% to 40% faster) and
+    CampbellBozorgnia2014 (around 10% faster)
   * Optimized the generation of the ruptures of the point sources (up to 33%
     faster)
   * Processed together all the magnitudes of the point sources also without
