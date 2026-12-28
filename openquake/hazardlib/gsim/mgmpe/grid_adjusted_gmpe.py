@@ -42,7 +42,7 @@ from openquake.hazardlib.imt import PGA
 SUPPORTED_RAY_ORIGINS = frozenset({"epicentre", "closest_rupture"})
 
 # Entry of the shared adj dictionary with the central PGA (see _apply_pga_floor)
-central_pga = PGA()
+CENTRAL_PGA = PGA()
 
 
 def load_sigma_for_term(grp, term, imt_str, location, sig_action,
@@ -831,7 +831,7 @@ def _apply_shifts(gsim, imts, mean, adj, epsilons, path_cap):
     # per-branch total (central + eps*SE) so no single LT realisation's
     # path contribution can exceed the physical bound.
     for term, values in adj.items():
-        if term == central_pga:
+        if term == CENTRAL_PGA:
             continue
         mean_adj, se_adj, no_se = values
         eps = epsilons.get(term, 0.0)
@@ -866,11 +866,11 @@ def _apply_pga_floor(gsim, ctx, imts, mean, adj, epsilons, path_cap):
         # PGA is not a requested IMT. Its central part is computed by the
         # first branch needing it and stored in adj, which is shared by the
         # branches with the same central_key; the shifts are per branch.
-        if central_pga not in adj:
+        if CENTRAL_PGA not in adj:
             pga_stds = np.zeros((4, 1, len(ctx)))
             pga_adj = gsim.compute_adj(ctx, [PGA()], pga_stds)
-            adj[central_pga] = pga_stds[0], pga_adj
-        central, pga_adj = adj[central_pga]
+            adj[CENTRAL_PGA] = pga_stds[0], pga_adj
+        central, pga_adj = adj[CENTRAL_PGA]
         pga = central.copy()
         _apply_shifts(gsim, [PGA()], pga, pga_adj, epsilons, path_cap)
         pga = pga[0]
