@@ -116,7 +116,6 @@ def _get_basin_term(C, ctx, region, imt, SJ, a1100,
     """
     # Get reference basin depth
     z_ref = _get_z2pt5_ref(SJ, 1100.0) * np.ones_like(ctx.vs30)
-    z_ref_term = _basin_term(C, imt, z_ref, SJ, False)
 
     # Get basin term
     if isinstance(a1100, np.ndarray):  # Site model defined
@@ -134,6 +133,7 @@ def _get_basin_term(C, ctx, region, imt, SJ, a1100,
         # and the shallow-site zeroing are handled inside the helper, so
         # sites with z2pt5 <= basin_upper already collapse to z_ref_term)
         usgs_baf = _get_z2pt5_usgs_basin_scaling(z2pt5, imt.period)
+        z_ref_term = _basin_term(C, imt, z_ref, SJ, False)
         z_scaled = z_ref_term * (1.0 - usgs_baf) + z2pt5_term * usgs_baf
         # Apply additional CyberShake (CY_CSIM) adjustment if required
         if cy and imt.period > 1.9:
@@ -551,6 +551,7 @@ class CampbellBozorgnia2014(GMPE):
         phi_lnpga_b = np.sqrt(
             _get_philny(C_PGA, ctx.mag) ** 2. - C_PGA["philnAF"] ** 2.)
 
+        pga = None  # PGA on soil, computed once and only if needed
         for m, imt in enumerate(imts):
             C = self.COEFFS[imt]
             # Get mean and standard deviations for IMT
@@ -562,14 +563,14 @@ class CampbellBozorgnia2014(GMPE):
             if imt.string[:2] == "SA" and imt.period < 0.25:
                 # According to Campbell & Bozorgnia (2013) [NGA West 2 Report]
                 # If Sa (T) < PGA for T < 0.25 then set mean Sa(T) to mean PGA
-                # Get PGA on soil
-                pga = get_mean_values(self.SJ, C_PGA, ctx, imt,
-                                      self.usgs_basin_scaling,
-                                      self.cybershake_basin_adj,
-                                      pga1100)
+                if pga is None:
+                    # NB: it is the same for all the periods under 0.25 s
+                    pga = get_mean_values(self.SJ, C_PGA, ctx, imt,
+                                          self.usgs_basin_scaling,
+                                          self.cybershake_basin_adj,
+                                          pga1100)
                 idx = mean[m] <= pga
                 mean[m, idx] = pga[idx]
-
 
             sig[m], tau[m], phi[m] = compute_sigma(
                 C, imt, ctx, pga1100, tau_lnpga_b, phi_lnpga_b)
