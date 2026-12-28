@@ -39,7 +39,7 @@ MAX_RADIUS = 50.
 # see _split_sites
 GRID_LEVELS = 2
 
-# for the gridded sources, the mean ruptures with a radius larger than this
+# for the far sites, the mean ruptures with a radius larger than this
 # value in km (about magnitude 6) are replaced with a rupture for each nodal
 # plane, since their distances depend on the strike even for the far sites;
 # then the distances are averaged, see _average_strikes
@@ -283,7 +283,7 @@ def _get_ctx_planar(cmaker, builder, mag, mrate, magi, planar, sites,
     return zeroctx.flatten()  # shape N*U
 
 
-# Used for the sites far from the gridded sources. The large ruptures with
+# Used for the sites far from the point sources. The large ruptures with
 # different strikes, but the same dip and rake, differ only for the distances,
 # so they are replaced with a single rupture at the average distance,
 # giving more weight to the small distances (see STRIKE_POWER)
@@ -316,12 +316,12 @@ def _average_strikes(ctx, planar, mags):
     return out.reshape(-1).view(numpy.recarray), first
 
 
-# Used for the gridded sources. The sites are split by distance: the far
-# ones use the mean ruptures of the gridded source, as usual, while the close
-# ones use a grid with half of the spacing, and then half of the
-# pointsource distance, so that the ratio between the size of the cells and
-# the distance is the same; this is repeated for the given number of levels,
-# and only the sites which are close at the last level use all the
+# Used for the point sources. The sites are split by distance: the far ones
+# use the mean ruptures and the close ones use all the ruptures. If the source
+# is gridded, the close ones use instead a grid with half of the spacing, and
+# then half of the pointsource distance, so that the ratio between the size of
+# the cells and the distance is the same; this is repeated for the given number
+# of levels, and only the sites which are close at the last level use all the
 # ruptures. Yields triples (source, sites, far), being far True or False.
 # The switching distance is the same for all the magnitudes, with the radius
 # limited by MAX_RADIUS, as in _get_switching_radii
@@ -352,23 +352,24 @@ def _split_sites(src, sites, cmaker, psdist, levels):
         yield from _split_sites(sub, close, cmaker, psdist / 2, levels - 1)
 
 
-def use_levels(src, cmaker):
+def split_by_distance(src, cmaker):
     """
-    :returns: True if the source must be split in cells, see _split_sites
+    :returns: True if the far and close sites must be separated once for
+              all the magnitudes, see _split_sites
     """
     # NB: with a zero pointsource_distance the precision would be worse;
     # a pointsource_distance depending on the magnitude is not supported
     psdist = cmaker.pointsource_distance
-    return (src.code == b'p' and not cmaker.fewsites and not src.bysrc_unc
+    return (src.code in b'pP' and not cmaker.fewsites and not src.bysrc_unc
             and numpy.isscalar(psdist) and psdist > 0)
 
 
 def count_levels(src, sitecol, cmaker):
     """
-    Estimate the number of contexts of a collapsed point source
+    Estimate the number of contexts of a point source (collapsed or not)
     from the distances of the sites from its location.
-    It is used to weight the sources in preclassical, since splitting
-    the cells there is expensive.
+    It is used to weight the sources in preclassical, since building
+    the contexts there is expensive.
     """
     magdist = _get_magdist(cmaker, src)
     mags = [mag for mag in magdist if magdist[mag] > 0]
@@ -378,15 +379,19 @@ def count_levels(src, sitecol, cmaker):
     dists = dists[dists <= magdist[mags[-1]]]
     radius = min(src._get_rupture_projection_radii()[-1], MAX_RADIUS)
     kept = getattr(src, 'mag_rates', mags)
+    if src.code == b'p':
+        levels, npoints = GRID_LEVELS, len(src.pdata['array'])
+    else:  # nothing to refine
+        levels, npoints = 0, 1
     ncells = 1  # at the current level
     tot = 0
-    for level in range(GRID_LEVELS + 1):
+    for level in range(levels + 1):
         # each level has 1/2 of the size and up to 4 times the cells
         psdist = (cmaker.pointsource_distance + src.extent) / 2**level + radius
         close = dists <= psdist
         tot += (~close).sum() * ncells
         dists = dists[close]
-        ncells = min(ncells * 4, len(src.pdata['array']))
+        ncells = min(ncells * 4, npoints)
     # the remaining sites are close to the smallest cells
     return (tot + len(dists) * src.count_num_nphc()) * len(kept)
 
@@ -395,7 +400,7 @@ def genctxs_Pp(src, sitecol, cmaker):
     """
     Context generator for point sources and collapsed point sources
     """
-    if use_levels(src, cmaker):
+    if split_by_distance(src, cmaker):
         with cmaker.ir_mon:
             # discard the sites too far from the source
             magdist = {mag: dist for mag, dist in _get_magdist(

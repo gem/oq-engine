@@ -771,7 +771,7 @@ class ClassicalTestCase(CalculatorTestCase):
         oq = self.calc.datastore['oqparam']
         self.assertEqual(oq.ps_grid_spacing, 30.)
         calib = self.calc.datastore.read_df('calibration')
-        self.assertEqual(len(calib), 8)
+        self.assertEqual(len(calib), 6)
         self.assertNotIn('source_info', self.calc.datastore)
 
     def test_magnitude_rounding(self):
@@ -855,9 +855,9 @@ class ClassicalTestCase(CalculatorTestCase):
         oq = self.calc.datastore['oqparam']
         self.assertEqual(oq.ps_grid_spacing, 30.)
         self.assertEqual(oq.pointsource_distance['default'], 25.)
-        # All four distances fail at 45 km, so the 30 km grid is tried.
+        # All three distances fail at 45 km, so the 30 km grid is tried.
         calib = self.calc.datastore.read_df('calibration')
-        self.assertEqual(len(calib), 8)
+        self.assertEqual(len(calib), 6)
         hc_id = str(self.calc.datastore.calc_id)
         self.run_calc(case_43.__file__, 'job.ini',
                       hazard_calculation_id=hc_id, concurrent_tasks='4')

@@ -788,6 +788,22 @@ class GridLevelsTestCase(unittest.TestCase):
         self.assertLess(max(err), .13)
         self.assertLess(max(err), err[0] * 1.2)
 
+    def test_no_grid(self):
+        # for the far sites the distances of the large ruptures are averaged
+        # over the strikes, which is more precise than using the mean ruptures
+        npd = PMF([(.5, NodalPlane(0., 60., 90.)),
+                   (.5, NodalPlane(90., 60., 90.))])
+        points = self.make_points(7.5, npd)
+        exact, _, _ = self.calc(points, 1000., 0)
+        ok = exact > 1E-4
+        rates, ctx, cmaker = self.calc(points, 100., 0)
+        err = numpy.abs(rates[ok] / exact[ok] - 1).max()
+        self.assertLess(err, .03)  # it was .18 with the mean ruptures
+
+        # check the estimate used to weight the sources
+        est = sum(count_levels(src, self.sites, cmaker) for src in points)
+        aac(est / len(ctx), 1, rtol=.1)
+
     def test_magnitude_9(self):
         # the ruptures of the largest magnitude have a radius of hundreds of
         # km, but the levels must still be effective, see MAX_RADIUS
