@@ -738,6 +738,40 @@ class PGAFloorTest(_GridAdjustedBase):
             without = self._compute(self.IMTS[1:], pga_floor=True, **kwargs)
             np.testing.assert_allclose(without, with_pga[:, 1:], rtol=1e-12)
 
+    def test_floor_without_pga_in_shared_branches(self):
+        # Branches sharing the central part must match the same branches
+        # computed one by one with PGA as a requested IMT
+        branches = [
+            dict(epsilons={"dL2L": eps, "dS2S": -eps, "adj_per_km": eps},
+                 path_cap=cap, pga_floor=floor)
+            for eps in (-1.732, 0.0, 1.732)
+            for cap in ('', 0.5, 1.5)
+            for floor in (False, True)]
+        gsims = [GridAdjustedGMPE(gmpe_name=BASE_GSIM,
+                                  grid_hdf5_file=GRID_HDF5, **kwargs)
+                 for kwargs in branches]
+        self.assertEqual(len({gsim.central_key for gsim in gsims}), 1)
+        cmaker = simple_cmaker(gsims, self.IMTS[1:])
+        ctx = self._make_ctx(cmaker)
+        with mock.patch.object(mod, "_resolve_adjs",
+                               wraps=mod._resolve_adjs) as resolve:
+            out = cmaker.get_mean_stds([ctx])
+        for g, kwargs in enumerate(branches):
+            expected = self._compute(self.IMTS, **kwargs)[:, 1:]
+            np.testing.assert_allclose(out[:, g], expected, rtol=1e-12)
+        # The floor must bind in some of the branches
+        self.assertTrue((out[0, 1::2] > out[0, ::2]).any())
+        # One lookup per term for each requested IMT and for the central PGA,
+        # whatever the number of branches
+        n_terms = len(gsims[0].grid_data["res_terms"])
+        self.assertEqual(resolve.call_count, n_terms * len(self.IMTS))
+
+    def test_floor_requires_pga_support(self):
+        kwargs = dict(gmpe_name="GulerceEtAl2017", grid_hdf5_file=GRID_HDF5)
+        GridAdjustedGMPE(**kwargs)
+        with self.assertRaisesRegex(ValueError, "GulerceEtAl2017"):
+            GridAdjustedGMPE(**kwargs, pga_floor=True)
+
     def test_floor_from_toml(self):
         # As written in a gmmLT file; the central part is still shared
         toml = f'''[GridAdjustedGMPE]

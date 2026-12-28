@@ -41,6 +41,9 @@ from openquake.hazardlib.imt import PGA
 
 SUPPORTED_RAY_ORIGINS = frozenset({"epicentre", "closest_rupture"})
 
+# Entry of the shared adj dictionary with the central PGA (see _apply_pga_floor)
+central_pga = PGA()
+
 
 def load_sigma_for_term(grp, term, imt_str, location, sig_action,
                         cell_ids, grids, sig_scalars):
@@ -818,48 +821,19 @@ def _check_sigma_adjustment_compat(res_terms, supported_std_dev_types):
             "random-effects residuals.")
 
 
-def _apply_pga_floor(gsim, ctx, imts, mean, epsilons, path_cap):
+def _apply_shifts(gsim, imts, mean, adj, epsilons, path_cap):
     """
-    Raise the mean SA for T <= 0.1 s to this branch's adjusted mean PGA
-    wherever it is lower. Modifies ``mean`` in place.
+    Add this branch's eps * mean_se shifts and path cap to the central
+    mean. Modifies ``mean`` in place.
     """
-    short = [m for m, imt in enumerate(imts)
-             if imt.string.startswith("SA") and imt.period <= 0.1]
-    if not short:
-        return
-    names = [imt.string for imt in imts]
-    if "PGA" in names:
-        pga = mean[names.index("PGA")]
-    else:
-        # PGA is not a requested IMT, so evaluate it for this branch
-        pga_stds = np.zeros((4, 1, len(ctx)))
-        pga_adj = gsim.compute_adj(ctx, [PGA()], pga_stds)
-        apply_epsilons(gsim, ctx, [PGA()], pga_stds, pga_adj,
-                       epsilons, path_cap, False)
-        pga = pga_stds[0, 0]
-    for m in short:
-        mean[m] = np.maximum(mean[m], pga)
-
-
-def apply_epsilons(gsim, ctx, imts, mean_stds, adj, epsilons, path_cap,
-                   pga_floor):
-    """
-    Add this branch's eps * mean_se shift to the central mean, then apply
-    the PGA floor if requested.
-
-    :param gsim: GridAdjustedGMPE instance
-    :param ctx: the context
-    :param adj: the dictionary returned by compute
-    :param imts: sequence of IMT instances, in output array row order
-    :param mean_stds: mean, sig, tau and phi arrays of shape (M, N)
-    """
-    mean = mean_stds[0]
-    epsilons = epsilons or {}
     # Rows without mean data hold zeros, so they contribute nothing to
     # the central mean. For path terms with path_cap set, clip the
     # per-branch total (central + eps*SE) so no single LT realisation's
     # path contribution can exceed the physical bound.
-    for term, (mean_adj, se_adj, no_se) in adj.items():
+    for term, values in adj.items():
+        if term == central_pga:
+            continue
+        mean_adj, se_adj, no_se = values
         eps = epsilons.get(term, 0.0)
         if eps != 0.0 and no_se.any():
             raise ValueError(
@@ -874,8 +848,53 @@ def apply_epsilons(gsim, ctx, imts, mean_stds, adj, epsilons, path_cap,
             shift = np.clip(mean_adj + shift,
                             -path_cap, path_cap) - mean_adj
         mean += shift
+
+
+def _apply_pga_floor(gsim, ctx, imts, mean, adj, epsilons, path_cap):
+    """
+    Raise the mean SA for T <= 0.1 s to this branch's adjusted mean PGA
+    wherever it is lower. Modifies ``mean`` in place.
+    """
+    short = [m for m, imt in enumerate(imts)
+             if imt.string.startswith("SA") and imt.period <= 0.1]
+    if not short:
+        return
+    names = [imt.string for imt in imts]
+    if "PGA" in names:
+        pga = mean[names.index("PGA")]
+    else:
+        # PGA is not a requested IMT. Its central part is computed by the
+        # first branch needing it and stored in adj, which is shared by the
+        # branches with the same central_key; the shifts are per branch.
+        if central_pga not in adj:
+            pga_stds = np.zeros((4, 1, len(ctx)))
+            pga_adj = gsim.compute_adj(ctx, [PGA()], pga_stds)
+            adj[central_pga] = pga_stds[0], pga_adj
+        central, pga_adj = adj[central_pga]
+        pga = central.copy()
+        _apply_shifts(gsim, [PGA()], pga, pga_adj, epsilons, path_cap)
+        pga = pga[0]
+    for m in short:
+        mean[m] = np.maximum(mean[m], pga)
+
+
+def apply_epsilons(gsim, ctx, imts, mean_stds, adj, epsilons, path_cap,
+                   pga_floor):
+    """
+    Add this branch's eps * mean_se shift to the central mean, then apply
+    the PGA floor if requested.
+
+    :param gsim: GridAdjustedGMPE instance
+    :param ctx: the context
+    :param adj: the dictionary returned by compute_central
+    :param imts: sequence of IMT instances, in output array row order
+    :param mean_stds: mean, sig, tau and phi arrays of shape (M, N)
+    """
+    mean = mean_stds[0]
+    epsilons = epsilons or {}
+    _apply_shifts(gsim, imts, mean, adj, epsilons, path_cap)
     if pga_floor:
-        _apply_pga_floor(gsim, ctx, imts, mean, epsilons, path_cap)
+        _apply_pga_floor(gsim, ctx, imts, mean, adj, epsilons, path_cap)
 
 
 class GridAdjustedGMPE(GMPE):
@@ -1025,7 +1044,8 @@ class GridAdjustedGMPE(GMPE):
         their own mean (e.g. KuehnEtAl2020SInter), but adjustments which
         vary with period can take the adjusted SA below the adjusted PGA.
         Sigma is unaffected. PGA is computed internally if it is not one
-        of the requested IMTs. Default is False.
+        of the requested IMTs, so the underlying GMM must support PGA.
+        Default is False.
 
     :param gmpe_options:
         Additional keyword arguments accepted by the model selected by
@@ -1077,6 +1097,10 @@ class GridAdjustedGMPE(GMPE):
         self.path_cap = path_cap
 
         # Keep the adjusted SA for T <= 0.1 s at or above the adjusted PGA
+        if pga_floor and PGA not in self.DEFINED_FOR_INTENSITY_MEASURE_TYPES:
+            raise ValueError(
+                f"pga_floor requires PGA, which is not supported by the "
+                f"underlying GSIM {gmpe_name}.")
         self.pga_floor = pga_floor
 
         # Per-term epsilons for epistemic SE shift (default 0.0 = central)
