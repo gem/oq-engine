@@ -56,7 +56,9 @@ Candidate = namedtuple(
     'ps_grid_spacing pointsource_distance weight mean_err p99_err p99_norm')
 
 GRID_SPACINGS = [15., 30., 45.]  # candidate values in km
-PS_DISTANCES = [0., 25., 50., 75.]  # candidate values in km
+# candidate values in km; 0 is not there, being less precise than 25 without
+# being faster, since the finer grids are not used
+PS_DISTANCES = [25., 50., 75.]
 # reference (ps_grid_spacing, pointsource_distance): no gridding and
 # pointsource_distance = 100 km; using 1000 km would be exact but too
 # expensive with large maximum distances (e.g. in AUS)
@@ -273,10 +275,10 @@ def calibrate_group(sg, sites, cmaker, keys, limit, monitor):
     if not points:
         return
     points, factor = _sample_points(points, sites, maxdist, limit)
-    # each spacing is split in up to concurrent_tasks / 2 blocks with
+    # each spacing is split in up to concurrent_tasks blocks with
     # weight at least MIN_WEIGHT, so that the subtasks are small also
     # when a few groups contain most of the points
-    nblocks = max(cmaker.oq.concurrent_tasks // 2, 1)
+    nblocks = max(cmaker.oq.concurrent_tasks, 1)
     for psgs in sorted({psgs for psgs, _psd in keys}):
         # the distances for the same spacing are computed in the same
         # subtask, sharing the gridded sources
@@ -322,7 +324,7 @@ def _calib_cmaker(cmaker, imts):
     # rebuilt by restrict for that gsim only and the monitor is replaced
     # by a copy without the children of the other ContextMakers
     new = cmaker.copy(gsims={gsims[idx]: numpy.zeros(1, numpy.uint32)},
-                      monitor=cmaker.monitor.new())
+                      calibrating=True, monitor=cmaker.monitor.new())
     return new.restrict(imts, LEVEL_STEP)
 
 

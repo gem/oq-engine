@@ -354,13 +354,15 @@ def _split_sites(src, sites, cmaker, psdist, levels):
 
 def use_levels(src, cmaker):
     """
-    :returns: True if the source must be split in cells, see _split_sites
+    :returns: True if the far and close sites must be separated once for
+              all the magnitudes, see _split_sites; it is so for the gridded
+              sources and, in the calibration, for all the point sources
     """
     # NB: with a zero pointsource_distance the precision would be worse;
     # a pointsource_distance depending on the magnitude is not supported
     psdist = cmaker.pointsource_distance
-    return (src.code == b'p' and not cmaker.fewsites and not src.bysrc_unc
-            and numpy.isscalar(psdist) and psdist > 0)
+    return ((src.code == b'p' or cmaker.calibrating) and not cmaker.fewsites
+            and not src.bysrc_unc and numpy.isscalar(psdist) and psdist > 0)
 
 
 def count_levels(src, sitecol, cmaker):

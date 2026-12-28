@@ -742,7 +742,7 @@ class GridLevelsTestCase(unittest.TestCase):
                     points.append(src)
         return points
 
-    def calc(self, srcs, psd, levels):
+    def calc(self, srcs, psd, levels, calibrating=False):
         self.sites = SiteCollection([
             Site(Point(lon, .22), vs30=760., vs30measured=False, z1pt0=50.,
                  z2pt5=1.) for lon in numpy.arange(-1., 3.5, .1)])
@@ -752,6 +752,7 @@ class GridLevelsTestCase(unittest.TestCase):
                  maximum_distance=IntegrationDistance.new('1000'),
                  investigation_time=1., max_sites_disagg=1,
                  pointsource_distance={'default': psd}))
+        cmaker.calibrating = calibrating
         with mock.patch.object(contexts.point, 'GRID_LEVELS', levels):
             ctx = cmaker.from_srcs(srcs, self.sites)
         return cmaker.get_rmap(ctx).array[:, :, 0], ctx, cmaker
@@ -787,6 +788,22 @@ class GridLevelsTestCase(unittest.TestCase):
         self.assertLess(n[2], n[1])
         self.assertLess(max(err), .13)
         self.assertLess(max(err), err[0] * 1.2)
+
+    def test_calibrating(self):
+        # in the calibration the magnitudes of the ungridded sources are
+        # processed together, averaging the strikes of the large ruptures
+        # for the far sites, which is more precise than the mean ruptures
+        npd = PMF([(.5, NodalPlane(0., 60., 90.)),
+                   (.5, NodalPlane(90., 60., 90.))])
+        points = self.make_points(7.5, npd)
+        exact, _, _ = self.calc(points, 1000., 0)
+        ok = exact > 1E-4
+        err = []
+        for calibrating in (False, True):
+            rates, _, _ = self.calc(points, 100., 0, calibrating)
+            err.append(numpy.abs(rates[ok] / exact[ok] - 1).max())
+        self.assertLess(err[1], .03)
+        self.assertLess(err[1], err[0] / 2)
 
     def test_magnitude_9(self):
         # the ruptures of the largest magnitude have a radius of hundreds of
