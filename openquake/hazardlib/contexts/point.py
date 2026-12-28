@@ -352,7 +352,7 @@ def _split_sites(src, sites, cmaker, psdist, levels):
         yield from _split_sites(sub, close, cmaker, psdist / 2, levels - 1)
 
 
-def use_levels(src, cmaker):
+def split_by_distance(src, cmaker):
     """
     :returns: True if the far and close sites must be separated once for
               all the magnitudes, see _split_sites
@@ -400,7 +400,7 @@ def genctxs_Pp(src, sitecol, cmaker):
     """
     Context generator for point sources and collapsed point sources
     """
-    if use_levels(src, cmaker):
+    if split_by_distance(src, cmaker):
         with cmaker.ir_mon:
             # discard the sites too far from the source
             magdist = {mag: dist for mag, dist in _get_magdist(
