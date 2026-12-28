@@ -24,7 +24,7 @@ from openquake.hazardlib.correlation_models.base import ResidualComponent
 from openquake.hazardlib.correlation_models.circulant_embedding import (
     CirculantEmbeddingFactor, RegularGridLayout)
 from openquake.hazardlib.correlation_models.local_kriging import (
-    LocalKrigingFactor)
+    IrregularGridFactor, LocalKrigingFactor)
 from openquake.hazardlib.correlation_models.spatial_cross_imt.du_ning_2021 \
     import DuNing2021
 from openquake.hazardlib.imt import PGA, SA
@@ -144,3 +144,36 @@ def test_input_shapes():
         factor.apply(numpy.zeros((2, 15, 1)), numpy.zeros((2, 1)))
     with pytest.raises(ValueError, match='Expected local errors'):
         factor.apply(numpy.zeros((2, 16, 1)), numpy.zeros((1, 1)))
+
+
+def test_irregular_joint_targets():
+    # The first two sites straddle a cell boundary, 100 m apart.
+    model = DuNing2021()
+    xy = numpy.array([[.95, .5], [1.05, .5], [2.05, .5], [0., 0.]])
+    sites = geographic_sites(
+        500_000 + 1000 * xy[:, 0], 4_200_000 + 1000 * xy[:, 1])
+    layout, points = RegularGridLayout.covering(sites, 2, crs=TEST_CRS)
+    local = LocalKrigingFactor.from_points(
+        model, IMTS, layout, points, order=2)
+    ce = CirculantEmbeddingFactor.build(
+        model, IMTS, layout.grid_shape, layout.spacing, min_embedding=448)
+    factor = IrregularGridFactor(ce, local)
+    # Apply the small local mapping to the exact grid covariance. Avoid
+    # constructing an identity matrix the size of the periodic embedding.
+    n = ce.output_size
+    basis = numpy.eye(n + local.error_size)
+    mapping = local.apply(
+        basis[:n].reshape(2, n // 2, -1), basis[n:]).reshape(
+            factor.output_size, -1)
+    grid = numpy.indices(layout.grid_shape).reshape(2, -1).T
+    cov = model.correlation_block(distances(grid, grid), IMTS)
+    basis[:n, :n] = cov
+    actual = mapping @ basis @ mapping.T
+    expected = model.correlation_block(distances(xy, xy), IMTS)
+    numpy.testing.assert_allclose(actual, expected, atol=.02)
+    numpy.testing.assert_allclose(actual.diagonal(), 1., atol=EPS)
+    numpy.testing.assert_allclose(actual[0, 1], expected[0, 1], atol=EPS)
+    assert factor.apply(numpy.zeros((factor.input_size, 2))).shape == (8, 2)
+    with pytest.raises(ValueError, match='budget'):
+        CirculantEmbeddingFactor.build(
+            model, IMTS, (100000, 100000), 1., memory_budget=1024)

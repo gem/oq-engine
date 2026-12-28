@@ -13,7 +13,7 @@
 #
 # You should have received a copy of the GNU Affero General Public License
 # along with this program. If not, see <http://www.gnu.org/licenses/>.
-"""Local-kriging extension of grid simulation to off-grid stations.
+"""Local-kriging extension of grid simulation to off-grid sites.
 
 The implementation follows the local-kriging method recommended by Bailey
 et al. (2022). It extends a simulated regular-grid field to station locations
@@ -32,8 +32,9 @@ in the following steps:
 
 For a spatial-cross-IMT model, these matrices include every IMT. Stations in
 the same grid box are therefore sampled jointly across sites and IMTs.
-Conditional errors belonging to different boxes are treated as independent;
-this is the approximation that makes the operation scalable.
+For irregular targets we also group close neighbours across box boundaries.
+Conditional errors belonging to different groups are treated as independent.
+This is the approximation that makes the operation scalable.
 
 Bailey, M. D., Bandyopadhyay, S., and Nychka, D. (2022). Adapting conditional
 simulation using circulant embedding for irregularly spaced spatial data.
@@ -43,9 +44,10 @@ Stat, 11(1), e446. https://doi.org/10.1002/sta4.446
 from dataclasses import dataclass
 
 import numpy
+from scipy.spatial import cKDTree
 
 from openquake.hazardlib.correlation_models.circulant_embedding import (
-    GRID_TOLERANCE, RegularGridLayout)
+    CirculantEmbeddingFactor, GRID_TOLERANCE, RegularGridLayout)
 
 
 def _distances(first, second):
@@ -85,6 +87,40 @@ def _neighborhood(box, order, shape):
             'neighborhood; expand it around the stations first')
     rr, cc = numpy.meshgrid(rows, columns, indexing='ij')
     return (rr * shape[1] + cc).reshape(-1)
+
+
+def _groups(points, off_grid, joint):
+    # Keep local systems bounded even for dense clusters. Nearby sites
+    # across a cell edge must share conditional errors as well as the grid.
+    boxes = {}
+    for i in off_grid:
+        box = tuple(numpy.floor(points[i]).astype(int))
+        boxes.setdefault(box, []).append(i)
+    if not joint or not boxes:
+        yield from sorted(boxes.items())
+        return
+    tree = cKDTree(points[off_grid])
+    nearest = tree.query(points[off_grid], k=2, distance_upper_bound=.5)[0]
+    close = set(off_grid[nearest[:, 1] < .5])
+    used = set()
+    for box, indices in sorted(boxes.items()):
+        for i in indices:
+            if i in used:
+                continue
+            neighbours = ()
+            if i in close:
+                _, near = tree.query(
+                    points[i], k=32, distance_upper_bound=.5)
+                neighbours = off_grid[near[near < len(off_grid)]]
+            group = [i]
+            used.add(i)
+            for j in (*neighbours, *indices):
+                if j not in used:
+                    group.append(j)
+                    used.add(j)
+                    if len(group) == 32:
+                        break
+            yield box, group
 
 
 @dataclass(frozen=True)
@@ -153,12 +189,25 @@ class LocalKrigingFactor:
         if not imts:
             raise ValueError('At least one IMT is required')
 
-        rows, columns = layout.grid_coordinates(stations)
+        points = numpy.column_stack(layout.grid_coordinates(stations))
+        return cls.from_points(
+            model, imts, layout, points, order, component, context,
+            joint=False)
+
+    @classmethod
+    def from_points(cls, model, imts, layout, points, order=4,
+                    component=None, context=None, joint=True,
+                    memory_budget=None):
+        """Build conditionals from fractional row and column coordinates."""
+        rows, columns = points.T
+        # A rounded station on a supplied grid can be snapped to the grid.
+        # On an internal lattice preserve distinct locations and the nugget.
+        tolerance = 1E-9 if joint else GRID_TOLERANCE
         rounded_rows = numpy.rint(rows)
         rounded_columns = numpy.rint(columns)
         on_grid = (
-            (numpy.abs(rows - rounded_rows) <= GRID_TOLERANCE) &
-            (numpy.abs(columns - rounded_columns) <= GRID_TOLERANCE))
+            (numpy.abs(rows - rounded_rows) <= tolerance) &
+            (numpy.abs(columns - rounded_columns) <= tolerance))
         on_grid_stations = numpy.flatnonzero(on_grid)
         on_grid_rows = rounded_rows[on_grid].astype(int)
         on_grid_columns = rounded_columns[on_grid].astype(int)
@@ -172,25 +221,30 @@ class LocalKrigingFactor:
 
         station_points = numpy.column_stack(
             (rows * layout.spacing[0], columns * layout.spacing[1]))
-        boxes = {}
-        for station_index in numpy.flatnonzero(~on_grid):
-            box = (int(numpy.floor(rows[station_index])),
-                   int(numpy.floor(columns[station_index])))
-            boxes.setdefault(box, []).append(station_index)
-
+        off_grid = numpy.flatnonzero(~on_grid)
+        if memory_budget is not None:
+            cells = (2 * order) ** 2
+            m = len(imts)
+            required = (len(off_grid) * (8 * m*m * (cells + 32) +
+                                         8 * cells + 1024) +
+                        6 * 8 * (m * cells) ** 2)
+            if required > memory_budget:
+                raise ValueError(
+                    f'Local kriging requires about {required} bytes, '
+                    'exceeding the correlation budget')
         groups = []
         error_start = 0
-        sorted_boxes = sorted(boxes.items())
-        if sorted_boxes:
-            first_cells = _neighborhood(
-                sorted_boxes[0][0], order, layout.grid_shape)
-            grid_points = _grid_points(layout, first_cells)
-            grid_covariance = model.correlation_block(
-                _distances(grid_points, grid_points), imts,
-                component=component, context=context)
-            grid_inverse = numpy.linalg.pinv(
-                grid_covariance, hermitian=True)
+        sorted_boxes = _groups(points, off_grid, joint)
+        grid_inverse = None
         for box, indices in sorted_boxes:
+            if grid_inverse is None:
+                cells = _neighborhood(box, order, layout.grid_shape)
+                grid_points = _grid_points(layout, cells)
+                grid_covariance = model.correlation_block(
+                    _distances(grid_points, grid_points), imts,
+                    component=component, context=context)
+                grid_inverse = numpy.linalg.pinv(
+                    grid_covariance, hermitian=True)
             station_indices = numpy.asarray(indices, dtype=numpy.int64)
             group = _build_group(
                 model, imts, layout, station_points, station_indices,
@@ -231,3 +285,37 @@ class LocalKrigingFactor:
             result[:, group.station_indices] = values.reshape(
                 self.num_imts, len(group.station_indices), num_events)
         return result
+
+
+@dataclass(frozen=True)
+class IrregularGridFactor:
+    """Compose a CE field and conditional errors in a single random draw."""
+
+    grid: CirculantEmbeddingFactor
+    local: LocalKrigingFactor
+
+    @property
+    def input_size(self):
+        return self.grid.input_size + self.local.error_size
+
+    @property
+    def output_size(self):
+        return self.local.num_imts * self.local.num_stations
+
+    def batch_size(self, memory_budget):
+        """Account for fixed weights, grid samples and off-grid results."""
+        fixed = (self.local.nbytes + self.grid.spectral_root.nbytes +
+                 self.grid.site_indices.nbytes)
+        per_field = (self.grid.workspace_bytes_per_realization +
+                     8 * (self.local.error_size + self.output_size))
+        if fixed + per_field > memory_budget:
+            raise ValueError('Insufficient memory for one irregular field')
+        return (memory_budget - fixed) // per_field
+
+    def apply(self, samples):
+        """Return IMT-major residuals at the requested sites."""
+        n = self.grid.input_size
+        grid = self.grid.apply(samples[:n]).reshape(
+            self.local.num_imts, -1, samples.shape[1])
+        values = self.local.apply(grid, samples[n:])
+        return values.reshape(self.output_size, samples.shape[1])
