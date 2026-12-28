@@ -40,10 +40,17 @@ from scipy.spatial import cKDTree
 
 
 MAX_GRID_CELL_RATIO = 4
+DEFAULT_SPACING_KM = 1.
+EPS = 1E-10
 GRID_TOLERANCE = 0.01
 
+# Conservative workspace estimates. Construction needs model scratch
+# space even for a single IMT, then scales with the IMT covariance block.
+MIN_BUILD_BYTES_PER_CELL = 512
+BUILD_BYTES_PER_IMT_PAIR_PER_CELL = 80
+FFT_BYTES_PER_INPUT = 32
+FLOAT64_BYTES = numpy.dtype(numpy.float64).itemsize
 
-EPS = 1E-10
 
 def _pair(value, name, cast):
     """Return a validated pair of grid parameters."""
@@ -201,7 +208,7 @@ class RegularGridLayout:
         return rows, columns
 
     @classmethod
-    def covering(cls, sites, margin, spacing=1., crs=None):
+    def covering(cls, sites, margin, spacing=DEFAULT_SPACING_KM, crs=None):
         """Enclose arbitrary targets without creating geographic grid sites."""
         crs = crs or _local_crs(sites.lons, sites.lats)
         lattice = cls((0, 0), (spacing, spacing), numpy.empty(0, int),
@@ -374,7 +381,8 @@ class CirculantEmbeddingFactor:
             # Bound construction too, before allocating even the grid mask.
             # Account for lag blocks, complex eigensystems and model work.
             cells = embedded_shape[0] * embedded_shape[1]
-            required = cells * max(512, 80 * len(imts) ** 2)
+            block_bytes = BUILD_BYTES_PER_IMT_PAIR_PER_CELL * len(imts) ** 2
+            required = cells * max(MIN_BUILD_BYTES_PER_CELL, block_bytes)
             if memory_budget is not None and required > memory_budget:
                 raise ValueError(
                     f'Building CE for {embedded_shape} requires about '
@@ -424,7 +432,8 @@ class CirculantEmbeddingFactor:
     @property
     def workspace_bytes_per_realization(self):
         """Conservative FFT workspace estimate for one realization."""
-        return 32 * self.input_size + 8 * self.output_size
+        return (FFT_BYTES_PER_INPUT * self.input_size +
+                FLOAT64_BYTES * self.output_size)
 
     def batch_size(self, memory_budget):
         """Return how many realizations fit in the workspace budget."""

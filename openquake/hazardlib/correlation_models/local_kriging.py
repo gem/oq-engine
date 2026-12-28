@@ -47,7 +47,19 @@ import numpy
 from scipy.spatial import cKDTree
 
 from openquake.hazardlib.correlation_models.circulant_embedding import (
-    CirculantEmbeddingFactor, GRID_TOLERANCE, RegularGridLayout)
+    CirculantEmbeddingFactor, FLOAT64_BYTES, GRID_TOLERANCE, RegularGridLayout)
+
+
+DEFAULT_ORDER = 4
+# Distances on the internal lattice are in grid cells.
+INTERNAL_GRID_TOLERANCE = 1E-9
+NEIGHBOUR_RADIUS = 0.5
+MAX_GROUP_SIZE = 32
+
+# Allow for group metadata per site and dense work arrays during inversion.
+SITE_OVERHEAD_BYTES = 1024
+INVERSE_WORK_ARRAYS = 6
+INDEX_BYTES = numpy.dtype(numpy.int64).itemsize
 
 
 def _distances(first, second):
@@ -100,8 +112,9 @@ def _groups(points, off_grid, joint):
         yield from sorted(boxes.items())
         return
     tree = cKDTree(points[off_grid])
-    nearest = tree.query(points[off_grid], k=2, distance_upper_bound=.5)[0]
-    close = set(off_grid[nearest[:, 1] < .5])
+    nearest = tree.query(
+        points[off_grid], k=2, distance_upper_bound=NEIGHBOUR_RADIUS)[0]
+    close = set(off_grid[nearest[:, 1] < NEIGHBOUR_RADIUS])
     used = set()
     for box, indices in sorted(boxes.items()):
         for i in indices:
@@ -110,7 +123,8 @@ def _groups(points, off_grid, joint):
             neighbours = ()
             if i in close:
                 _, near = tree.query(
-                    points[i], k=32, distance_upper_bound=.5)
+                    points[i], k=MAX_GROUP_SIZE,
+                    distance_upper_bound=NEIGHBOUR_RADIUS)
                 neighbours = off_grid[near[near < len(off_grid)]]
             group = [i]
             used.add(i)
@@ -118,7 +132,7 @@ def _groups(points, off_grid, joint):
                 if j not in used:
                     group.append(j)
                     used.add(j)
-                    if len(group) == 32:
+                    if len(group) == MAX_GROUP_SIZE:
                         break
             yield box, group
 
@@ -179,7 +193,7 @@ class LocalKrigingFactor:
         return size
 
     @classmethod
-    def build(cls, model, imts, layout, stations, order=4,
+    def build(cls, model, imts, layout, stations, order=DEFAULT_ORDER,
               component=None, context=None):
         """Build fourth-order local conditionals by default."""
         if not isinstance(layout, RegularGridLayout):
@@ -195,14 +209,14 @@ class LocalKrigingFactor:
             joint=False)
 
     @classmethod
-    def from_points(cls, model, imts, layout, points, order=4,
+    def from_points(cls, model, imts, layout, points, order=DEFAULT_ORDER,
                     component=None, context=None, joint=True,
                     memory_budget=None):
         """Build conditionals from fractional row and column coordinates."""
         rows, columns = points.T
         # A rounded station on a supplied grid can be snapped to the grid.
         # On an internal lattice preserve distinct locations and the nugget.
-        tolerance = 1E-9 if joint else GRID_TOLERANCE
+        tolerance = INTERNAL_GRID_TOLERANCE if joint else GRID_TOLERANCE
         rounded_rows = numpy.rint(rows)
         rounded_columns = numpy.rint(columns)
         on_grid = (
@@ -225,9 +239,13 @@ class LocalKrigingFactor:
         if memory_budget is not None:
             cells = (2 * order) ** 2
             m = len(imts)
-            required = (len(off_grid) * (8 * m*m * (cells + 32) +
-                                         8 * cells + 1024) +
-                        6 * 8 * (m * cells) ** 2)
+            # Each site has grid weights and one row per IMT in its
+            # group's conditional root. All groups share one grid inverse.
+            per_site = (FLOAT64_BYTES * m ** 2 * (cells + MAX_GROUP_SIZE) +
+                        INDEX_BYTES * cells + SITE_OVERHEAD_BYTES)
+            matrix_bytes = FLOAT64_BYTES * (m * cells) ** 2
+            required = (len(off_grid) * per_site +
+                        INVERSE_WORK_ARRAYS * matrix_bytes)
             if required > memory_budget:
                 raise ValueError(
                     f'Local kriging requires about {required} bytes, '
@@ -306,8 +324,8 @@ class IrregularGridFactor:
         """Account for fixed weights, grid samples and off-grid results."""
         fixed = (self.local.nbytes + self.grid.spectral_root.nbytes +
                  self.grid.site_indices.nbytes)
-        per_field = (self.grid.workspace_bytes_per_realization +
-                     8 * (self.local.error_size + self.output_size))
+        extra = FLOAT64_BYTES * (self.local.error_size + self.output_size)
+        per_field = self.grid.workspace_bytes_per_realization + extra
         if fixed + per_field > memory_budget:
             raise ValueError('Insufficient memory for one irregular field')
         return (memory_budget - fixed) // per_field
