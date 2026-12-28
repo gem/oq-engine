@@ -324,7 +324,7 @@ def _calib_cmaker(cmaker, imts):
     # rebuilt by restrict for that gsim only and the monitor is replaced
     # by a copy without the children of the other ContextMakers
     new = cmaker.copy(gsims={gsims[idx]: numpy.zeros(1, numpy.uint32)},
-                      calibrating=True, monitor=cmaker.monitor.new())
+                      monitor=cmaker.monitor.new())
     return new.restrict(imts, LEVEL_STEP)
 
 

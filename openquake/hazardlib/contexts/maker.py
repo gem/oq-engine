@@ -258,7 +258,6 @@ class ContextMaker(object):
         self.init_monitoring(self.monitor)
 
     def _init1(self, param):
-        self.calibrating = False  # True in calculators.autogrid
         self.dparam = None  # SectionCache for multifault sources
         self.source_mb = 0  # cumulative size of processed sources
         if 'poes' in param:
