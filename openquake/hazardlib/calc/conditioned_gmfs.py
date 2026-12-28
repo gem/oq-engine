@@ -90,13 +90,13 @@ values ``U_Y`` and ``U_D`` from the same target-and-station prior and forms
 
 ``Y_yD = mu_Y + U_Y + Sigma_Y_YD Sigma_YD_YD^+ (zeta_D - U_D)``.
 
-The large regular target field is generated with circulant embedding. A
+The regular sampling field is generated with circulant embedding. A
 station coinciding with a grid point takes that same simulated value. An
-off-grid station is sampled conditionally on a fourth-order local grid
+off-grid site is sampled conditionally on a fourth-order local grid
 neighborhood following Bailey et al. (2022), Stat, 11(1), e446,
 https://doi.org/10.1002/sta4.446. Stations within one grid box are sampled
-jointly across all IMTs. Conditional errors from different boxes are treated
-as independent; this is the documented local-kriging approximation.
+jointly across all IMTs. Irregular targets share the local sampling groups
+with stations. Conditional errors are independent between groups.
 
 The target-to-station regression weights are constructed once in site
 chunks and retained in float64. Realizations are then generated, conditioned,
@@ -378,7 +378,7 @@ from openquake.hazardlib.const import StdDev
 from openquake.hazardlib.correlation_models.base import (
     ResidualComponent, SpatialCorrelationModel)
 from openquake.hazardlib.correlation_models.circulant_embedding import (
-    CirculantEmbeddingFactor, GRID_TOLERANCE, RegularGridLayout, _local_crs)
+    CirculantEmbeddingFactor, RegularGridLayout, _local_crs)
 from openquake.hazardlib.correlation_models.cross_imt.baker_jayaram_2008 \
     import BakerJayaram2008
 from openquake.hazardlib.correlation_models.cross_imt.goda_atkinson_2009 \
@@ -388,6 +388,7 @@ from openquake.hazardlib.correlation_models.local_kriging import (
 from openquake.hazardlib.correlation_models.spatial.jayaram_baker_2009 \
     import JayaramBaker2009
 from openquake.hazardlib.geo.geodetic import geodetic_distance
+from openquake.hazardlib.geo.mesh import Mesh
 
 U32 = numpy.uint32
 F32 = numpy.float32
@@ -469,6 +470,8 @@ def grid_crs(complete, station_sids):
         without the stations, which the grid is regular in
     """
     grid = complete.filter(~numpy.isin(complete.sids, station_sids))
+    if grid is None:
+        grid = complete
     return _local_crs(grid.lons, grid.lats)
 
 
@@ -755,43 +758,27 @@ def _target_grid(inp):
     return grid_sites
 
 
+def _prior_sites(inp):
+    # Include every site once, even when an observation is also a target.
+    # Return indices in the original order of each collection.
+    targets, stations = inp.sites_Y, inp.sites_D
+    sids = numpy.concatenate((targets.sids, stations.sids))
+    _, pos, inverse = numpy.unique(
+        sids, return_index=True, return_inverse=True)
+    mesh = Mesh(numpy.concatenate((targets.lons, stations.lons))[pos],
+                numpy.concatenate((targets.lats, stations.lats))[pos])
+    return mesh, inverse[:len(targets)], inverse[len(targets):]
+
+
 def _conditioning_layout(inp, order):
-    """Fit the target lattice and pad it around the station sites."""
-    layout = RegularGridLayout.from_sites(_target_grid(inp), crs=inp.crs)
-    return layout.expanded(inp.sites_D, order)
-
-
-def _target_locations(inp, layout):
-    """Map target sites to grid cells or matching off-grid stations."""
-    rows, columns = layout.grid_coordinates(inp.sites_Y)
-    rounded_rows = numpy.rint(rows)
-    rounded_columns = numpy.rint(columns)
-    on_grid = (
-        (numpy.abs(rows - rounded_rows) <= GRID_TOLERANCE) &
-        (numpy.abs(columns - rounded_columns) <= GRID_TOLERANCE))
-    on_grid_targets = numpy.flatnonzero(on_grid)
-    on_grid_rows = rounded_rows[on_grid].astype(int)
-    on_grid_columns = rounded_columns[on_grid].astype(int)
-    if (numpy.any(on_grid_rows < 0) or
-            numpy.any(on_grid_rows >= layout.grid_shape[0]) or
-            numpy.any(on_grid_columns < 0) or
-            numpy.any(on_grid_columns >= layout.grid_shape[1])):
-        raise ValueError('An on-grid target lies outside the CE grid')
-    grid_cells = (
-        on_grid_rows * layout.grid_shape[1] + on_grid_columns)
-
-    off_grid_targets = numpy.flatnonzero(~on_grid)
-    station_by_sid = {
-        sid: index for index, sid in enumerate(inp.sites_D.sids)}
+    # Fit the target lattice and pad it around the station sites.
     try:
-        station_indices = numpy.array([
-            station_by_sid[inp.sites_Y.sids[index]]
-            for index in off_grid_targets], dtype=numpy.int64)
-    except KeyError as exc:
-        raise ValueError(
-            'An off-grid target does not correspond to a station') from exc
-    return (on_grid_targets, grid_cells, off_grid_targets,
-            station_indices)
+        layout = RegularGridLayout.from_sites(_target_grid(inp), crs=inp.crs)
+    except ValueError:
+        sites, _, _ = _prior_sites(inp)
+        layout, _ = RegularGridLayout.covering(sites, order)
+        return layout
+    return layout.expanded(inp.sites_D, order)
 
 
 @dataclass(frozen=True)
@@ -801,10 +788,7 @@ class CirculantConditioningSampler:
     grid_factor: CirculantEmbeddingFactor
     station_factor: LocalKrigingFactor
     target_imt_indices: numpy.ndarray
-    on_grid_targets: numpy.ndarray
-    target_grid_cells: numpy.ndarray
-    off_grid_targets: numpy.ndarray
-    target_station_indices: numpy.ndarray
+    target_indices: numpy.ndarray
     observation_field_indices: numpy.ndarray
     between_root: numpy.ndarray
 
@@ -815,17 +799,14 @@ class CirculantConditioningSampler:
             self.grid_factor.spectral_root,
             self.grid_factor.site_indices,
             self.target_imt_indices,
-            self.on_grid_targets,
-            self.target_grid_cells,
-            self.off_grid_targets,
-            self.target_station_indices,
+            self.target_indices,
             self.observation_field_indices,
             self.between_root)
         return (sum(array.nbytes for array in arrays) +
                 self.station_factor.nbytes)
 
     @classmethod
-    def build(cls, inp, station, order=4, layout=None):
+    def build(cls, inp, station, order=4, layout=None, memory_budget=None):
         """Build the CE and local-kriging factors for one station system."""
         model = inp.within_event_model
         if not model.SUPPORTS_CIRCULANT_EMBEDDING:
@@ -834,29 +815,33 @@ class CirculantConditioningSampler:
                 'circulant embedding')
         if layout is None:
             layout = _conditioning_layout(inp, order)
+        sites, targets, stations = _prior_sites(inp)
+        points = numpy.column_stack(layout.grid_coordinates(sites))
+        internal = not len(layout.site_indices)
+        station_factor = LocalKrigingFactor.from_points(
+            model, station.latent_imts, layout, points, order,
+            ResidualComponent.WITHIN_EVENT, inp.correlation_context,
+            joint=internal, memory_budget=memory_budget)
+        if memory_budget is not None:
+            memory_budget -= station_factor.nbytes
         grid_factor = CirculantEmbeddingFactor.build(
             model, station.latent_imts, layout.grid_shape,
             layout.spacing, ResidualComponent.WITHIN_EVENT,
-            inp.correlation_context)
-        station_factor = LocalKrigingFactor.build(
-            model, station.latent_imts, layout, inp.sites_D, order,
-            ResidualComponent.WITHIN_EVENT, inp.correlation_context)
-        locations = _target_locations(inp, layout)
+            inp.correlation_context, memory_budget=memory_budget,
+            min_embedding=448 if internal else 0)
 
         latent_index = {
             imt: index for index, imt in enumerate(station.latent_imts)}
         target_imt_indices = numpy.array([
             latent_index[imt] for imt in inp.imts_Y], dtype=numpy.int64)
-        num_stations = len(inp.sites_D)
-        observation_sites = numpy.tile(
-            numpy.arange(num_stations), len(station.observed_imts))
+        observation_sites = numpy.tile(stations, len(station.observed_imts))
         observation_sites = observation_sites[station.observation_mask]
         observation_fields = (
-            station.observed_imt_indices * num_stations +
+            station.observed_imt_indices * len(sites) +
             observation_sites)
         return cls(
             grid_factor, station_factor, target_imt_indices,
-            *locations, observation_fields,
+            targets, observation_fields,
             covariance_root(station.cov_HD_HD))
 
     def draw_prior(self, rng, mean_stds_Y, station, num_events, cutoff=0):
@@ -867,27 +852,20 @@ class CirculantConditioningSampler:
             self.station_factor.num_imts, -1, num_events)
         local_errors = rng.standard_normal(
             (self.station_factor.error_size, num_events))
-        station_fields = self.station_factor.apply(
-            grid_fields, local_errors)
+        prior = self.station_factor.apply(grid_fields, local_errors)
+        del grid_fields, local_errors, white
 
         M = len(self.target_imt_indices)
         N = mean_stds_Y.shape[-1]
-        within_Y = numpy.empty((M, N, num_events))
-        for m, latent_index in enumerate(self.target_imt_indices):
-            within_Y[m, self.on_grid_targets] = grid_fields[
-                latent_index, self.target_grid_cells]
-            within_Y[m, self.off_grid_targets] = station_fields[
-                latent_index, self.target_station_indices]
+        within_Y = prior[self.target_imt_indices[:, None], self.target_indices]
         phi_Y = numpy.asarray(mean_stds_Y[3, 0], dtype=numpy.float64)
         tau_Y = numpy.asarray(mean_stds_Y[2, 0], dtype=numpy.float64)
         unconditional_Y = phi_Y[:, :, None] * within_Y
 
-        flat_stations = station_fields.reshape(
-            self.station_factor.num_imts *
-            self.station_factor.num_stations, num_events)
+        flat_prior = prior.reshape(-1, num_events)
         unconditional_D = (
             station.phi_D[:, None] *
-            flat_stations[self.observation_field_indices])
+            flat_prior[self.observation_field_indices])
         H = self.between_root @ rng.standard_normal(
             (len(self.between_root), num_events))
         unconditional_Y += (
@@ -1536,8 +1514,11 @@ def _conditioning_batch_size(computer, sampler, weights, memory_budget):
     fixed = sampler.nbytes + weights.nbytes
     T = computer.M * computer.N
     Q = len(weights.station.zeta_D)
+    local = sampler.station_factor
     per_event = (
         sampler.grid_factor.workspace_bytes_per_realization +
+        8 * sampler.station_factor.error_size +
+        8 * local.num_imts * local.num_stations +
         32 * T + 24 * Q)
     available = memory_budget - fixed
     if available < per_event:
@@ -1561,7 +1542,10 @@ def conditioned_ce(computer, conditioner, memory_budget, monitor):
         conditioner.inp, conditioner.mean_stds_D, DD)
     log_event_posterior(conditioner, station)
     sampler = CirculantConditioningSampler.build(
-        conditioner.inp, station, order, layout)
+        conditioner.inp, station, order, layout, memory_budget)
+    regression = computer.M * computer.N * len(station.zeta_D) * 8
+    if sampler.nbytes + regression > memory_budget:
+        raise ValueError('Insufficient memory for CE regression weights')
     weights = build_ce_weights(
         conditioner.inp, conditioner.mean_stds_Y, station, sampler,
         computer.conditioning_block_elements)

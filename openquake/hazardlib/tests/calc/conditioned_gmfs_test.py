@@ -22,11 +22,13 @@ U.S. Geological Survey. DOI: https://doi.org/10.5066/F7D21VPQ, see
 https://usgs.github.io/shakemap/manual4_0/tg_verification.html`.
 """
 import unittest
+from dataclasses import replace
 from unittest import mock
 from types import SimpleNamespace
 
 import numpy
 import pandas
+import pytest
 from pyproj import Transformer
 
 from openquake.baselib import config, performance
@@ -569,10 +571,49 @@ def test_ce_prior_covariance():
     aac(weights.posterior_mean(), full.posterior_mean())
 
 
-def test_ce_conditioned_batches(monkeypatch):
+def test_irregular_posterior():
+    # One local group spans the central meridian. The two observations
+    # are also targets, with different ordering and nonzero uncertainty.
+    sites = _sitecol([-150, -50, 50, 150],
+                     [4200250, 4200230, 4200210, 4200250])
+    stations = sites.filtered([3, 0])
+    data = pandas.DataFrame({'PGA_mean': [1.2, .8], 'PGA_std': [.1, .2]})
+    imts = [PGA(), SA(.3)]
+    model = DuNing2021()
+    inp = Input(sites, stations, imts, [PGA()], data, model,
+                NoCrossCorrelation(), None)
+    stats = numpy.zeros((4, 1, 2, 4))
+    stats[2] = .3
+    stats[3] = .7
+    dd = _projected_distances(stations, stations, TEST_CRS)
+    station = build_station_conditioning(inp, stats[:, :, :1, :2], dd)
+    sampler = CirculantConditioningSampler.build(inp, station, order=2)
+    weights = build_ce_weights(inp, stats, station, sampler, 16)
+    yy = _projected_distances(sites, sites, TEST_CRS)
+    yd = _projected_distances(sites, stations, TEST_CRS)
+    dense = build_joint_conditioning(inp, stats, station, yy, yd)
+    aac(weights.posterior_mean(), dense.posterior_mean(), atol=1E-8)
+
+    # Use the exact grid covariance as a compact basis, leaving the
+    # independently tested FFT padding out of the identity matrix.
+    grid = numpy.indices(sampler.grid_factor.grid_shape).reshape(2, -1).T
+    dist = numpy.linalg.norm(grid[:, None] - grid[None, :], axis=2)
+    root = numpy.linalg.cholesky(model.correlation_block(dist, imts))
+    grid_factor = SimpleNamespace(input_size=len(root), apply=root.dot)
+    sampler = replace(sampler, grid_factor=grid_factor)
+    size = len(root) + sampler.station_factor.error_size + 2 + 2
+    y, d = sampler.draw_prior(BasisRNG(size), stats, station, size)
+    residuals = weights.condition(y, d) - weights.posterior_mean()[:, None]
+    aac(residuals @ residuals.T, dense.posterior_covariance(), atol=1E-8)
+
+
+@pytest.mark.parametrize('irregular', [False, True])
+def test_ce_conditioned_batches(monkeypatch, irregular):
     # Exercise the production generator above the automatic CE threshold.
     rows, columns = numpy.indices((32, 32))
     x = (columns.ravel() - 15.5) * 1_000
+    if irregular:
+        x[::3] += 230
     y = 4_200_000 + rows.ravel() * 1_000
     targets = _sitecol(x, y)
     station_points = _sitecol(
