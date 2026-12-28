@@ -737,8 +737,12 @@ poes_disagg:
    Alias for poes.
 
 pointsource_distance:
-  Used in classical calculations to collapse the point sources. Don't set
-  it when using *ps_grid_spacing*, since it will be set automatically.
+  Used in classical calculations. The sites over this distance in km (plus
+  the radius of the largest rupture and the size of the cell, if there is a
+  grid) use mean ruptures instead of all the ruptures of the point source.
+  If *ps_grid_spacing* is set and this parameter is not, the distance is
+  determined by a calibration, which is skipped if both are given. With a
+  grid do not use zero, since it is less precise and normally not faster.
   Example: *pointsource_distance = 50*.
   Default: {'default': 100}
 

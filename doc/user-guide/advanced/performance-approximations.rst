@@ -35,89 +35,111 @@ associated to the collapsed sources:
 For distant sites it is possible to use the large grid (i.e. the CollapsePointSources) without losing much precision, 
 while for close points the original sources must be used.
 
-The engine uses the parameter ``pointsource_distance`` to determine when to use the original sources and when to use 
-the collapsed sources.
+The engine uses the parameter ``pointsource_distance`` to determine when to use the original sources and when to use
+the collapsed sources, as explained in the next section.
 
-If the ``maximum_distance`` has a value of 500 km and the ``pointsource_distance`` a value of 50 km, then 
-(50/500)^2 = 1% of the sites will be close and 99% of the sites will be far. Therefore you will able to use the 
-collapsed sources for 99% percent of the sites and a huge speedup is to big expected (in reality things are a bit more 
-complicated, since the engine also consider the fact that ruptures have a finite size, but you get the idea).
+If the ``maximum_distance`` has a value of 500 km and the ``pointsource_distance`` a value of 50 km, then
+(50/500)^2 = 1% of the sites will be close and 99% of the sites will be far. Therefore you will be able to use the
+collapsed sources for 99% of the sites and a huge speedup is to be expected (in reality things are a bit more
+complicated, since the engine also considers the fact that ruptures have a finite size, but you get the idea).
 
-Since engine v3.27 the close sites do not use directly the original sources, but a grid with half of the spacing and
-half of the ``pointsource_distance``, and then again a grid with a quarter of both; only the sites close to the smallest
-cells use the original sources. This makes the calculations both faster and more precise. The finer grids are not used if
-the ``pointsource_distance`` is zero or if there are at most ``max_sites_disagg`` sites. Moreover, sources with different
-depths are never collapsed together.
+Sources with different depths are never collapsed together.
 
-*******************************************
-Application: making the Canada model faster
-*******************************************
+.. _pointsource-distance:
 
-In order to give a concrete example, I ran the 2026 Canada model on 7 cities by using the following ``site_model.csv`` file:
+The pointsource_distance approximation
+--------------------------------------
 
-+----------------+------+-----+------+----------+----------+
-| custom_site_id | lon  | lat | vs30 |  z1pt0   |   z2pt5  |
-+================+======+=====+======+==========+==========+
-|     montre     | -73  | 45  | 368  | 393.6006 | 1.391181 |
-+----------------+------+-----+------+----------+----------+
-|     calgar     | -114 | 51  | 451  |290.6857  | 1.102391 |
-+----------------+------+-----+------+----------+----------+
-|     ottawa     | -75  | 45  | 246  | 492.3983 | 2.205382 |
-+----------------+------+-----+------+----------+----------+
-|     edmont     | -113 | 53  | 372  | 389.0669 | 1.374081 |
-+----------------+------+-----+------+----------+----------+
-|     toront     | -79  | 43  | 291  | 465.5151 | 1.819785 |
-+----------------+------+-----+------+----------+----------+
-|     winnip     | -97  | 50  | 229  | 499.7842 | 2.393656 |
-+----------------+------+-----+------+----------+----------+
-|     vancou     | -123 | 49  | 600  | 125.8340 | 0.795259 |
-+----------------+------+-----+------+----------+----------+
+A point source generates several ruptures for each magnitude, one for each nodal plane and hypocenter. For the sites
+far from the source the differences between them are small, so the engine uses a single *mean rupture* for each
+magnitude, with the averaged *strike, dip, rake* and *depth* and the total occurrence rate. The approximation is used
+in classical calculations, with or without gridding, for all kinds of point sources, including the ones coming from
+the area sources and the multipoint sources.
 
-Notice that we are using a ``custom_site_id`` field to identify the cities.
+A site is considered *far* from a source if its distance from the center of the source is larger than::
 
-All the calculations below use the current engine (3.27) on a 16-core machine. The exact calculation, with
-``ps_grid_spacing=0`` and ``pointsource_distance=1000``, is the reference. It is dominated by the operation "total
-classical_bysrc", which takes 1115 seconds. With the default ``pointsource_distance = 100``, the time of "total
-classical_bysrc" goes down to 590 seconds. Enters the point source gridding: by setting ``ps_grid_spacing = 50`` and
-``pointsource_distance = 75`` it goes down to 270 seconds, and with ``pointsource_distance = 0`` to 150 seconds. The
-following table collects the results:
+	size of the cell + pointsource_distance + radius of the largest rupture
 
-+-----------------------+-----------+----------------------------+---------+
-| operation             | calc_time | approx                     | speedup |
-+=======================+===========+============================+=========+
-| total classical_bysrc | 1115      | no approx                  | 1x      |
-+-----------------------+-----------+----------------------------+---------+
-| total classical_bysrc | 590       | pointsource_distance = 100 | 1.9x    |
-+-----------------------+-----------+----------------------------+---------+
-| total classical_bysrc | 270       | ps_grid_spacing + psd=75   | 4.1x    |
-+-----------------------+-----------+----------------------------+---------+
-| total classical_bysrc | 150       | ps_grid_spacing + psd=0    | 7.4x    |
-+-----------------------+-----------+----------------------------+---------+
+- the *size of the cell* is the maximum distance between the center of the collapsed source and the original
+  sources inside it; without gridding it is zero;
+- the *radius of the largest rupture* is the one of the maximum magnitude of the source, limited to 50 km, otherwise
+  for the sources with a rare magnitude 9 nearly all the sites would be close.
 
-As you see, by playing with the parameters ``ps_grid_spacing`` and ``pointsource_distance`` it is possible to
-improve the performance quite a lot. The cost to pay is in the precision of the results.
+The distance is the same for all the magnitudes of the source. For the large ruptures (with a radius over 5 km, i.e.
+around magnitude 6) the distance from the site depends on the strike even if the site is far. For this reason the
+engine computes the distances for each strike and then averages them, giving more weight to the shorter ones, instead
+of using a single mean rupture.
 
-With the engine defaults (``ps_grid_spacing=0`` and ``pointsource_distance = 100``)
-the hazard maps are quite precise::
+What happens for the *close* sites depends on the gridding:
 
-	$ oq compare hmaps PGA <exact_calc_id> <psd100_calc_id>
-	There are no differences within the tolerances atol=0.001, rtol=0%, sids=[0 1 2 3 4 5 6]
+- without gridding (``ps_grid_spacing = 0``) they use all the ruptures of the source;
+- with gridding they use a grid with half of the spacing and half of the ``pointsource_distance``. The sites which are
+  close also on that grid use a third grid, with a quarter of both, and only the sites close to the cells of the third
+  grid use all the ruptures of the original sources.
 
-With the gridding and ``pointsource_distance = 75`` the hazard maps are still quite precise::
+For instance, with ``ps_grid_spacing = 30`` and ``pointsource_distance = 50`` the grids are the following:
 
-	$ oq compare hmaps PGA <exact_calc_id> <psd75_gridded_calc_id>
-	There are no differences within the tolerances atol=0.001, rtol=0%, sids=[0 1 2 3 4 5 6]
++----------+--------------+----------------------+
+| grid     | spacing (km) | pointsource_distance |
++==========+==============+======================+
+| first    | 30           | 50                   |
++----------+--------------+----------------------+
+| second   | 15           | 25                   |
++----------+--------------+----------------------+
+| third    | 7.5          | 12.5                 |
++----------+--------------+----------------------+
 
-With the gridding and ``pointsource_distance = 0`` the differences are larger: the root-mean-square difference of the
-hazard maps is 0.0029 g at poe 0.002105 and 0.0080 g at poe 0.000404, with maximum differences of 0.0049 g and 0.0123
-g, well above the tolerance::
+Therefore the meaning of the parameter is different in the two cases. Without gridding, the ``pointsource_distance``
+only controls the approximation on the nodal planes and hypocenters. With gridding, it also controls the approximation
+on the positions of the sources, which is normally the most important one.
 
-	$ oq compare hmaps PGA <exact_calc_id> <gridded_calc_id>
-	poe      | rms-diff | max-diff
-	0.002105 | 0.0029   | 0.0049
-	0.000404 | 0.0080   | 0.0123
+**Do not use a zero distance together with the gridding.** With ``pointsource_distance = 0`` the finer grids are not
+used, so all the sites within the size of the cell plus the radius of the largest rupture use the original sources: the
+calculation is less precise and normally not faster than with a distance of 25 km.
 
-It should be noticed that if you have 130,000 sites it is likely that there will be a few sites where the point source 
+The finer grids are also not used, and the distances are not averaged over the strikes, if there are at most
+``max_sites_disagg`` sites (by default 10), if the ``pointsource_distance`` depends on the magnitude and for the sources
+modified by the source model logic tree. In such cases the ruptures with a radius over 50 km use their own radius to
+determine the close sites.
+
+*****************************************
+Application: the performance.zip example
+*****************************************
+
+In order to give a concrete example, we ran the calculation https://downloads.openquake.org/jobs/performance.zip, which
+has 107,775 sites, with different values of the parameters and without ``magnitude_rounding``, by using the current
+engine (3.27) on a machine with 4 cores. The errors are the relative differences in the hazard maps with respect to the
+exact calculation (``ps_grid_spacing = 0`` and ``pointsource_distance = 1000``), on a sample of 1,078 sites and by
+considering only the values over 0.02 g:
+
++-----------------+----------------------+-----------------+----------------+------------+---------+
+| ps_grid_spacing | pointsource_distance | total classical | total time (s) | mean error | maximum |
+|                 |                      | (s)             |                |            | error   |
++=================+======================+=================+================+============+=========+
+| 0               | 100                  | 951             | 274            | 0.10%      | 0.25%   |
++-----------------+----------------------+-----------------+----------------+------------+---------+
+| 45              | 75                   | 153             | 64             | 0.36%      | 3.1%    |
++-----------------+----------------------+-----------------+----------------+------------+---------+
+| 45              | 50                   | 110             | 43             | 0.51%      | 3.1%    |
++-----------------+----------------------+-----------------+----------------+------------+---------+
+| 45              | 25                   | 106             | 44             | 0.82%      | 3.6%    |
++-----------------+----------------------+-----------------+----------------+------------+---------+
+| 45              | 0                    | 134             | 54             | 1.22%      | 6.0%    |
++-----------------+----------------------+-----------------+----------------+------------+---------+
+
+The "total classical" time is the sum over all the workers. As you see:
+
+- without gridding the results are nearly exact, but the calculation is much slower;
+- with the gridding and a ``pointsource_distance`` of 50 km the "total classical" time is 8.6 times smaller, with a mean
+  error of 0.5%;
+- there is no advantage in using a distance smaller than 50 km here: with 25 km the time is about the same and the error
+  is larger, while with 0 km the calculation is both slower and less precise.
+
+You can compare the hazard maps of two calculations with the command ``oq compare``, for instance::
+
+	$ oq compare hmaps PGA <calc_id_1> <calc_id_2>
+
+It should be noticed that if you have 100,000 sites it is likely that there will be a few sites where the point source 
 gridding approximation gives results quite different for the exact results. The commands ``oq compare`` allows you to 
 figure out which are the problematic sites, where they are and how big is the difference from the exact results.
 
@@ -133,12 +155,10 @@ for a description of how the tolerances work.
 By increasing the ``pointsource_distance`` parameter and decreasing the ``ps_grid_spacing`` parameter one can make the 
 approximation as precise as wanted, at the expense of a larger runtime.
 
-NB: the speedup depends on the number of sites. In particular, for the
-full model with hundreds of thousands of sites, the speedup can be even larger.
+NB: the speedup depends on the model and on the number of sites: with few sites it can be a lot smaller.
 
-************************************************************************
 How to determine the right value for the ``ps_grid_spacing`` parameter
-************************************************************************
+----------------------------------------------------------------------
 
 The recommended way is to calibrate the point-source approximations with::
 
@@ -231,9 +251,8 @@ Note that the calibration, the weights and the precision of the ``ps_grid_spacin
 release, so only the results at a fixed release are meaningful and you should not expect the same numbers and
 performance across releases even if the model and the parameters are the same.
 
-**********************************************************************
 The magnitude_rounding approximation
-**********************************************************************
+------------------------------------
 
 The hazard is a smooth function of the magnitude, therefore a source with many closely spaced magnitudes can be
 approximated with fewer magnitudes. This is an experimental feature, enabled by setting the width of the intervals::
@@ -253,9 +272,8 @@ of the fault. It is disabled if there are at most ``max_sites_disagg`` sites. Th
 coefficient 0.6 was determined for truncated Gutenberg-Richter MFDs: with a different kind of MFD you should check the
 precision by comparing with a calculation without rounding.
 
-**********************************************************************
 The precision of the gridding
-**********************************************************************
+-----------------------------
 
 The precision of the ``ps_grid_spacing`` approximation depends on the engine release, and it has improved
 substantially in engine 3.27 compared with the past. As an example, consider the Lisbon site of the EUR model
