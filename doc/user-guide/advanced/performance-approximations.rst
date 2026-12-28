@@ -108,30 +108,30 @@ Application: the performance.zip example
 
 In order to give a concrete example, we ran the calculation https://downloads.openquake.org/jobs/performance.zip, which
 has 107,775 sites, with different values of the parameters and without ``magnitude_rounding``, by using the current
-engine (3.27) on a machine with 4 cores. The errors are the relative differences in the hazard maps with respect to the
-exact calculation (``ps_grid_spacing = 0`` and ``pointsource_distance = 1000``), on a sample of 1,078 sites and by
-considering only the values over 0.02 g:
+engine (3.27) on a machine with 4 cores. The errors are the absolute differences in g in the hazard maps with respect
+to the exact calculation (``ps_grid_spacing = 0`` and ``pointsource_distance = 1000``), with the relative differences in
+parenthesis, on a sample of 1,078 sites and by considering only the values over 0.02 g. The maximum absolute error and
+the maximum relative error can be at different sites:
 
-+-----------------+----------------------+-----------------+----------------+------------+---------+
-| ps_grid_spacing | pointsource_distance | total classical | total time (s) | mean error | maximum |
-|                 |                      | (s)             |                |            | error   |
-+=================+======================+=================+================+============+=========+
-| 0               | 100                  | 951             | 274            | 0.10%      | 0.25%   |
-+-----------------+----------------------+-----------------+----------------+------------+---------+
-| 45              | 75                   | 153             | 64             | 0.36%      | 3.1%    |
-+-----------------+----------------------+-----------------+----------------+------------+---------+
-| 45              | 50                   | 110             | 43             | 0.51%      | 3.1%    |
-+-----------------+----------------------+-----------------+----------------+------------+---------+
-| 45              | 25                   | 106             | 44             | 0.82%      | 3.6%    |
-+-----------------+----------------------+-----------------+----------------+------------+---------+
-| 45              | 0                    | 134             | 54             | 1.22%      | 6.0%    |
-+-----------------+----------------------+-----------------+----------------+------------+---------+
++-----------------+----------------------+---------------------+----------------+-----------------+-------------------+
+| ps_grid_spacing | pointsource_distance | total classical (s) | total time (s) | mean error (g)  | maximum error (g) |
++=================+======================+=====================+================+=================+===================+
+| 0               | 100                  | 951                 | 274            | 0.00004 (0.10%) | 0.0001 (0.25%)    |
++-----------------+----------------------+---------------------+----------------+-----------------+-------------------+
+| 45              | 75                   | 153                 | 64             | 0.0002 (0.36%)  | 0.0013 (3.1%)     |
++-----------------+----------------------+---------------------+----------------+-----------------+-------------------+
+| 45              | 50                   | 110                 | 43             | 0.0003 (0.51%)  | 0.0030 (3.1%)     |
++-----------------+----------------------+---------------------+----------------+-----------------+-------------------+
+| 45              | 25                   | 106                 | 44             | 0.0006 (0.82%)  | 0.0066 (3.6%)     |
++-----------------+----------------------+---------------------+----------------+-----------------+-------------------+
+| 45              | 0                    | 134                 | 54             | 0.0009 (1.22%)  | 0.0089 (6.0%)     |
++-----------------+----------------------+---------------------+----------------+-----------------+-------------------+
 
 The "total classical" time is the sum over all the workers. As you see:
 
 - without gridding the results are nearly exact, but the calculation is much slower;
 - with the gridding and a ``pointsource_distance`` of 50 km the "total classical" time is 8.6 times smaller, with a mean
-  error of 0.5%;
+  error of 0.0003 g (0.5%);
 - there is no advantage in using a distance smaller than 50 km here: with 25 km the time is about the same and the error
   is larger, while with 0 km the calculation is both slower and less precise.
 
