@@ -24,7 +24,7 @@ from openquake.hazardlib.correlation_models.base import ResidualComponent
 from openquake.hazardlib.correlation_models.circulant_embedding import (
     CirculantEmbeddingFactor, RegularGridLayout)
 from openquake.hazardlib.correlation_models.local_kriging import (
-    IrregularGridFactor, LocalKrigingFactor)
+    IrregularGridFactor, KrigingCache, LocalKrigingFactor)
 from openquake.hazardlib.correlation_models.spatial_cross_imt.du_ning_2021 \
     import DuNing2021
 from openquake.hazardlib.imt import PGA, SA
@@ -177,3 +177,22 @@ def test_irregular_joint_targets():
     with pytest.raises(ValueError, match='budget'):
         CirculantEmbeddingFactor.build(
             model, IMTS, (100000, 100000), 1., memory_budget=1024)
+
+
+def test_translated_windows():
+    sites = geographic_sites(
+        [500200, 501350, 502300], [4200300, 4201200, 4201600])
+    layout, points = RegularGridLayout.covering(sites, 4, crs=TEST_CRS)
+    cache = KrigingCache(2**20)
+    model = DuNing2021()
+    sids = numpy.arange(3)
+    first = LocalKrigingFactor.from_points(
+        model, IMTS, layout, points, cache=cache, sids=sids)
+    smaller, xy = layout.window(points[1:], 4)
+    cached = LocalKrigingFactor.from_points(
+        model, IMTS, smaller, xy, cache=cache, sids=sids[1:])
+    fresh = LocalKrigingFactor.from_points(model, IMTS, smaller, xy)
+    assert cached.groups[0].weights is first.groups[1].weights
+    for a, b in zip(cached.groups, fresh.groups):
+        numpy.testing.assert_array_equal(a.grid_indices, b.grid_indices)
+        numpy.testing.assert_allclose(a.weights, b.weights, atol=EPS)
