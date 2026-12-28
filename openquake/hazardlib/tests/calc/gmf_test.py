@@ -30,6 +30,8 @@ from openquake.hazardlib.const import StdDev
 from openquake.hazardlib.correlation_models.base import CorrelationContext
 from openquake.hazardlib.correlation_models.circulant_embedding import (
     CirculantEmbeddingFactor)
+from openquake.hazardlib.correlation_models.local_kriging import (
+    IrregularGridFactor)
 from openquake.hazardlib.correlation_models.cross_imt.baker_jayaram_2008 \
     import BakerJayaram2008
 from openquake.hazardlib.correlation_models.spatial.heresi_miranda_2019 \
@@ -297,3 +299,21 @@ def test_strip_zeros_explicit_event_indices():
         'rlz': numpy.array([0, 0, 2], dtype='uint32')},
         index=[0, 1, 3])
     pandas.testing.assert_frame_equal(actual, expected)
+
+
+def test_irregular_scenario(monkeypatch):
+    # Exercise CE on a small fixture, with the original site order and IDs.
+    monkeypatch.setattr('openquake.hazardlib.calc.gmf.DENSE_DIMENSION', 0)
+    computer = build_full_computer(num_events=3)
+    computer.init_eid_rlz_sig_eps()
+    computer.sites.array['lon'][1] += .002
+    factor = computer._get_ce_factor()
+    assert isinstance(factor, IrregularGridFactor)
+    monkeypatch.setattr(computer, '_ce_batch_size', lambda factor: 1)
+    small = pandas.concat(df for df, _, _ in computer.compute_all_batches())
+    monkeypatch.setattr(computer, '_ce_batch_size', lambda factor: 3)
+    large = pandas.concat(df for df, _, _ in computer.compute_all_batches())
+    numpy.testing.assert_array_equal(
+        small.sid, numpy.tile(computer.ctx.sids, 3))
+    numpy.testing.assert_allclose(small, large, atol=1E-6)
+    assert not numpy.array_equal(small.PGA[:6], small.PGA[6:12])
