@@ -25,8 +25,8 @@ from scipy import stats
 
 from openquake.baselib.performance import Monitor
 from openquake.hazardlib.calc.gmf import (
-    F32, EventSamplingGrid, GmfComputer, _dense_correlation_bytes,
-    _truncated_normals, dense_factor_bytes)
+    F32, WINDOW_STEP, EventSamplingGrid, GmfComputer,
+    _dense_correlation_bytes, _truncated_normals, dense_factor_bytes)
 from openquake.hazardlib.const import StdDev
 from openquake.hazardlib.correlation_models.base import CorrelationContext
 from openquake.hazardlib.correlation_models.circulant_embedding import (
@@ -77,7 +77,7 @@ def regular_sites(shape, spacing=1_000):
     y, x = numpy.indices(shape)
     transformer = Transformer.from_crs(32610, 4326, always_xy=True)
     lons, lats = transformer.transform(
-        500_000 + x.ravel() * spacing,
+        500_000 + (x.ravel() - x.mean()) * spacing,
         4_200_000 + y.ravel() * spacing)
     return SiteCollection.from_points(lons, lats)
 
@@ -439,6 +439,17 @@ def test_irregular_scenario(monkeypatch):
         small.sid, numpy.tile(computer.ctx.sids, 3))
     numpy.testing.assert_allclose(small, large, atol=1E-6)
     assert not numpy.array_equal(small.PGA[:6], small.PGA[6:12])
+
+
+def test_coarse_event_window():
+    # 5 km cells already cover the minimum extent in one rounded window.
+    sites = regular_sites((24, 24), spacing=5_000)
+    computer = build_computer(sites)
+    computer.cmaker.oq.within_event_correlation_params = {}
+    computer.event_grid = EventSamplingGrid(sites)
+    factor = computer._get_ce_factor()
+    assert factor.grid_shape == (WINDOW_STEP, WINDOW_STEP)
+    assert factor.output_size == len(sites) * len(IMTS)
 
 
 def test_event_windows(monkeypatch):

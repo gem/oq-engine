@@ -156,7 +156,8 @@ def test_irregular_joint_targets():
     local = LocalKrigingFactor.from_points(
         model, IMTS, layout, points, order=2)
     ce = CirculantEmbeddingFactor.build(
-        model, IMTS, layout.grid_shape, layout.spacing, min_embedding=448)
+        model, IMTS, layout.grid_shape, layout.spacing,
+        min_embedding=layout.min_embedding)
     factor = IrregularGridFactor(ce, local)
     # Apply the small local mapping to the exact grid covariance. Avoid
     # constructing an identity matrix the size of the periodic embedding.

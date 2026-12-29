@@ -39,8 +39,7 @@ from openquake.hazardlib.correlation_models.base import (
     CorrelationContext, CrossIMTCorrelationModel, ResidualComponent,
     SpatialCorrelationModel)
 from openquake.hazardlib.correlation_models.circulant_embedding import (
-    CE_FAILURES, CirculantEmbeddingFactor, FLOAT64_BYTES, MIN_EMBEDDING,
-    RegularGridLayout)
+    CE_FAILURES, CirculantEmbeddingFactor, FLOAT64_BYTES, RegularGridLayout)
 from openquake.hazardlib.correlation_models.local_kriging import (
     DEFAULT_ORDER, IrregularGridFactor, KrigingCache, LocalKrigingFactor)
 from openquake.hazardlib.contexts import ContextMaker
@@ -148,8 +147,9 @@ class EventSamplingGrid:
             self.points[indices], 0 if self.regular else DEFAULT_ORDER,
             step=WINDOW_STEP)
         # Windows smaller than the minimum embedding share one FFT size.
-        shape = tuple(max(MIN_EMBEDDING // 2 + 1, n)
-                      for n in layout.grid_shape)
+        # An extent of n cells needs at least 2 * (n - 1) FFT cells.
+        shape = tuple(max(n, (lower + 1) // 2 + 1) for n, lower in
+                      zip(layout.grid_shape, layout.min_embedding))
         layout = replace(layout, grid_shape=shape)
         if self.regular:
             try:
@@ -177,7 +177,7 @@ class EventSamplingGrid:
             computer.within_event_model, computer.imts, shape,
             layout.spacing, ResidualComponent.WITHIN_EVENT,
             computer.correlation_context, memory_budget=budget,
-            min_embedding=MIN_EMBEDDING)
+            min_embedding=layout.min_embedding)
         size = grid.spectral_root.nbytes + grid.site_indices.nbytes
         if size <= self.budget // 2:
             while size > self.remaining:
@@ -850,7 +850,7 @@ class GmfComputer(object):
             grid = CirculantEmbeddingFactor.build(
                 model, self.imts, layout.grid_shape, layout.spacing,
                 component, context, memory_budget=budget - local.nbytes,
-                min_embedding=MIN_EMBEDDING)
+                min_embedding=layout.min_embedding)
             return IrregularGridFactor(grid, local)
 
         positions = _site_positions(complete, self.sites)

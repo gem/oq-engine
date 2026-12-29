@@ -172,6 +172,17 @@ def test_irregular_layout():
         RegularGridLayout.from_sites(sites)
 
 
+def test_padding_by_spacing():
+    # The same physical width requires fewer cells on a coarser axis.
+    layout = RegularGridLayout(
+        (8, 8), (5., 2.), numpy.arange(64), '', (0., 0.), 0.)
+    assert layout.min_embedding == (90, 224)
+    factor = CirculantEmbeddingFactor.build(
+        DuNing2021(), [PGA()], layout.grid_shape, layout.spacing,
+        min_embedding=layout.min_embedding)
+    assert factor.embedded_shape == (90, 224)
+
+
 def test_padding():
     # This physical extent is too short for the model's long-range
     # components at the minimal embedding size.
