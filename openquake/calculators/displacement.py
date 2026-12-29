@@ -210,6 +210,7 @@ def source_ids(fnames):
         for _event, elem in ElementTree.iterparse(fname):
             if elem.tag.endswith('Source') and 'id' in elem.attrib:
                 ids.add(valid.corename(elem.attrib['id']))
+                elem.clear()  # save memory
     return ids
 
 
