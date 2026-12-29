@@ -49,8 +49,6 @@
     cache of tables of PoEs which was using up to 200 MB per core
 
   [Christopher Brooks]
-  * Fixed the site term of ArtetaEtAl2023_Vs30 to use the Vs30 classes given
-    in the 2023 paper (it was using those of the 2021 subduction model)
   * Added an optional `pga_floor` parameter to GridAdjustedGMPE, raising the
     adjusted mean SA(T <= 0.1 s) to the adjusted mean PGA if it is lower
   * Added closest-rupture-point ray origin as an alternative to the
