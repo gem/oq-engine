@@ -143,7 +143,14 @@ def _assign_feature_indices(tree, lons, lats):
     # 'covered_by' includes boundaries, so points on a shared edge match
     # both polygons rather than falling through to -1
     pts = shapely.points(lons, lats)
-    pt_idx, poly_idx = tree.query(pts, predicate='covered_by')
+    pt_idx, poly_idx = tree.query(pts)  # match the bounding boxes
+
+    # Testing prepared polygons is a lot faster than passing a predicate to
+    # tree.query, which would prepare the points; .prepare does nothing on the
+    # polygons which are already prepared
+    shapely.prepare(tree.geometries)
+    ok = shapely.covers(tree.geometries[poly_idx], pts[pt_idx])
+    pt_idx, poly_idx = pt_idx[ok], poly_idx[ok]
 
     # Multiple matches resolve to the lowest polygon index for consistency
     # with the behaviour of the original implementation

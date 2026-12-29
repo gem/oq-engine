@@ -219,7 +219,7 @@ def _get_hanging_wall_term(C, ctx, tapers=None):
     return C['a13'] * tapers
 
 
-def _get_inter_event_std(C, mag, sa1180, vs30):
+def _get_inter_event_std(C, mag, derAmp):
     """
     Returns inter event (tau) standard deviation (equation 25, page 1046)
     """
@@ -227,12 +227,11 @@ def _get_inter_event_std(C, mag, sa1180, vs30):
     tau_al[mag < 5.] = C['s3']
     tau_al[mag >= 7.] = C['s4']
     tau_b = tau_al
-    tau = tau_b * (1 + _get_derivative(C, sa1180, vs30))
+    tau = tau_b * (1 + derAmp)
     return tau
 
 
-def _get_intra_event_std(region, C, mag, sa1180, vs30, vs30measured,
-                         rrup):
+def _get_intra_event_std(region, C, mag, derAmp, vs30measured, rrup):
     """
     Returns Phi as described at pages 1046 and 1047
     """
@@ -240,7 +239,6 @@ def _get_intra_event_std(region, C, mag, sa1180, vs30, vs30measured,
         C, mag, vs30measured, rrup
     ) if region == 'JPN' else _get_phi_al_regional(
         C, mag, vs30measured, rrup)
-    derAmp = _get_derivative(C, sa1180, vs30)
     phi_amp = 0.4
     idx = phi_al < phi_amp
     if np.any(idx):
@@ -345,13 +343,10 @@ def _get_basin_term(C, ctx, region, imt, usgs_bs=False, cy=False, v1180=None):
 
     # Here we use a linear interpolation as suggested in the 'Application
     # guidelines' at page 1044
-    # Above 700 m/s the trend is flat, but we extend the Vs30 range to
-    # 6,000 m/s (basically the upper limit for mantle shear wave velocity
-    # on earth) to allow extrapolation without throwing an error.
-    f2 = interpolate.interp1d([0.0, 150, 250, 400, 700, 1000, 6000],
-                              [C['a43'], C['a43'], a44, a45, C['a46'],
-                               C['a46'], C['a46']], kind='linear')
-    f10 = (f2(vs30) * factor) + adj
+    # Below 150 m/s and above 700 m/s the trend is flat.
+    f2 = np.interp(vs30, [150, 250, 400, 700],
+                   [C['a43'], a44, a45, C['a46']])
+    f10 = (f2 * factor) + adj
 
     return f10 * usgs_baf
 
@@ -361,9 +356,10 @@ def _get_stddevs(region, C, imt, ctx, sa1180):
     Return standard deviations as described in paragraph 'Equations for
     standard deviation', page 1046.
     """
-    std_intra = _get_intra_event_std(region, C, ctx.mag, sa1180, ctx.vs30,
+    derAmp = _get_derivative(C, sa1180, ctx.vs30)
+    std_intra = _get_intra_event_std(region, C, ctx.mag, derAmp,
                                      ctx.vs30measured, ctx.rrup)
-    std_inter = _get_inter_event_std(C, ctx.mag, sa1180, ctx.vs30)
+    std_inter = _get_inter_event_std(C, ctx.mag, derAmp)
     return [np.sqrt(std_intra ** 2 + std_inter ** 2),
             std_inter,
             std_intra]
@@ -469,22 +465,30 @@ def _hw_taper5(ctx):
     return T5
 
 
-def _get_sa_at_1180(region, C, imt, ctx, usgs_baf=False, cy=False,
-                    tapers=None):
+def _get_event_terms(C, imt, ctx, tapers=None):
+    """
+    Compute and return the sum of the terms which are the same on rock and
+    on soil, so that they can be computed only once for each IMT
+    """
+    return (_get_basic_term(C, ctx) +
+            _get_hanging_wall_term(C, ctx, tapers) +
+            _get_top_of_rupture_depth_term(C, imt, ctx) +
+            _get_faulting_style_term(C, ctx) +
+            _get_aftershock_term(C, ctx))
+
+
+def _get_sa_at_1180(region, C, imt, ctx, event_terms, usgs_baf=False,
+                    cy=False):
     """
     Compute and return mean imt value for rock conditions
-    (vs30 = 1100 m/s)
+    (vs30 = 1180 m/s), given the output of _get_event_terms
     """
     # reference vs30 = 1180 m/s
     vs30_1180 = np.ones_like(ctx.vs30) * 1180.
     # reference shaking intensity = 0
     ref_iml = np.zeros_like(ctx.vs30)
-    return (_get_basic_term(C, ctx) +
-            _get_faulting_style_term(C, ctx) +
+    return (event_terms +
             _get_site_response_term(C, imt, vs30_1180, ref_iml) +
-            _get_hanging_wall_term(C, ctx, tapers) +
-            _get_top_of_rupture_depth_term(C, imt, ctx) +
-            _get_aftershock_term(C, ctx) +
             _get_basin_term(C, ctx, region, imt, usgs_baf, cy, vs30_1180) +
             _get_regional_term(region, C, imt, vs30_1180, ctx.rrup))
 
@@ -608,19 +612,15 @@ class AbrahamsonEtAl2014(GMPE):
             C = self.COEFFS[imt]
             # compute median sa on rock (vs30=1180m/s). Used for site response
             # term calculation
+            event_terms = _get_event_terms(C, imt, ctx, tapers)
             sa1180 = np.exp(_get_sa_at_1180(self.region,
-                                            C, imt, ctx,
+                                            C, imt, ctx, event_terms,
                                             self.usgs_basin_scaling,
-                                            self.cybershake_basin_adj,
-                                            tapers))
+                                            self.cybershake_basin_adj))
 
             # get the mean value
-            mean[m] = (_get_basic_term(C, ctx) +
-                       _get_hanging_wall_term(C, ctx, tapers) +
+            mean[m] = (event_terms +
                        _get_site_response_term(C, imt, ctx.vs30, sa1180) +
-                       _get_top_of_rupture_depth_term(C, imt, ctx) +
-                       _get_faulting_style_term(C, ctx) +
-                       _get_aftershock_term(C, ctx) +
                        _get_basin_term(C, ctx, self.region, imt,
                                        self.usgs_basin_scaling,
                                        self.cybershake_basin_adj))
