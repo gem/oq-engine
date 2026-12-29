@@ -776,13 +776,12 @@ class GmfComputer(object):
         if self._ce_checked:
             return self._ce_factor
         model = self.within_event_model
-        budget = self._workspace()
         if (model.SUPPORTS_CIRCULANT_EMBEDDING and
                 self.cmaker.oq.correlation_strategy == 'circulant_embedding'):
-            self._ce_factor = self._sampling_factor(budget)
+            self._ce_factor = self._sampling_factor(self._workspace())
         else:
             dense_bytes = _dense_correlation_bytes(model, self.sites, self.M)
-            if dense_bytes > budget:
+            if dense_bytes > _correlation_budget():
                 raise ValueError(
                     f'{model.__class__.__name__} is not enabled for '
                     f'circulant embedding; its dense factorization '

@@ -306,6 +306,18 @@ def test_dense_factor_memory(monkeypatch):
         computer._sampling_factor(budget)
 
 
+def test_dense_event_budget():
+    # A dense job does not need to reserve memory for the CE cache.
+    computer = build_computer(regular_sites((2, 3)))
+    computer.cmaker.oq.correlation_strategy = 'cholesky_decomposition'
+    size = _dense_correlation_bytes(
+        computer.within_event_model, computer.sites, computer.M)
+    with mock.patch('openquake.hazardlib.calc.gmf._correlation_budget',
+                    return_value=size):
+        computer.event_grid = EventSamplingGrid(computer.sites)
+        assert computer._get_ce_factor() is None
+
+
 def test_cross_im_memory():
     # Same-site cross-IMT correlation factors one M by M matrix, independent
     # of the site count, instead of a dense joint field matrix.
