@@ -43,6 +43,10 @@ MAX_GRID_CELL_RATIO = 4
 DEFAULT_SPACING_KM = 1.
 EPS = 1E-10
 GRID_TOLERANCE = 0.01
+# Starting FFT width for the 1 km lattice. The long-range components of
+# Du-Ning for PGA and SA(0.3, 0.6, 1.0) need about 448 km of padding
+# including the field itself. Always check the spectrum for the actual IMTs.
+MIN_EMBEDDING = 448
 
 # Conservative workspace estimates. Construction needs model scratch
 # space even for a single IMT, then scales with the IMT covariance block.

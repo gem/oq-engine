@@ -39,9 +39,10 @@ from openquake.hazardlib.correlation_models.base import (
     CorrelationContext, CrossIMTCorrelationModel, ResidualComponent,
     SpatialCorrelationModel)
 from openquake.hazardlib.correlation_models.circulant_embedding import (
-    CE_FAILURES, CirculantEmbeddingFactor, FLOAT64_BYTES, RegularGridLayout)
+    CE_FAILURES, CirculantEmbeddingFactor, FLOAT64_BYTES, MIN_EMBEDDING,
+    RegularGridLayout)
 from openquake.hazardlib.correlation_models.local_kriging import (
-    IrregularGridFactor, KrigingCache, LocalKrigingFactor)
+    DEFAULT_ORDER, IrregularGridFactor, KrigingCache, LocalKrigingFactor)
 from openquake.hazardlib.contexts import ContextMaker
 from openquake.hazardlib.contexts.maker import FarAwayRupture
 from openquake.hazardlib.imt import from_string
@@ -55,6 +56,8 @@ TRUNCATION_THRESHOLD = 1E-9
 # For small irregular subsets a single dense solve is cheaper than an FFT
 # with the padding needed by the long-range Du-Ning components.
 DENSE_DIMENSION = 1024
+# Round event windows to multiples of this many cells for FFT reuse.
+WINDOW_STEP = 64
 # Validation and Cholesky need fewer arrays than covariance repair,
 # which also holds a normalized copy, eigenvectors and LAPACK workspace.
 DENSE_ARRAYS = 4
@@ -103,6 +106,7 @@ class EventSamplingGrid:
         self.key = None
         self.layout = None
         self.grids = OrderedDict()
+        # Reserve a quarter for reuse, split between FFTs and kriging.
         self.budget = _correlation_budget() // 4
 
     def _project(self):
@@ -111,7 +115,7 @@ class EventSamplingGrid:
             self.layout = RegularGridLayout.from_sites(self.sites)
         except ValueError:
             self.layout, self.points = RegularGridLayout.covering(
-                self.sites, margin=4)
+                self.sites, margin=DEFAULT_ORDER)
             self.regular = False
         else:
             self.points = np.column_stack(np.divmod(
@@ -141,9 +145,11 @@ class EventSamplingGrid:
         sids = computer.sites.sids
         indices = self.order[np.searchsorted(self.sids, sids)]
         layout, points = self.layout.window(
-            self.points[indices], 0 if self.regular else 4, step=64)
+            self.points[indices], 0 if self.regular else DEFAULT_ORDER,
+            step=WINDOW_STEP)
         # Windows smaller than the minimum embedding share one FFT size.
-        shape = tuple(max(225, n) for n in layout.grid_shape)
+        shape = tuple(max(MIN_EMBEDDING // 2 + 1, n)
+                      for n in layout.grid_shape)
         layout = replace(layout, grid_shape=shape)
         if self.regular:
             grid = self._grid(computer, layout, budget)
@@ -168,7 +174,7 @@ class EventSamplingGrid:
             computer.within_event_model, computer.imts, shape,
             layout.spacing, ResidualComponent.WITHIN_EVENT,
             computer.correlation_context, memory_budget=budget,
-            min_embedding=448)
+            min_embedding=MIN_EMBEDDING)
         size = grid.spectral_root.nbytes + grid.site_indices.nbytes
         if size <= self.budget // 2:
             while size > self.remaining:
@@ -833,14 +839,15 @@ class GmfComputer(object):
         except ValueError:
             if small:
                 return None
-            layout, points = RegularGridLayout.covering(self.sites, margin=4)
+            layout, points = RegularGridLayout.covering(
+                self.sites, margin=DEFAULT_ORDER)
             local = LocalKrigingFactor.from_points(
                 model, self.imts, layout, points, component=component,
                 context=context, memory_budget=budget)
             grid = CirculantEmbeddingFactor.build(
                 model, self.imts, layout.grid_shape, layout.spacing,
                 component, context, memory_budget=budget - local.nbytes,
-                min_embedding=448)
+                min_embedding=MIN_EMBEDDING)
             return IrregularGridFactor(grid, local)
 
         positions = _site_positions(complete, self.sites)

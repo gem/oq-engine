@@ -59,6 +59,7 @@ MAX_GROUP_SIZE = 32
 
 # Allow for group metadata per site and dense work arrays during inversion.
 SITE_OVERHEAD_BYTES = 1024
+CACHE_ENTRY_OVERHEAD_BYTES = 512
 INVERSE_WORK_ARRAYS = 6
 INDEX_BYTES = numpy.dtype(numpy.int64).itemsize
 
@@ -184,7 +185,7 @@ class KrigingCache:
     def remember(self, key, group):
         """Store only translation-invariant arrays, never sampled fields."""
         size = (group.weights.nbytes + group.conditional_root.nbytes +
-                len(key) + 512)
+                len(key) + CACHE_ENTRY_OVERHEAD_BYTES)
         if size <= self.remaining:
             self.weights[key] = group.weights, group.conditional_root
             self.remaining -= size
