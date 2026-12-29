@@ -42,7 +42,6 @@ import itertools
 import logging
 import operator
 import time
-from xml.etree import ElementTree
 import numpy
 import pandas
 
@@ -205,24 +204,6 @@ def set_pfd_methods(cmakers, methods):
             cmaker.defaultdict[name] = F64(0.)
 
 
-def source_ids(fnames):
-    """
-    :param fnames: paths of source model files
-    :returns: the IDs of their sources as the logic trees see them, i.e.
-        without the suffix ":<n>" of the fragments (see
-        :func:`openquake.hazardlib.valid.corename`), read from the source
-        elements, whatever the order of their attributes, and not from the
-        comments
-    """
-    ids = set()
-    for fname in fnames:
-        for _event, elem in ElementTree.iterparse(fname):
-            if elem.tag.endswith('Source') and 'id' in elem.attrib:
-                ids.add(valid.corename(elem.attrib['id']))
-                elem.clear()  # save memory
-    return ids
-
-
 def check_apply_to_sources(pfd_lt, source_model_lt, oq):
     """
     Check that the applyToSources filters of the PFD logic tree name sources
@@ -237,10 +218,7 @@ def check_apply_to_sources(pfd_lt, source_model_lt, oq):
         # the source model logic tree has been reduced to the selected
         # sources, while the filters can name the others
         source_model_lt = get_smlt(vars(oq))
-    info = getattr(source_model_lt, 'info', None)
-    known = source_ids(info.smpaths) if info else set()
-    if not known:  # no information on the sources
-        return
+    known = set(source_model_lt.source_data['source'])
     for src_id in filters:
         if src_id in known:
             continue

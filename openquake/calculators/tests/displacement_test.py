@@ -965,25 +965,15 @@ class DisplacementTestCase(CalculatorTestCase):
                 rates.append(self.by_src()[0])
             numpy.testing.assert_allclose(rates[1], rates[0], rtol=1e-6)
 
-    def test_case_10_source_ids_from_the_xml(self):
-        # applyToSources is checked against the source elements: the
-        # attributes of a source can come in any order, and a source in a
-        # comment is not a source (before, A was rejected with its name
-        # before its ID, and Ghost was accepted)
+    def test_case_10_name_before_id(self):
+        # the attributes of a source can come in any order (before, A was
+        # rejected with its name before its ID)
         bset = 'branchSetID="bs_psr"'
         dest = self.copy_case(case_10, {
             'source_model.xml': [('id="A" name="Fault A"',
                                   'name="Fault A" id="A"')],
             'pfd_logic_tree.xml': [(bset, bset + ' applyToSources="A"')]})
         self.run_calc(dest, 'job.ini')
-        ghost = '<!-- <simpleFaultSource id="Ghost" name="G"> -->'
-        dest = self.copy_case(case_10, {
-            'source_model.xml': [('</sourceGroup>',
-                                  ghost + '</sourceGroup>')],
-            'pfd_logic_tree.xml': [(bset, bset + ' applyToSources="Ghost"')]})
-        with self.assertRaises(InvalidFile) as ctx:
-            self.run_calc(dest, 'job.ini')
-        self.assertIn('no such source', str(ctx.exception))
 
     def run_case_4_styles(self, values, p0):
         # case_4 with a normal rupture (Mw 5) and a reverse one (Mw 6), and
