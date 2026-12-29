@@ -83,18 +83,10 @@ parameters. For a multi-fault source use ``infer_occur_rates = false``
 infers a Poisson rate from the probability of zero occurrences.
 
 For a negative binomial temporal occurrence model the probability of
-no exceedance is ``(1 + alpha * rate * T * q)^(-1 / alpha)``. The
-calculator uses the closed form to include the entire count distribution.
+no exceedance is ``(1 + alpha * rate * T * q)^(-1 / alpha)``.
 
-.. warning::
-
-   For explicit counts, a model can round ``q`` to 1 at small displacement
-   levels. At ``q = 1`` the exact rate is ``-log(p(0))``, infinite if
-   ``p(0) = 0``. To keep statistics finite and the rate nondecreasing,
-   the calculator uses the larger of ``-log(max(p(0), 1e-45))`` and the
-   rate at the largest floating-point value below 1. This approximation
-   can materially change weighted means and equivalent annual rates.
-   Check individual realizations when interpreting these levels.
+As in the classical calculator the probability of no exceedance has a
+minimum of 1E-45, to keep the rates finite when an exceedance is certain.
 
 The faulting style (normal, reverse or strike-slip) of each
 rupture is derived from its rake: normal for -150 <= rake <= -30,
@@ -316,15 +308,13 @@ measure levels:
   the number of contexts, ruptures and the computation time per
   source
 
-Hazard curves report probabilities of exceedance over the investigation
-time T. The integrated rate is the negative logarithm of the probability
-of no exceedance. The calculator takes statistics over these integrated
-rates, then converts them to probabilities. The mean curve can therefore
-differ from a weighted arithmetic mean of realization probabilities.
-Use ``individual_rlzs = true`` for the individual probabilities.
-``mean_rates_by_src`` reports mean integrated rates divided by T.
-For non-Poisson models these are equivalent annual exceedance rates for
-this window. Changing T requires the corresponding occurrence inputs.
+As in the classical calculator, the hazard curves are probabilities of
+exceedence in the investigation time T and the hazard maps refer to the
+``poes`` in that time (or to the ``return_periods``). The statistics are
+computed on the rates over the investigation time, i.e. on minus the
+logarithm of the probability of no exceedance, and then converted into
+probabilities. ``mean_rates_by_src`` contains such rates divided by T: for
+non-Poissonian ruptures they are equivalent annual rates and depend on T.
 
 Caveats
 --------

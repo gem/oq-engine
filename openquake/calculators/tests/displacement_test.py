@@ -16,26 +16,22 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with OpenQuake. If not, see <http://www.gnu.org/licenses/>.
 
-import functools
 import os
 import shutil
 import tempfile
 from unittest import mock
 
 import numpy
-from scipy import stats
 
 from openquake.baselib import hdf5
 from openquake.hazardlib import InvalidFile
 from openquake.commonlib import readinput
 from openquake.calculators.export import export
-from openquake.calculators.getters import MapGetter
+from openquake.calculators.getters import (
+    MapGetter, build_stat_curve_from_rates)
 from openquake.calculators.tests import CalculatorTestCase
-from openquake.calculators.displacement import (
-    _surface_ctxs, DisplacementCalculator, explicit_rates, get_stat_curve)
-from openquake.hazardlib.stats import mean_curve, std_curve, quantile_curve
+from openquake.calculators.displacement import _surface_ctxs
 from openquake.hazardlib.tom import NegativeBinomialTOM
-from openquake.hazardlib.calc.mean_rates import to_probs, to_rates
 from openquake.hazardlib import nrml
 from openquake.hazardlib.sourceconverter import SourceConverter
 from openquake.hazardlib.sourcewriter import write_source_model
@@ -1014,32 +1010,22 @@ class DisplacementTestCase(CalculatorTestCase):
         numpy.testing.assert_allclose(mixed, .2 * lam0 + .6 * lam1,
                                       rtol=1e-5)
 
-    def test_stat_curve_long_investigation_time(self):
-        # one level, two realizations: over a long investigation time the
-        # probability of the first one rounds to 1, and a rate recomputed
-        # from it saturates at 100 instead of 43.76
-        rates = numpy.array([[43.76, 0.5]])
-        weights = numpy.array([0.01, 0.99])
-        [mean] = get_stat_curve(rates, weights, mean_curve)
-        self.assertAlmostEqual(mean, -numpy.expm1(-(0.4376 + 0.495)))
-        [saturated] = to_probs(mean_curve(to_rates(to_probs(rates)).T,
-                                          weights))
-        self.assertGreater(saturated - mean, 0.1)
-
     def test_case_3_weights_in_double_precision(self):
         # the statistics use the weights of the realizations in double
         # precision, as in the classical calculator: their float32 copy in
         # the datastore moves a quantile at the cumulative weight of a
         # realization (0.7 is stored as 0.69999999)
-        with mock.patch('openquake.calculators.displacement.get_stat_curve',
-                        wraps=get_stat_curve) as stat:
+        with mock.patch('openquake.calculators.displacement.'
+                        'build_stat_curve_from_rates',
+                        wraps=build_stat_curve_from_rates) as stat:
             self.run_calc(case_3.__file__, 'job.ini')
         weights = [rlz.weight[-1]
                    for rlz in self.calc.full_lt.get_realizations()]
         self.assertTrue(stat.call_args_list)
         for call in stat.call_args_list:
-            self.assertEqual(call.args[1].dtype, numpy.float64)
-            numpy.testing.assert_array_equal(call.args[1], weights)
+            wget = call.args[3]
+            self.assertEqual(wget.weights.dtype, numpy.float64)
+            numpy.testing.assert_array_equal(wget.weights[:, 0], weights)
 
     def run_case_4(self, probs_occur, **params):
         # case_4 with other probabilities of occurrence of its 3 ruptures
@@ -1122,23 +1108,13 @@ class DisplacementTestCase(CalculatorTestCase):
         bset = 'branchSetID="bs_1_primary_surf_rup"'
         dest = self.copy_case(case_4, {'pfd_logic_tree.xml': [
             (bset, bset + ' applyToSources="1"')]})
-        modes = []  # SWMR mode when the outputs are written
-        post_execute = DisplacementCalculator.post_execute
-
-        def spy(calc, *args):
-            modes.append(calc.datastore.hdf5.swmr_mode)
-            return post_execute(calc, *args)
         with mock.patch('openquake.hazardlib.source.multi_fault.BLOCKSIZE', 2):
             self.run_calc(case_4.__file__, 'job.ini')
             ref = self.calc.datastore['hcurves-stats'][0, 0, 0]
-            with mock.patch.object(
-                    DisplacementCalculator, 'post_execute', spy):
-                self.run_calc(os.path.join(dest, 'job.ini'), 'job.ini')
+            self.run_calc(os.path.join(dest, 'job.ini'), 'job.ini')
         ids = sorted(src.source_id for grp in self.calc.csm.src_groups
                      for src in grp)
         self.assertEqual(ids, ['1:0', '1:1'])
-        # the outputs are written after leaving the SWMR mode of the tasks
-        self.assertEqual(modes, [False])
         numpy.testing.assert_allclose(
             self.calc.datastore['hcurves-stats'][0, 0, 0], ref, rtol=1e-6)
 
@@ -1237,7 +1213,7 @@ class DisplacementTestCase(CalculatorTestCase):
         dest = self.copy_case(case_10, {'source_model_explicit.xml': [
             ('<sourceGroup ', '<sourceGroup rup_interdep="mutex" '),
             ('id="C"', 'id="C" rup_weights="0.33 0.67"')]})
-        with self.assertRaisesRegex(InvalidFile, 'rup_interdep="mutex"'):
+        with self.assertRaisesRegex(InvalidFile, 'mutually exclusive'):
             self.run_calc(dest, 'job_kite.ini', source_model_logic_tree_file=(
                 'source_model_logic_tree_explicit.xml'))
 
@@ -1259,116 +1235,3 @@ class DisplacementTestCase(CalculatorTestCase):
         with self.assertRaisesRegex(AssertionError, 'P0=0 for rupture 0'):
             self.run_case_4([[0., 1.], [.7, .3], [.9, .1]],
                             infer_occur_rates='true')
-
-
-def test_single_event():
-    # A 50-year Bernoulli forecast p=0.8, conditional exceedance q=0.5.
-    rate = explicit_rates([.2, .8], numpy.array([[.5]]))
-    numpy.testing.assert_allclose(-numpy.expm1(-rate), [[.4]], rtol=1e-14)
-    numpy.testing.assert_allclose(rate / 50, [[-numpy.log(.6) / 50]])
-
-
-def test_explicit_rates():
-    # exactly 20 occurrences: -log P(no exceedance) = -20 log(1 - q) in both
-    # tails (P(no exceedance) = 1e-20 at q = 0.9, where the probability of
-    # exceedance rounds to 1); at q = 1, the rate at the largest q below 1,
-    # 20 * 53 log 2, which is larger than -log 1e-45
-    probs = numpy.zeros(21)
-    probs[20] = 1.
-    q = numpy.array([[0., 1e-12, .9, .99, 1.]])
-    expected = [0., -20 * numpy.log1p(-1e-12), -20 * numpy.log(.1),
-                -20 * numpy.log(.01), 20 * 53 * numpy.log(2.)]
-    numpy.testing.assert_allclose(explicit_rates(probs, q)[0], expected,
-                                  rtol=1e-12)
-    # no floor on a positive probability of no exceedance: 40 occurrences
-    # at q = 0.99 give 1e-80, i.e. a rate of 184.2
-    probs = numpy.zeros(41)
-    probs[40] = 1.
-    numpy.testing.assert_allclose(
-        explicit_rates(probs, numpy.array([[.99]])), [[-40 * numpy.log(.01)]],
-        rtol=1e-12)
-    # P(no exceedance) below the smallest double, subnormal probabilities
-    # and subnormal q: the expected underflows do not raise in strict mode
-    probs = numpy.zeros(1001)
-    probs[1000] = 1.
-    poisson = stats.poisson.pmf(numpy.arange(60), 1e-6)
-    dense = stats.poisson.pmf(numpy.arange(1200), 10.)  # subnormal entries
-    with numpy.errstate(all='raise'):
-        many = explicit_rates(probs, numpy.array([[.9]]))
-        tiny = explicit_rates(poisson, numpy.array([[1e-300]]))
-        mean = explicit_rates(dense, numpy.array([[.1]]))
-        subq = explicit_rates([0., 1.], numpy.array([[1e-310]]))
-    numpy.testing.assert_allclose(many, [[-1000 * numpy.log(.1)]], rtol=1e-12)
-    numpy.testing.assert_allclose(tiny, [[1e-306]], rtol=1e-12)
-    numpy.testing.assert_allclose(mean, [[1.]], rtol=1e-12)  # 10 * 0.1
-    numpy.testing.assert_allclose(subq, [[1e-310]], rtol=1e-12)
-    # q = 1 with a positive probability of no occurrence
-    numpy.testing.assert_allclose(
-        explicit_rates([.3, .7], numpy.ones((1, 1))), [[-numpy.log(.3)]],
-        rtol=1e-12)
-    # probabilities stored in single precision: exactly 0 where q = 0
-    probs32 = numpy.array([.9, .1], numpy.float32)
-    assert explicit_rates(probs32, numpy.zeros((1, 3))).tolist() == [[0.] * 3]
-    # At nonzero q the small float32 normalization error is observable.
-    p0, p1 = probs32.astype(float)
-    numpy.testing.assert_allclose(
-        explicit_rates(probs32, numpy.array([[.5]])),
-        [[-numpy.log1p(-.5 * p1 / (p0 + p1))]], rtol=1e-12)
-
-
-def test_explicit_rates_certainty():
-    # at q = 1 only p(0) is left: the rate is -log max(p(0), 1e-45) (69.1
-    # for p(0) = 1e-30), and it does not decrease as the occurrence becomes
-    # more likely
-    p0s = [.5, 1e-17, 1e-30, 1e-46, 0.]
-    rates = [explicit_rates([p0, 1. - p0], numpy.ones((1, 1)))[0, 0]
-             for p0 in p0s]
-    numpy.testing.assert_allclose(
-        rates, -numpy.log(numpy.maximum(p0s, 1e-45)), rtol=1e-12)
-    # in single precision p(0) = 1e-46 is 0: the same rate
-    probs32 = numpy.array([1e-46, 1.], numpy.float32)
-    assert explicit_rates(probs32, numpy.ones((1, 1)))[0, 0] == rates[-1]
-    # and it grows with q: the largest double below 1, then 1
-    q = numpy.array([[numpy.nextafter(1., 0.), 1.]])
-    numpy.testing.assert_allclose(
-        explicit_rates([0., 1.], q), [[53 * numpy.log(2.), rates[-1]]],
-        rtol=1e-12)
-    # three or more certain occurrences: at q = 1, the rate at the largest q
-    # below 1 (53 log 2 per occurrence), since -log 1e-45 is lower, so that
-    # the rate never decreases as q grows (40 occurrences: 184.2 at 0.99)
-    probs = numpy.zeros(41)
-    probs[40] = 1.
-    q = numpy.array([[.99, numpy.nextafter(1., 0.), 1.]])
-    numpy.testing.assert_allclose(
-        explicit_rates(probs, q), [[-40 * numpy.log(.01),
-                                    40 * 53 * numpy.log(2.),
-                                    40 * 53 * numpy.log(2.)]], rtol=1e-12)
-    # exactly 2 occurrences, with the model of Petersen et al. (2011) at
-    # 0.1 mm (q = 1 where P(SR) = 1) and weights 0.99 and 0.01 on P(SR) = 0.2
-    # and 1: -log 1e-45 at q = 1, so the mean is 0.7719 (the 0.7119 of the
-    # model needs 1 - q from the model)
-    rates = [explicit_rates([0., 0., 1.], numpy.array([[q]]))[0, 0]
-             for q in (.2, 1.)]
-    numpy.testing.assert_allclose(
-        rates, [-2 * numpy.log(.8), -numpy.log(1e-45)], rtol=1e-12)
-    numpy.testing.assert_allclose(
-        get_stat_curve(numpy.array([rates]), numpy.array([.99, .01]),
-                       mean_curve), [.77190369], rtol=1e-7)
-    # the model of Petersen et al. (2011) gives q = 1 at 0.1 mm for M 7.5 at
-    # x/L = 0.517, where 1 - q is 3.7e-18: with weights 0.99 and 0.01 on
-    # P(SR) = 0.2 and 1 the mean is finite (0.7155, as before; the exact
-    # 0.463 needs 1 - q from the model), and so is the std (an infinite rate
-    # gave a mean of 1 and a NaN std)
-    rates = numpy.array([[-numpy.log(.8), -numpy.log(1e-45)]])  # (L, R)
-    weights = numpy.array([.99, .01])
-    numpy.testing.assert_allclose(
-        get_stat_curve(rates, weights, mean_curve), [.71551514], rtol=1e-7)
-    assert numpy.isfinite(get_stat_curve(rates, weights, std_curve)).all()
-    # a quantile at the cumulative weight of a realization, next to a large
-    # rate (1000 occurrences at q = 0.99): 0.2 with the weights in double
-    # precision, 0.20015 with their float32 copy in the datastore
-    rates = numpy.array([[-numpy.log(.8), -1000 * numpy.log(.01)]])
-    numpy.testing.assert_allclose(
-        get_stat_curve(rates, numpy.array([.7, .3]),
-                       functools.partial(quantile_curve, .7)), [.2],
-        rtol=1e-12)

@@ -51,7 +51,8 @@ from openquake.hazardlib import valid, source_reader, InvalidFile, get_smlt
 from openquake.hazardlib.calc.displacement import (
     calc_rates, get_lower_depth, explicit_ruptures, DEFAULT_RED_CFG,
     FLOATING_CODES, SurfaceRuptures)
-from openquake.hazardlib.tom import NegativeBinomialTOM
+from openquake.hazardlib.calc.mean_rates import to_probs
+from openquake.hazardlib.tom import NegativeBinomialTOM, get_pnes
 from openquake.hazardlib.codes import NON_PARAMETRIC
 from openquake.hazardlib.map_array import (
     MapArray, compute_hazard_maps, rates_dt)
@@ -62,21 +63,12 @@ from openquake.pfd.registry import get_available
 from openquake.pfd.visini import VisiniSecondaryCalculator
 from openquake.calculators import base
 from openquake.calculators.classical import _store
-from openquake.calculators.getters import MapGetter, slice_dt
+from openquake.calculators.getters import (
+    MapGetter, build_stat_curve_from_rates, slice_dt)
 
 F32 = numpy.float32
 F64 = numpy.float64
 U32 = numpy.uint32
-# where q is 1 (a certain exceedance, or a model that rounds 1 - q to 0 at
-# very small displacements, as Petersen et al., 2011, does at 0.1 mm where
-# 1 - q is 3.7e-18) only p(0) is left, and the rate is -log max(p(0), 1e-45),
-# finite: an infinite rate makes the std curve NaN and lets a realization of
-# any weight make the mean certain. Where the rate at the largest q below 1
-# is larger (three or more certain occurrences), that rate is used, so that
-# the rate never decreases as q grows. Both are approximations: a rounded q
-# has lost 1 - q
-LOG_MIN_PNE = numpy.log(1E-45)
-Q_MAX = numpy.nextafter(1., 0.)  # the largest q below 1
 GZIP = 'gzip'
 get_weight = operator.attrgetter('weight')
 
@@ -234,36 +226,15 @@ def check_apply_to_sources(pfd_lt, source_model_lt, oq):
 
 def check_independent(csm):
     """
-    Raise an error for groups of mutually exclusive sources or ruptures and
-    for clusters of sources, whose weights and occurrence rate the
-    calculator does not use: it adds the rates of all the sources and
-    ruptures as independent
+    Raise an error for clusters and for mutually exclusive sources or
+    ruptures, since the calculator adds the rates as if independent
     """
-    for src_group in csm.src_groups:
-        if getattr(src_group, 'cluster', False):
+    for grp in csm.src_groups:
+        if grp.cluster or 'mutex' in (grp.src_interdep, grp.rup_interdep):
             raise InvalidFile(
-                'The source group %s is a cluster of sources: clusters are '
-                'not supported by the displacement calculator' %
-                src_group.name)
-        for attr in ('src_interdep', 'rup_interdep'):
-            if getattr(src_group, attr, 'indep') == 'mutex':
-                raise InvalidFile(
-                    'The source group %s has %s="mutex": mutually exclusive '
-                    'sources and ruptures are not supported by the '
-                    'displacement calculator' % (src_group.name, attr))
-
-
-def get_stat_curve(rates, weights, stat):
-    """
-    :param rates: rates over the investigation time, shape (L, R)
-    :param weights: weights of the realizations, shape R
-    :param stat: a function of (values, weights), see OqParam.hazard_stats
-    :returns: the statistical curve, as probabilities in the investigation
-        time: the statistic is taken on the rates themselves, since rates
-        recomputed from probabilities saturate where a probability rounds
-        to 1 (long investigation times)
-    """
-    return -numpy.expm1(-stat(rates.T, weights))
+                'The source group %s is a cluster or contains mutually '
+                'exclusive sources or ruptures: not supported by the '
+                'displacement calculator' % grp.name)
 
 
 def _mags(mags):
@@ -319,99 +290,41 @@ def _surface_ctxs(src, cmaker, sitecol, tolerance):
     return out
 
 
-def explicit_rates(probs, q):
-    """
-    :param probs: probabilities of 0, 1, 2... occurrences of a rupture in
-        the investigation time
-    :param q: probabilities that one occurrence exceeds the levels
-    :returns: -log P(no exceedance) in the investigation time, as in
-        tom.get_pnes, with the probabilities normalized (they may have been
-        stored in single precision). Where the probability of exceedance,
-        sum_k p(k) (1 - (1 - q)^k), is small it is computed directly, so
-        that the result is exactly 0 where q = 0; elsewhere log P(no
-        exceedance) = log sum_k p(k) (1 - q)^k is computed in log space,
-        exact however small. Where q is 1 the rate is finite (see
-        LOG_MIN_PNE)
-    """
-    with numpy.errstate(under='ignore'):  # the far tail underflows
-        probs = numpy.asarray(probs, float)
-        if not numpy.isfinite(probs).all():
-            raise InvalidFile('Non-finite occurrence probabilities')
-        probs = probs / probs.sum()
-        # log(1 - q), with q = 1 taken as the largest q below 1
-        log_q0 = numpy.log1p(-numpy.minimum(q, Q_MAX))
-        with numpy.errstate(divide='ignore'):  # log(0) = -inf, intended
-            log_p0 = numpy.log(probs[0])
-        log_pne = numpy.full_like(q, log_p0)
-        poe = numpy.zeros_like(q)
-        poe1 = 0.  # the probability of exceedance where q = 1
-        for k in numpy.flatnonzero(probs[1:]) + 1:  # no zero-mass terms
-            poe -= probs[k] * numpy.expm1(k * log_q0)
-            poe1 += probs[k]
-            log_pne = numpy.logaddexp(
-                log_pne, numpy.log(probs[k]) + k * log_q0)
-        rates = numpy.where(
-            poe < .5, -numpy.log1p(-numpy.minimum(poe, .5)), -log_pne)
-        # q = 1 as before, unless the rate at the largest q below 1 is larger
-        rate1 = (-numpy.log1p(-poe1) if poe1 < .5
-                 else -max(log_p0, LOG_MIN_PNE))
-        return numpy.where(q >= 1, numpy.maximum(rates, rate1), rates)
-
-
-def has_probs(ctx):
-    """
-    :returns: True if the rupture of the context comes with the
-        probabilities of 0, 1, 2... occurrences in the investigation time,
-        which are then used instead of its rate (as in tom.get_pnes)
-    """
-    return numpy.shape(ctx.probs_occur)[-1] > 0
-
-
-def get_rates(ctxs, n_sites, adapters, levels, oq, r_sigma, tom=None):
+def get_rates(ctxs, n_sites, adapters, levels, oq, r_sigma, tom):
     """
     :param ctxs: contexts of the ruptures of one source at the surface
     :param levels: displacement levels of one IMT
-    :param tom: the temporal occurrence model of the source
-    :returns: the rates of exceedance over the investigation time, shape
-        (n_sites, len(levels))
+    :param tom: the temporal occurrence model of the source, or None
+    :returns: the rates of exceedance over the investigation time, i.e.
+        -log P(no exceedance), with shape (n_sites, len(levels))
     """
+    def calc(ctxs):
+        return calc_rates(ctxs, n_sites, adapters, levels, oq.r_threshold_km,
+                          r_sigma, DEFAULT_RED_CFG)[0]
     itime = oq.investigation_time
-    poisson = [ctx for ctx in ctxs if not has_probs(ctx)]
-    rates = numpy.zeros((n_sites, len(levels)))
-    if poisson:
-        rate, _principal, _distributed = calc_rates(
-            poisson, n_sites, adapters, levels, oq.r_threshold_km, r_sigma,
-            DEFAULT_RED_CFG)
-        rates += rate * itime
+    # the ruptures with probs_occur are not Poissonian, as in tom.get_pnes
+    rates = calc([c for c in ctxs if c.probs_occur.shape[1] == 0]) * itime
     for ctx in ctxs:
-        if not has_probs(ctx):
+        if ctx.probs_occur.shape[1] == 0:
             continue
-        # a rupture given with the probabilities of 0, 1, 2... occurrences
-        # in the investigation time (multi-fault source with
-        # infer_occur_rates = false, non-parametric source, negative
-        # binomial TOM, which also has a finite rate): as in the
-        # classical calculator, -log P(no exceedance), where P(no
-        # exceedance) = sum_k p(k) (1 - q)^k and q is the probability that
-        # one occurrence exceeds the level
-        rate = ctx.occurrence_rate.copy()
-        ctx.occurrence_rate[:] = 1.
-        try:
-            q, _principal, _distributed = calc_rates(
-                [ctx], n_sites, adapters, levels, oq.r_threshold_km, r_sigma,
-                DEFAULT_RED_CFG)
-        finally:
-            ctx.occurrence_rate[:] = rate
-        sids = numpy.unique(ctx.sids)
-        q = q[sids].clip(0., 1.)
+        # with a unit rate one gets the probabilities that one occurrence
+        # of the rupture exceeds the levels
+        unit = ctx.copy()
+        unit.occurrence_rate[:] = 1.
+        poes = calc([unit]).clip(0., 1.)
         if isinstance(tom, NegativeBinomialTOM):
-            # probs_occur is the distribution truncated at 10 occurrences;
-            # the probability generating function of the negative binomial
-            # gives P(no exceedance) = (1 + alpha * rate * T * q) **
-            # (-1 / alpha) exactly, with the parameters of the TOM
-            rates[sids] += numpy.log1p(
-                tom.alpha * rate[0] * tom.time_span * q) / tom.alpha
-            continue
-        rates[sids] += explicit_rates(ctx.probs_occur[0], q)
+            # probs_occur is the distribution truncated at 10 occurrences
+            pnes = tom.get_probability_no_exceedance(
+                ctx.occurrence_rate[0], poes)
+        else:
+            probs = F64(ctx.probs_occur[0])
+            if not numpy.isfinite(probs).all():
+                raise InvalidFile('Non-finite occurrence probabilities')
+            # normalizing, since they can be stored in single precision
+            pnes = get_pnes(0., probs / probs.sum(), poes.ravel(),
+                            itime).reshape(poes.shape)
+        # with the same minimum as in mean_rates.to_rates
+        rates -= numpy.log(numpy.maximum(pnes, 1E-45))
     return rates
 
 
@@ -477,11 +390,13 @@ def displacement(srcs, cmaker, sitecol, pfd_lt, rlzs_by_ts, bset_values,
                 adapters, r_sigma = get_adapters(
                     selections, oq.r_sigma_km, oq.near_far_threshold_km)
                 for m, levels in enumerate(imls):
-                    # Integrated negative log survival in _rates, annual
-                    # equivalent in mean_rates_by_src.
-                    tom = getattr(src, 'temporal_occurrence_model', None)
+                    # as in the classical calculator the _rates table
+                    # holds the rates over the investigation time, so
+                    # that the curves are probabilities of exceedance
+                    # in that time; mean_rates_by_src stays annual
                     rate = get_rates(sctxs, N, adapters, levels, oq, r_sigma,
-                                     tom)
+                                     getattr(src, 'temporal_occurrence_model',
+                                             None))
                     k = col[rlz.ordinal]
                     rmap.array[:, m*L1:(m+1)*L1, k] += rate
                     src_rate[:, m, :] += rlz.weight[-1] * rate / itime
@@ -570,10 +485,6 @@ class DisplacementCalculator(base.HazardCalculator):
         self.datastore.swmr_on()
         smap = parallel.Starmap(displacement, allargs, h5=self.datastore)
         acc = smap.reduce(self.agg, {'src_rates': {}, 'source_data': {}})
-        # All section readers have finished. Create new output datasets
-        # outside SWMR mode.
-        self.datastore.close()
-        self.datastore.open('a')
         self.store_source_info(acc['source_data'])
         df = pandas.DataFrame(acc['source_data'])
         df['impact'] = df.nctxs / N
@@ -614,8 +525,9 @@ class DisplacementCalculator(base.HazardCalculator):
         getter = MapGetter([self.datastore.filename], 0, trt_rlzs, sids, R, oq)
         # in double precision, as in the classical calculator: the float32
         # copy in the datastore moves the knots of the quantiles
-        weights = numpy.array(
-            [rlz.weight[-1] for rlz in self.full_lt.get_realizations()])
+        wget = self.full_lt.gsim_lt.wget
+        wget.weights = numpy.array(
+            [rlz.weight[-1:] for rlz in self.full_lt.get_realizations()])
         hstats = oq.hazard_stats()
         if store_rlzs:
             hcurves_rlzs = numpy.zeros((N, R, M, L1), F32)
@@ -625,12 +537,10 @@ class DisplacementCalculator(base.HazardCalculator):
             hcurves_stats = numpy.zeros((N, S, M, L1), F32)
             if P:
                 hmaps_stats = numpy.zeros((N, S, M, P), F32)
-        # Each gid corresponds to exactly one realization.
-        array = getter.init()
         for idx, sid in enumerate(sids):
-            rates = array[getter.sid2idx[sid]].astype(F64)  # shape (L, R)
+            rates = getter.get_rates(sid)  # shape (L, R), integrated rates
             if store_rlzs:
-                hcurve = -numpy.expm1(-rates)
+                hcurve = to_probs(rates)
                 for r in range(R):
                     hcurves_rlzs[idx, r] = hcurve[:, r].reshape(M, L1)
                     if P:
@@ -640,7 +550,8 @@ class DisplacementCalculator(base.HazardCalculator):
                                 hcurve[slc, r].reshape(1, L1),
                                 oq.imtls[imt], oq.poes)
             for s, stat in enumerate(hstats.values()):
-                arr = get_stat_curve(rates, weights, stat)
+                arr = build_stat_curve_from_rates(
+                    rates, oq.imtls, stat, wget)
                 hcurves_stats[idx, s] = arr.reshape(M, L1)
                 if P:
                     for m, imt in enumerate(imts):
