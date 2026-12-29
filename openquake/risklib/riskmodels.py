@@ -233,7 +233,7 @@ def rescale(curves, values):
     A, _, C = curves.shape
     assert A == len(values), (A, len(values))
     array = numpy.zeros((A, C), loss_poe_dt)
-    array['loss'] = [c * v for c, v in zip(curves[:, 0], values)]
+    array['loss'] = curves[:, 0] * values[:, None]
     array['poe'] = curves[:, 1]
     return array
 
@@ -382,9 +382,9 @@ class RiskModel(object):
         else:
             values = assets['value-' + loss_type].to_numpy()
         rtime = self.risk_investigation_time or self.investigation_time
-        lrcurves = numpy.array(
-            [scientific.classical(
-                vf, imls, poes, lratios, self.investigation_time, rtime)] * n)
+        curve = scientific.classical(
+            vf, imls, poes, lratios, self.investigation_time, rtime)
+        lrcurves = numpy.broadcast_to(curve, (n,) + curve.shape)
         return rescale(lrcurves, values)
 
     def classical_bcr(self, peril, loss_type, assets, hazard, rng=None):
