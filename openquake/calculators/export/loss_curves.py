@@ -15,6 +15,7 @@
 #
 # You should have received a copy of the GNU Affero General Public License
 # along with OpenQuake.  If not, see <http://www.gnu.org/licenses/>.
+from math import isnan
 from openquake.baselib.general import decode
 from openquake.baselib import writers
 from openquake.calculators.post_risk import get_loss_builder
@@ -113,7 +114,8 @@ class LossCurveExporter(object):
                             asset_refs, array['losses'],
                             array['poes'], aval[:, li])):
                         for loss, poe in zip(losses, poes):
-                            data.append((aref, lt, loss, loss/val, poe))
+                            if not (isnan(loss) and isnan(poe)):
+                                data.append((aref, lt, loss, loss/val, poe))
             dest = self.dstore.build_fname(
                 'loss_curves', '%s-%s' % (spec, key) if spec else key, 'csv')
             com = dict(
