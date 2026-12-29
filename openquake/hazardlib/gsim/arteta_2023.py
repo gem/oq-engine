@@ -77,6 +77,10 @@ def _compute_RVolc_term(C, rvolc):
 def _compute_site_term(C_SITE, vs30):
     """
     Returns the site amplification from P and type list (Eq. 10)
+
+    NB: The Vs30 classes and P values used here differ from those in Table 1
+    of the 2023 paper. They were provided by the author and applied in PR
+    #8548 (https://github.com/gem/oq-engine/pull/8548) on 21 March 2023.
     """
     f_sites = np.zeros_like(vs30)
     f_sites[vs30 >= 600] = C_SITE["s2"] * np.log(3.29)
