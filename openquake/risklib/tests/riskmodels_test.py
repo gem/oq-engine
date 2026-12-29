@@ -216,7 +216,3 @@ class ClassicalRiskCurveTestCase(unittest.TestCase):
                 numpy.testing.assert_allclose(row['loss'], curve[0] * value)
                 numpy.testing.assert_allclose(row['poe'], curve[1])
             self.assertTrue(actual.flags.writeable)
-        empty = pandas.DataFrame({'value-structural': []})
-        with self.assertRaises(ValueError):
-            RiskModel.classical_risk(
-                model, 'groundshaking', 'structural', empty, hazard)

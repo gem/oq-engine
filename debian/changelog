@@ -1,8 +1,12 @@
   [Johnny Kao]
   * Reduced unnecessary array materialization in ground-motion models,
     conditioned GMFs, classical risk, truncated MVN and GMF indexing.
+  * Compute classical benefit-cost ratios from one-year loss curves,
+    independently of the risk investigation time.
 
   [Michele Simionato]
+  * Fixed an error in classical_bcr calculations when a taxonomy is mapped
+    to multiple risk models
   * Fixed the impact jobs producing country reports, which were marked as
     complete before their outputs were available.
   * Prevent event ID collisions when merging sparse HDF5 GMFs.
@@ -24,6 +28,15 @@
     conditions in addition to `site_model_file` given it contains
     per-site parameters that must be used for specified AELO site
     using a nearest neighbour approach.
+
+  [Yen-Shin Chen]
+  * Fixed PFD ignoring the uncertainties of the source model logic tree,
+    which changes the hazard curves of the models using them
+  * Fixed applyToSources and mean_rates_by_src in PFD, which could miss
+    the fragments and the copies of a source; applyToSources now also
+    matches the multi-fault sources split by fault
+  * Fixed applyToStyle in PFD, which took all multi-fault ruptures as
+    strike-slip; unknown sources or styles are now errors
 
   [Michele Simionato]
   * oq mosaic run_site accepts several vs30 values, comma-separated
