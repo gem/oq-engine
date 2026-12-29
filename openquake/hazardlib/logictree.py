@@ -108,7 +108,7 @@ def check_branchset_weights(node, filename, bsid, weights):
             f"branchset {bsid} weights sum up to {tot}, not 1")
 
 TRT_REGEX = re.compile(r'tectonicRegion="([^"]+?)"')
-ID_REGEX = re.compile(r'Source\s+id="([^"]+?)"')
+ID_REGEX = re.compile(r'Source\s(?:[^>]*?\s)?id="([^"]+?)"')
 SRC_REGEX = re.compile(r'<(?:\w+:)?\w+Source\s([^>]*)>')  # source start tag
 ATTR_REGEX = re.compile(r'([\w:]+)\s*=\s*"([^"]*)"')
 OQ_REDUCE = os.environ.get('OQ_REDUCE') == 'smlt'

@@ -2146,9 +2146,7 @@ def _checksum(fnames, checksum=0):
                 raise OSError('No such file: %s or %s' % (fname, zpath))
             fname = zpath
         with open(fname, 'rb') as f:
-            # Update even for empty files, as in the original checksum.
-            checksum = zlib.adler32(f.read(64 * 1024), checksum)
-            for data in iter(lambda: f.read(64 * 1024), b''):
+            while data := f.read(64 * 1024):
                 checksum = zlib.adler32(data, checksum)
     return checksum
 

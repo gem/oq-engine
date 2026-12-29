@@ -28,16 +28,17 @@ tree is the ``extra_lt`` of the full logic tree, so the realizations are
 ``R = sm_rlzs * 1 * pfd_paths``.
 
 As in the classical calculator the rates over the investigation time
-(annual rate times ``investigation_time``) are stored sparsely in the
+(negative log probability of no exceedance) are stored sparsely in the
 ``_rates`` table (``sid, lid, gid, rate``), so that the hazard curves are
 probabilities of exceedance in the investigation time and the hazard maps
-refer to the ``poes`` in that time; ``mean_rates_by_src`` keeps the annual
-rates.  The hazard curves are recomputed from the table with
+refer to the ``poes`` in that time; ``mean_rates_by_src`` keeps the equivalent
+annual rates.  The hazard curves are recomputed from the table with
 :class:`openquake.calculators.getters.MapGetter`; here the ``gid`` is the
 full realization ordinal (``trt_rlzs = [[r] for r in range(R)]``), since
 the varying dimension is the extra (PFD) realization, not a GSIM one.
 ``hcurves-rlzs`` is stored only when ``R == 1`` or ``individual_rlzs``.
 """
+import itertools
 import logging
 import operator
 import time
@@ -46,11 +47,12 @@ import pandas
 
 from openquake.baselib import parallel, hdf5
 from openquake.baselib.general import humansize, block_splitter
-from openquake.hazardlib import valid, source_reader
+from openquake.hazardlib import valid, source_reader, InvalidFile, get_smlt
 from openquake.hazardlib.calc.displacement import (
     calc_rates, get_lower_depth, explicit_ruptures, DEFAULT_RED_CFG,
     FLOATING_CODES, SurfaceRuptures)
 from openquake.hazardlib.calc.mean_rates import to_probs
+from openquake.hazardlib.tom import NegativeBinomialTOM, get_pnes
 from openquake.hazardlib.codes import NON_PARAMETRIC
 from openquake.hazardlib.map_array import (
     MapArray, compute_hazard_maps, rates_dt)
@@ -194,6 +196,47 @@ def set_pfd_methods(cmakers, methods):
             cmaker.defaultdict[name] = F64(0.)
 
 
+def check_apply_to_sources(pfd_lt, source_model_lt, oq):
+    """
+    Check that the applyToSources filters of the PFD logic tree name sources
+    of the source models, as the source model logic tree requires for its
+    own filters
+    """
+    filters = [src_id for bset in pfd_lt.branchsets
+               for src_id in bset.filters.get('applyToSources') or ()]
+    if not filters:
+        return
+    if oq.source_id:
+        # the source model logic tree has been reduced to the selected
+        # sources, while the filters can name the others
+        source_model_lt = get_smlt(vars(oq))
+    known = set(source_model_lt.source_data['source'])
+    for src_id in filters:
+        if src_id in known:
+            continue
+        msg = ('%s: applyToSources="%s": there is no such source in the '
+               'source models' % (pfd_lt.filename, src_id))
+        core = valid.corename(src_id)
+        if core in known:
+            msg += ('; by the colon convention "%s" is a fragment of the '
+                    'source "%s", which the logic trees refer to' % (
+                        src_id, core))
+        raise InvalidFile(msg)
+
+
+def check_independent(csm):
+    """
+    Raise an error for clusters and for mutually exclusive sources or
+    ruptures, since the calculator adds the rates as if independent
+    """
+    for grp in csm.src_groups:
+        if grp.cluster or 'mutex' in (grp.src_interdep, grp.rup_interdep):
+            raise InvalidFile(
+                'The source group %s is a cluster or contains mutually '
+                'exclusive sources or ruptures: not supported by the '
+                'displacement calculator' % grp.name)
+
+
 def _mags(mags):
     # compact magnitude list for the log, i.e. "5.05, 5.15, ... (12 values)"
     mags = sorted(mags)
@@ -247,13 +290,58 @@ def _surface_ctxs(src, cmaker, sitecol, tolerance):
     return out
 
 
-def displacement(srcs, cmaker, sitecol, pfd_lt, rlzs, monitor):
+def get_rates(ctxs, n_sites, adapters, levels, oq, r_sigma, tom):
+    """
+    :param ctxs: contexts of the ruptures of one source at the surface
+    :param levels: displacement levels of one IMT
+    :param tom: the temporal occurrence model of the source, or None
+    :returns: the rates of exceedance over the investigation time, i.e.
+        -log P(no exceedance), with shape (n_sites, len(levels))
+    """
+    def calc(ctxs):
+        return calc_rates(ctxs, n_sites, adapters, levels, oq.r_threshold_km,
+                          r_sigma, DEFAULT_RED_CFG)[0]
+    itime = oq.investigation_time
+    # the ruptures with probs_occur are not Poissonian, as in tom.get_pnes
+    rates = calc([c for c in ctxs if c.probs_occur.shape[1] == 0]) * itime
+    for ctx in ctxs:
+        if ctx.probs_occur.shape[1] == 0:
+            continue
+        # with a unit rate one gets the probabilities that one occurrence
+        # of the rupture exceeds the levels
+        unit = ctx.copy()
+        unit.occurrence_rate[:] = 1.
+        poes = calc([unit]).clip(0., 1.)
+        if isinstance(tom, NegativeBinomialTOM):
+            # probs_occur is the distribution truncated at 10 occurrences
+            pnes = tom.get_probability_no_exceedance(
+                ctx.occurrence_rate[0], poes)
+        else:
+            probs = F64(ctx.probs_occur[0])
+            if not numpy.isfinite(probs).all():
+                raise InvalidFile('Non-finite occurrence probabilities')
+            # normalizing, since they can be stored in single precision
+            pnes = get_pnes(0., probs / probs.sum(), poes.ravel(),
+                            itime).reshape(poes.shape)
+        # with the same minimum as in mean_rates.to_rates
+        rates -= numpy.log(numpy.maximum(pnes, 1E-45))
+    return rates
+
+
+def displacement(srcs, cmaker, sitecol, pfd_lt, rlzs_by_ts, bset_values,
+                 monitor):
     """
     Compute the displacement rates of a block of sources for the active
     realizations of the source group.
 
-    :param rlzs: the :class:`~openquake.hazardlib.logictree.LtRealization`
-        objects active for the group
+    :param srcs: a block of sources of the same group, built *without*
+        the uncertainties of the source model logic tree
+    :param rlzs_by_ts: a dictionary trt_smrs -> list of
+        :class:`~openquake.hazardlib.logictree.LtRealization` objects, one
+        entry per set of realizations with the same uncertainties
+    :param bset_values: the uncertainties to apply to the sources, as
+        returned by :func:`~openquake.hazardlib.source_reader.
+        prepare_bset_values`
     :returns: ``(rmap, src_rates)`` where ``rmap`` is a rates
         :class:`~openquake.hazardlib.map_array.MapArray` with ``gids`` set
         to the realization ordinals, and ``src_rates`` maps source
@@ -267,7 +355,9 @@ def displacement(srcs, cmaker, sitecol, pfd_lt, rlzs, monitor):
     imls = [cmaker.imtls[imt] for imt in imts]
     M, L1 = len(imts), cmaker.imtls.size // len(imts)
     L = M * L1
-    gids = U32([rlz.ordinal for rlz in rlzs])
+    gids = U32(sorted({rlz.ordinal for rlzs in rlzs_by_ts.values()
+                       for rlz in rlzs}))
+    col = {gid: k for k, gid in enumerate(gids)}
     rmap = MapArray(sitecol.sids, L, len(gids), rates=True).fill(0.)
     rmap.gids = gids
     src_rates = {}
@@ -275,36 +365,48 @@ def displacement(srcs, cmaker, sitecol, pfd_lt, rlzs, monitor):
         'src_id', 'grp_id', 'nctxs', 'nrupts', 'weight', 'ctimes', 'taskno')}
     task_no = getattr(monitor, 'task_no', 0)
     tolerance = oq.surface_rupture_depth_tolerance_km
-    for src in srcs:
-        t0 = time.time()
-        basename = valid.basename(src)
-        style = style_from_rake(getattr(src, 'rake', 0.0))
-        ctxs = _surface_ctxs(src, cmaker, sitecol, tolerance)
-        if ctxs:
-            src_rate = src_rates.setdefault(
-                basename, numpy.zeros((N, M, L1), F64))
-            for k, rlz in enumerate(rlzs):
+    # the uncertainties of the source model logic tree (MFD, geometry...)
+    # are applied here, one set of realizations at a time
+    for trt_smrs, grp in source_reader.modified_groups(srcs, bset_values):
+        for src in grp:
+            t0 = time.time()
+            ctxs = _surface_ctxs(src, cmaker, sitecol, tolerance)
+            # the faulting style of each rupture, from its own rake (the
+            # ruptures of a multi-fault source have different rakes)
+            by_style = {}
+            for ctx in ctxs:
+                by_style.setdefault(
+                    style_from_rake(ctx.rake[0]), []).append(ctx)
+            if ctxs:
+                # Match CompositeSourceModel.get_basenames, including
+                # user IDs such as a:b and multi-fault tags.
+                src_rate = src_rates.setdefault(
+                    valid.corename(valid.basename(src, ';:.'), '!'),
+                    numpy.zeros((N, M, L1), F64))
+            for rlz, (style, sctxs) in itertools.product(
+                    rlzs_by_ts[trt_smrs], by_style.items()):
                 selections = pfd_lt.selections_for(
-                    rlz.extra_rlz.lt_path, basename, style)
+                    rlz.extra_rlz.lt_path, src.source_id, style)
                 adapters, r_sigma = get_adapters(
                     selections, oq.r_sigma_km, oq.near_far_threshold_km)
                 for m, levels in enumerate(imls):
-                    rate, _principal, _distributed = calc_rates(
-                        ctxs, N, adapters, levels, oq.r_threshold_km,
-                        r_sigma, DEFAULT_RED_CFG)
                     # as in the classical calculator the _rates table
                     # holds the rates over the investigation time, so
                     # that the curves are probabilities of exceedance
                     # in that time; mean_rates_by_src stays annual
-                    rmap.array[:, m*L1:(m+1)*L1, k] += rate * itime
-                    src_rate[:, m, :] += rlz.weight[-1] * rate
-        source_data['src_id'].append(basename)
-        source_data['grp_id'].append(src.grp_id)
-        source_data['nctxs'].append(sum(len(ctx) for ctx in ctxs))
-        source_data['nrupts'].append(src.num_ruptures)
-        source_data['weight'].append(src.weight)
-        source_data['ctimes'].append(time.time() - t0)
-        source_data['taskno'].append(task_no)
+                    rate = get_rates(sctxs, N, adapters, levels, oq, r_sigma,
+                                     getattr(src, 'temporal_occurrence_model',
+                                             None))
+                    k = col[rlz.ordinal]
+                    rmap.array[:, m*L1:(m+1)*L1, k] += rate
+                    src_rate[:, m, :] += rlz.weight[-1] * rate / itime
+            source_data['src_id'].append(valid.basename(src))
+            source_data['grp_id'].append(src.grp_id)
+            source_data['nctxs'].append(sum(len(ctx) for ctx in ctxs))
+            source_data['nrupts'].append(src.num_ruptures)
+            source_data['weight'].append(src.weight)
+            source_data['ctimes'].append(time.time() - t0)
+            source_data['taskno'].append(task_no)
     return rmap, src_rates, source_data
 
 
@@ -340,6 +442,8 @@ class DisplacementCalculator(base.HazardCalculator):
         self.csm.set_msparams()
         rlzs = self.full_lt.get_realizations()
         pfd_lt = self.full_lt.extra_lt
+        check_apply_to_sources(pfd_lt, self.full_lt.source_model_lt, oq)
+        check_independent(self.csm)
         cmakers = self.csm.get_cmakers()
         # only the reference-line methods the PFD models actually declare
         set_pfd_methods(cmakers, pfd_methods(pfd_lt))
@@ -354,17 +458,28 @@ class DisplacementCalculator(base.HazardCalculator):
             '_rates', [(n, rates_dt[n]) for n in rates_dt.names], GZIP)
         self.datastore.create_dset('_rates/slice_by_idx', slice_dt)
         allargs = []
-        for grp_id, src_group in enumerate(self.csm.src_groups):
-            cmaker = cmakers[grp_id]
-            active = next(iter(cmaker.gsims.values()))
-            grp_rlzs = [rlzs[r] for r in active]
+        # cmakers holds one ContextMaker per *unique* trt_smrs: map each
+        # group through cmakers.inverse, as ContextMakerSequence.enumerate
+        # does, not by position
+        for (grp_id, cmaker), src_group in zip(
+                cmakers.enumerate(), self.csm.src_groups):
             sources = list(src_group)
             maxw = sum(s.weight for s in sources) / (
                 oq.concurrent_tasks or 1)
             for block in block_splitter(
                     sources, maxw, get_weight, sort=True):
+                # one entry per set of realizations sharing the same
+                # uncertainties, with the realizations of the set
+                rlzs_by_ts = {}
+                for src in block:
+                    for trt_smrs in src.get_ts_sets():
+                        if trt_smrs not in rlzs_by_ts:
+                            [active] = self.full_lt.get_rlzs_by_gsim(
+                                trt_smrs).values()
+                            rlzs_by_ts[trt_smrs] = [rlzs[r] for r in active]
                 allargs.append((
-                    block, cmaker, self.sitecol, pfd_lt, grp_rlzs))
+                    block, cmaker, self.sitecol, pfd_lt, rlzs_by_ts,
+                    source_reader.prepare_bset_values(self.full_lt, block)))
         logging.info('Sending {:_d} tasks'.format(len(allargs)))
         # Multifault workers read sections while the parent writes _rates.
         self.datastore.swmr_on()
@@ -408,8 +523,11 @@ class DisplacementCalculator(base.HazardCalculator):
         # and fine for the current use cases; for very large N x R it would
         # materialize the full (N, L, R) array in memory.
         getter = MapGetter([self.datastore.filename], 0, trt_rlzs, sids, R, oq)
+        # in double precision, as in the classical calculator: the float32
+        # copy in the datastore moves the knots of the quantiles
         wget = self.full_lt.gsim_lt.wget
-        wget.weights = self.datastore['weights'][:].reshape(-1, 1)
+        wget.weights = numpy.array(
+            [rlz.weight[-1:] for rlz in self.full_lt.get_realizations()])
         hstats = oq.hazard_stats()
         if store_rlzs:
             hcurves_rlzs = numpy.zeros((N, R, M, L1), F32)
