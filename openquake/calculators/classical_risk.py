@@ -41,43 +41,34 @@ def classical_risk(riskinputs, oqparam, monitor):
     _statnames, stats = zip(*oqparam._stats)
     mon = monitor('getting hazard', measuremem=False)
     for ri in riskinputs:
-        A = len(ri.asset_df)
-        L = len(crmodel.lti)
         R = ri.hazard_getter.R
-        loss_curves = numpy.zeros((R, L, A), object)
-        avg_losses = numpy.zeros((R, L, A))
-        # map the asset ordinals to the positions in the risk input, which
-        # are not the group-local indices when there are several taxonomies
-        aidx = {aid: a for a, aid in enumerate(ri.asset_df.ordinal)}
         with mon:
             haz = ri.hazard_getter.get_hazard()
         for taxo, asset_df in ri.asset_df.groupby('taxonomy'):
-            for rlz in range(R):
-                hcurve = haz[:, rlz]
-                [out] = crmodel.get_outputs(asset_df, hcurve)
-                for li, loss_type in enumerate(crmodel.loss_types):
-                    # loss_curves has shape (A, C)
-                    for i, asset in enumerate(asset_df.to_records()):
-                        aid = asset['ordinal']
-                        a = aidx[aid]
-                        loss_curves[rlz, li, a] = lc = out[loss_type][i]
-                        avg = scientific.average_loss(lc)
-                        avg_losses[rlz, li, a] = avg
-                        lcurve = (lc['loss'], lc['poe'], avg)
-                        result['loss_curves'].append((li, rlz, aid, lcurve))
-
-        # compute statistics
-        for li, loss_type in enumerate(crmodel.loss_types):
-            avg_stats = compute_stats(avg_losses[:, li], stats, weights)
-            for i, asset in enumerate(ri.asset_df.to_records()):
-                losses = loss_curves[0, li, i]['loss']
-                all_poes = numpy.array(
-                    [loss_curves[r, li, i]['poe'] for r in range(R)])
-                poes_stats = compute_stats(all_poes, stats, weights)
-                result['stat_curves'].append(
-                    (li, asset['ordinal'], losses, poes_stats, avg_stats[:, i]))
-    if R == 1:  # the realization is the same as the mean
-        del result['loss_curves']
+            # the assets with the same taxonomy have the same loss ratios and
+            # PoEs, so it is enough to consider a single asset of value 1
+            unit_df = asset_df[:1].copy()
+            unit_df[[scientific.value_col(lt)
+                     for lt in crmodel.loss_types]] = 1.
+            outs = [crmodel.get_outputs(unit_df, haz[:, rlz])[0]
+                    for rlz in range(R)]
+            for li, lt in enumerate(crmodel.loss_types):
+                curves = [out[lt][0] for out in outs]
+                ratios = curves[0]['loss']
+                poes = numpy.array([curve['poe'] for curve in curves])
+                avgs = numpy.array([[scientific.average_loss(curve)]
+                                    for curve in curves])
+                poes_stats = compute_stats(poes, stats, weights)
+                avg_stats = compute_stats(avgs, stats, weights)[:, 0]
+                values = asset_df[scientific.value_col(lt)]
+                for aid, value in zip(asset_df.ordinal, values):
+                    losses = ratios * value
+                    result['stat_curves'].append(
+                        (li, aid, losses, poes_stats, avg_stats * value))
+                    if R > 1:  # else the realization is the same as the mean
+                        result['loss_curves'].extend(
+                            (li, rlz, aid, (losses, poes[rlz], avg * value))
+                            for rlz, [avg] in enumerate(avgs))
     return result
 
 

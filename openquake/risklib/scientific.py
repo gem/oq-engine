@@ -1096,6 +1096,19 @@ def classical(vulnerability_function, hazard_imls, hazard_poes, loss_ratios,
 
 
 # used in classical_risk only
+def value_col(loss_type):
+    """
+    :returns: the name of the column with the values of the assets
+
+    >>> value_col('structural'), value_col('occupants')
+    ('value-structural', 'occupants_avg')
+    """
+    if loss_type == 'occupants':
+        return 'occupants_avg'
+    return 'value-' + loss_type
+
+
+# used in classical_risk only
 def conditional_loss_ratio(loss_ratios, poes, probability):
     """
     Return the loss ratio corresponding to the given PoE (Probability

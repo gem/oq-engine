@@ -376,10 +376,7 @@ class RiskModel(object):
         lratios = self.loss_ratios[loss_type]
         imls = self.hazard_imtls[vf.imt]
         poes = hazard_curve[self.hazard_imtls(vf.imt)]
-        if loss_type == 'occupants':
-            values = assets['occupants_avg'].to_numpy()
-        else:
-            values = assets['value-' + loss_type].to_numpy()
+        values = assets[scientific.value_col(loss_type)].to_numpy()
         rtime = self.risk_investigation_time or self.investigation_time
         curve = scientific.classical(
             vf, imls, poes, lratios, self.investigation_time, rtime)
