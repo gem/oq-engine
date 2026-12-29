@@ -1,4 +1,6 @@
   [Michele Simionato]
+  * Made the postprocessing of event based risk calculations with many
+    aggregation tags several times faster
   * Optimized KothaEtAl2020regional (up to 60% faster), Stafford2022 (from 25%
     to 45% faster), AbrahamsonEtAl2014 (from 30% to 40% faster),
     CampbellBozorgnia2014 (around 10% faster) and AristeidouEtAl2024 (only

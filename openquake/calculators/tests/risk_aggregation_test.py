@@ -28,7 +28,7 @@ def test_no_damage_per_loss_type():
     df = pandas.DataFrame(dict(agg_id=[0, 0], rlz_id=[0, 0], loss_id=[3, 0],
                                event_id=[0, 0], dmg_1=[10., 4.]))
     result, _, _, _ = compute_aggrisk(
-        dstore, oq, df, numpy.array([2]), [0])
+        dstore, oq, df, numpy.array([2]))
     result = result.set_index('loss_id')
     numpy.testing.assert_allclose(result.loc[[3, 0], 'dmg_0'], [5., 8.])
     numpy.testing.assert_allclose(result.dmg_0 + result.dmg_1, 10.)
@@ -111,7 +111,7 @@ def test_scenario_quantiles_missing_realization(missing_rlz):
     df = pandas.DataFrame(rows, columns=[
         'agg_id', 'rlz_id', 'loss_id', 'event_id', 'loss'])
     _, quantiles, _, _ = compute_aggrisk(
-        {'weights': weights}, oq, df, num_events, [0, 1])
+        {'weights': weights}, oq, df, num_events)
     for tag in (0, 1):
         losses = numpy.zeros(len(rlzs))
         part = df[df.agg_id == tag]
