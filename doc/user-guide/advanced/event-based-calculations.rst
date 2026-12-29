@@ -210,5 +210,3 @@ The relative difference between the classical and event based curves is computed
 between each point of the curves for each curve, and by taking the maximum, at least for probabilities of exceedence 
 larger than 1% (for low values of the probability the convergency may be bad). For the details I suggest you to look at 
 the code.
-
-***************************************************
