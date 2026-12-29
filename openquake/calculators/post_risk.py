@@ -293,7 +293,7 @@ def get_loss_id(ext_loss_types):
 
 
 # launch Starmap building the aggcurves and store them
-def store_aggcurves(oq, agg_ids, rbe_df, builder, loss_cols,
+def store_aggcurves(oq, rbe_df, builder, loss_cols,
                     events, num_events, dstore):
     aggtypes = oq.aggregate_loss_curves_types
     logging.info('Building aggcurves')
@@ -305,8 +305,8 @@ def store_aggcurves(oq, agg_ids, rbe_df, builder, loss_cols,
     except ValueError:  # missing in case of GMFs from CSV
         year = ()
     items = []
-    for agg_id in agg_ids:
-        gb = rbe_df[rbe_df.agg_id == agg_id].groupby(['rlz_id', 'loss_id'])
+    for agg_id, agg_df in rbe_df.groupby('agg_id', sort=False):
+        gb = agg_df.groupby(['rlz_id', 'loss_id'])
         for (rlz_id, loss_id), df in gb:
             data = {col: df[col].to_numpy() for col in loss_cols}
             if len(year):
@@ -358,10 +358,12 @@ def compute_quantiles(oq, quantiles, rbe_df, num_events, weights):
         for q, qvalue in zip(oq.quantiles, qs):
             qstring = ('%.2f' % q).replace('0.', 'q')  # ie. 'q05' or 'q95'
             out[qstring].append(qvalue)
+    if out:
+        out['agg_id'] = U32(out['agg_id'])
     return pandas.DataFrame(out)
 
 
-def compute_aggrisk(dstore, oq, rbe_df, num_events, agg_ids):
+def compute_aggrisk(dstore, oq, rbe_df, num_events):
     """
     Compute the aggrisk DataFrame with columns agg_id, rlz_id, loss_id, loss
     """
@@ -382,8 +384,8 @@ def compute_aggrisk(dstore, oq, rbe_df, num_events, agg_ids):
         aggnumber = dstore['agg_values']['number']
     acc = general.AccumDict(accum=[])
     quantiles = general.AccumDict(accum=([], []))
-    for agg_id in agg_ids:
-        gb = rbe_df[rbe_df.agg_id == agg_id].groupby(['rlz_id', 'loss_id'])
+    for agg_id, agg_df in rbe_df.groupby('agg_id', sort=False):
+        gb = agg_df.groupby(['rlz_id', 'loss_id'])
         for (rlz_id, loss_id), df in gb:
             ne = num_events[rlz_id]
             acc['agg_id'].append(agg_id)
@@ -449,7 +451,7 @@ def build_store_agg(dstore, oq, rbe_df, num_events):
     logging.info("Performing %d aggregations", len(agg_ids))
 
     aggrisk, aggrisk_quantiles, columns, builder = compute_aggrisk(
-        dstore, oq, rbe_df, num_events, agg_ids)
+        dstore, oq, rbe_df, num_events)
     dstore.create_df(
         'aggrisk', aggrisk, limit_states=' '.join(oq.limit_states))
     if len(aggrisk_quantiles):
@@ -470,7 +472,7 @@ def build_store_agg(dstore, oq, rbe_df, num_events):
                 dstore.create_df('loss_by_rupture', rbr_df.reset_index())
                 dstore.create_df('loss_by_event', lbe_df)
     if oq.investigation_time and loss_cols:
-        store_aggcurves(oq, agg_ids, rbe_df, builder, loss_cols, events,
+        store_aggcurves(oq, rbe_df, builder, loss_cols, events,
                         num_events, dstore)
     return aggrisk
 
