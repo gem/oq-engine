@@ -47,7 +47,7 @@ Steps of the Calculation
 
 .. math::
 
-   B=(AAL_{retrofitted}-AAL_{original})\times\frac{1-e^{rt}}{r}
+   B=(AAL_{original}-AAL_{retrofitted})\times\frac{1-e^{-rt}}{r}
 
 where :math:`r` represents the discount rate, which serves the purposes of
 considering the variation of the economic value of the *assets* during

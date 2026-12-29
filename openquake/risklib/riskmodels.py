@@ -393,7 +393,8 @@ class RiskModel(object):
         :param assets: a list of N assets of the same taxonomy
         :param hazard: a dictionary col -> hazard curve
         :param _eps: dummy parameter, unused
-        :returns: a list of triples (eal_orig, eal_retro, bcr_result)
+        :returns: an array of shape (N, 3) with columns
+                  (eal_orig, eal_retro, bcr_result)
         """
         if loss_type != 'structural':
             raise NotImplementedError(
@@ -426,7 +427,9 @@ class RiskModel(object):
                 self.interest_rate, self.asset_life_expectancy,
                 asset['value-' + loss_type], asset['retrofitted'])
             for i, asset in enumerate(assets.to_records())]
-        return list(zip(eal_original, eal_retrofitted, bcr_results))
+        # NB: returning an array is needed to average on the risk models
+        return numpy.column_stack(
+            [eal_original, eal_retrofitted, bcr_results])
 
     def classical_damage(
             self, peril, loss_type, assets, hazard_curve, rng=None):
