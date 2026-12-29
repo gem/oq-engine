@@ -828,7 +828,7 @@ class CirculantConditioningSampler:
             model, station.latent_imts, layout.grid_shape,
             layout.spacing, ResidualComponent.WITHIN_EVENT,
             inp.correlation_context, memory_budget=memory_budget,
-            min_embedding=448 if internal else 0)
+            min_embedding=layout.min_embedding if internal else 0)
 
         latent_index = {
             imt: index for index, imt in enumerate(station.latent_imts)}
