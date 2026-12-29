@@ -222,22 +222,6 @@ def get_risk_functions(oqparam):
 loss_poe_dt = numpy.dtype([('loss', F64), ('poe', F64)])
 
 
-def rescale(curves, values):
-    """
-    Multiply the losses in each curve of kind (losses, poes) by the
-    corresponding value.
-
-    :param curves: an array of shape (A, 2, C)
-    :param values: an array of shape (A,)
-    """
-    A, _, C = curves.shape
-    assert A == len(values), (A, len(values))
-    array = numpy.zeros((A, C), loss_poe_dt)
-    array['loss'] = curves[:, 0] * values[:, None]
-    array['poe'] = curves[:, 1]
-    return array
-
-
 class PerilDict(dict):
     """
     >>> pd = PerilDict({('groundshaking', 'structural'): .23})
@@ -371,17 +355,18 @@ class RiskModel(object):
         :returns:
             a composite array (loss, poe) of shape (A, C)
         """
-        n = len(assets)
         vf = self.risk_functions[peril][loss_type]
         lratios = self.loss_ratios[loss_type]
         imls = self.hazard_imtls[vf.imt]
         poes = hazard_curve[self.hazard_imtls(vf.imt)]
         values = assets[scientific.value_col(loss_type)].to_numpy()
         rtime = self.risk_investigation_time or self.investigation_time
-        curve = scientific.classical(
+        ratios, poes = scientific.classical(
             vf, imls, poes, lratios, self.investigation_time, rtime)
-        lrcurves = numpy.broadcast_to(curve, (n,) + curve.shape)
-        return rescale(lrcurves, values)
+        array = numpy.zeros((len(values), len(ratios)), loss_poe_dt)
+        array['loss'] = values[:, None] * ratios
+        array['poe'] = poes
+        return array
 
     def classical_bcr(self, peril, loss_type, assets, hazard, rng=None):
         """
