@@ -1063,13 +1063,10 @@ def classical(vulnerability_function, hazard_imls, hazard_poes, loss_ratios,
     assert len(hazard_imls) == len(hazard_poes), (
         len(hazard_imls), len(hazard_poes))
     vf = vulnerability_function
-    imls = vf.mean_imls()
     lrem = vf.loss_ratio_exceedance_matrix(loss_ratios)
 
     # saturate imls to hazard imls
-    min_val, max_val = hazard_imls[0], hazard_imls[-1]
-    imls[imls < min_val] = min_val
-    imls[imls > max_val] = max_val
+    imls = numpy.clip(vf.mean_imls(), hazard_imls[0], hazard_imls[-1])
 
     # interpolate the hazard curve
     poes = numpy.interp(imls, hazard_imls, hazard_poes)
@@ -1084,11 +1081,7 @@ def classical(vulnerability_function, hazard_imls, hazard_poes, loss_ratios,
 
     # compute the annual frequency of exceedance of the loss ratios
     # lrem = loss ratio exceedance matrix
-    lr_afoes = numpy.empty(lrem.shape)
-    for idx, afoo in enumerate(afoos):
-        lr_afoes[:, idx] = lrem[:, idx] * afoo  # column * afoo
-    lr_poes = probability_of_exceedance(
-        lr_afoes.sum(axis=1), risk_investigation_time)
+    lr_poes = probability_of_exceedance(lrem @ afoos, risk_investigation_time)
     return numpy.array([loss_ratios, lr_poes])
 
 
