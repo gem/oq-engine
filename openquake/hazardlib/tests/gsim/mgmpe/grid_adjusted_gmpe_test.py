@@ -370,7 +370,7 @@ class PathRayOriginTest(_GridAdjustedBase):
         for extra, expected in [
                 ({'depth': np.array([5.0, 7.0])}, [5.0, 7.0]),
                 ({}, [0.0, 0.0])]:
-            with self.subTest(extra=extra):
+            with self.subTest(has_depth='depth' in extra):
                 _, _, _, site_depths = mod._path_ray_coords(
                     grid_data, SimpleNamespace(**base, **extra))
                 aae(site_depths, expected)
