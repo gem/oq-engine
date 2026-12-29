@@ -20,6 +20,7 @@ import os
 import shutil
 import tempfile
 import zipfile
+import zlib
 import unittest.mock as mock
 from types import SimpleNamespace
 import unittest
@@ -215,6 +216,41 @@ truncation_level = 3.0
 maximum_distance = 200.0
 number_of_logic_tree_samples = 0
 '''
+
+
+class ChecksumTestCase(unittest.TestCase):
+    def test_checksum(self):
+        chunk = 64 * 1024
+        with tempfile.TemporaryDirectory() as tmp:
+            for size in (0, 1, chunk - 1, chunk, chunk + 1, 2 * chunk):
+                data = b'\x00' + b'\xa5' * (size - 1) if size else b''
+                fname = os.path.join(tmp, 'input.bin')
+                with open(fname, 'wb') as f:
+                    f.write(data)
+                for seed in (0, 1):
+                    with self.subTest(size=size, seed=seed):
+                        self.assertEqual(readinput._checksum([fname], seed),
+                                         zlib.adler32(data, seed))
+
+    def test_checksum_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            first = os.path.join(tmp, 'first.xml')
+            second = os.path.join(tmp, 'second.xml')
+            zipped = os.path.join(tmp, 'second.zip')
+            empty = os.path.join(tmp, 'empty.xml')
+            for fname, data in ((first, b'abc'), (zipped, b'zip bytes'),
+                                (empty, b'')):
+                with open(fname, 'wb') as f:
+                    f.write(data)
+            files = [first, '<in-memory>', empty, second, first]
+            self.assertEqual(readinput._checksum(files),
+                             zlib.adler32(b'abczip bytesabc', 0))
+            with open(second, 'wb') as f:
+                f.write(b'xml bytes')
+            self.assertEqual(readinput._checksum(files),
+                             zlib.adler32(b'abcxml bytesabc', 0))
+            with self.assertRaisesRegex(OSError, 'No such file:'):
+                readinput._checksum([os.path.join(tmp, 'missing.xml')])
 
 
 class ParseConfigTestCase(unittest.TestCase):
