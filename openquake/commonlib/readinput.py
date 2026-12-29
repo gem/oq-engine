@@ -2144,12 +2144,10 @@ def _checksum(fnames, checksum=0):
             zpath = os.path.splitext(fname)[0] + '.zip'
             if not os.path.exists(zpath):
                 raise OSError('No such file: %s or %s' % (fname, zpath))
-            with open(zpath, 'rb') as f:
-                data = f.read()
-        else:
-            with open(fname, 'rb') as f:
-                data = f.read()
-        checksum = zlib.adler32(data, checksum)
+            fname = zpath
+        with open(fname, 'rb') as f:
+            while data := f.read(64 * 1024):
+                checksum = zlib.adler32(data, checksum)
     return checksum
 
 

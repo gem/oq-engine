@@ -46,6 +46,8 @@ from openquake.hazardlib import valid
 from openquake.hazardlib.shakemap.validate import (
     IMPACT_APPROACHES, IMPACT_IMTS, impact_validate)
 from openquake.calculators.postproc.plots import plot_shakemap, plot_rupture
+from openquake.calculators.postrisk.impact_report_status import (
+    read_report_status, complete_reports)
 from openquake.server.internal_api import (
     ApiError, _pairs, _split, _uri_builder, json_response)
 from openquake.server.papers import base as papers
@@ -419,8 +421,8 @@ def get_impact_resource_data(dstore):
         'exposure_by_lse': {
             peril: f'exposure_by_{peril}_lse' in dstore
             for peril in ('liquefaction', 'landslide')},
-        'country_reports': (list(dstore['impact'])
-                            if 'impact' in dstore else []),
+        'country_reports': complete_reports(dstore),
+        'country_report_status': read_report_status(dstore),
     }
 
 
@@ -562,7 +564,13 @@ def calc_abort(calc_id):
 def calc_remove(calc_id, username):
     """Remove a calculation on behalf of its owner."""
     job = logs.dbcmd('get_job', calc_id)
-    if job is not None and job.status in ('submitted', 'executing'):
+    if job is None:
+        raise ApiError(404, content={'error': 'Job %d not found' % calc_id})
+    if job.user_name != username:
+        # the owner is not named, since the user may not see the job
+        raise ApiError(403, content={
+            'error': 'Job %d can be removed only by its owner' % calc_id})
+    if job.status in ('submitted', 'executing'):
         # a running job would keep writing its files, and once removed from
         # the list it could not be aborted from the WebUI anymore
         return {'error': 'Job %s is running: abort it before removing it'

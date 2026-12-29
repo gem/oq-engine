@@ -118,9 +118,13 @@ class ClassicalRiskCalculator(base.RiskCalculator):
         curve_res = {cp.loss_type: cp.curve_resolution
                      for cp in self.crmodel.curve_params
                      if cp.user_provided}
+        ltypes = self.crmodel.loss_types
+        # Reserve extra points only for curves that actually used a union.
+        for li, _a, losses, _poes, _avg in result['stat_curves']:
+            lt = ltypes[li]
+            curve_res[lt] = max(curve_res[lt], len(losses))
         self.loss_curve_dt = scientific.build_loss_curve_dt(
             curve_res, insurance_losses=False)
-        ltypes = self.crmodel.loss_types
 
         # loss curves stats are generated always
         stats = list(self.oqparam.hazard_stats())

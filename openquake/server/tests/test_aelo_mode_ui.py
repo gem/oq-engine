@@ -17,6 +17,7 @@
 # along with OpenQuake. If not, see <http://www.gnu.org/licenses/>.
 
 # NB: run these tests with OQ_APPLICATION_MODE=AELO,
+import re
 from urllib.parse import urljoin
 
 import pytest
@@ -38,9 +39,225 @@ def aelo_form(authenticated_page):
     return authenticated_page
 
 
+@pytest.fixture
+def pending_site_classes(authenticated_page):
+    page = authenticated_page
+    errors = []
+    pending = []
+    page.on('pageerror', lambda error: errors.append(str(error)))
+    page.route('**/v1/aelo_site_classes',
+               lambda route: pending.append(route))
+    # Firefox delays load until the intercepted request is released.
+    with page.expect_request('**/v1/aelo_site_classes'):
+        page.reload(wait_until='domcontentloaded')
+    # Observe the real submit event after the application's handler runs.
+    page.evaluate('''() => {
+        window.aeloSubmitPrevented = [];
+        document.querySelector('#aelo_run_form').addEventListener(
+            'submit', event => {
+                window.aeloSubmitPrevented.push(event.defaultPrevented);
+            });
+    }''')
+    return page, pending, errors
+
+
 @pytest.mark.parametrize('user', [2], indirect=True)
 @pytest.mark.parametrize('application_mode', ['AELO'], indirect=True)
 class TestAeloFormErrors:
+    @pytest.mark.parametrize('asce_version', ['ASCE7-22', 'ASCE7-16'])
+    def test_site_classes_loading(self, pending_site_classes, asce_version):
+        page, pending, errors = pending_site_classes
+        form = AeloPage(page)
+        form.set_location(45, 9)
+        form.set_site_name('Pavia')
+        page.locator('#asce_version').select_option(asce_version)
+        assert len(pending) == 1
+        assert errors == []
+        site_class = page.locator('#site_class')
+        expect(site_class).to_be_disabled()
+        expect(site_class.locator('option')).to_have_text(
+            ['-- Loading site classes... --'])
+        expect(page.locator('#vs30')).to_be_disabled()
+        submissions = []
+
+        def respond_to_submission(route):
+            submissions.append(route.request)
+            route.fulfill(status=400, json={'error_msg': 'Try again'})
+
+        page.route('**/v1/calc/aelo_run', respond_to_submission)
+        expect(page.locator('#submit_aelo_calc')).to_be_enabled()
+        page.locator('#submit_aelo_calc').click()
+        assert errors == []
+        assert page.evaluate('window.aeloSubmitPrevented') == [True]
+        assert submissions == []
+        status = page.locator('#aelo_site_classes_status')
+        expect(status).to_have_text(
+            'Site classes are still loading. Please wait.')
+        expect(page.locator('.submit_aelo_calc_waiting')).to_be_hidden()
+        expect(page.locator('#submit_aelo_calc')).to_be_enabled()
+        route = pending.pop()
+        response = route.fetch()
+        classes = response.json()[asce_version]
+        route.fulfill(response=response)
+        expect(status).to_be_empty()
+        expect(site_class).to_be_enabled()
+        expect(site_class).to_have_value('BC')
+        expected = (['BC'] if asce_version == 'ASCE7-16' else list(classes))
+        expect(site_class.locator('option')).to_have_text(
+            [classes[key]['display_name'] for key in expected])
+        expect(page.locator('#vs30')).to_have_value(str(classes['BC']['vs30']))
+        with page.expect_request('**/v1/calc/aelo_run'):
+            page.locator('#submit_aelo_calc').click()
+        expect(page.locator('#errorDialog')).to_be_visible()
+        assert len(submissions) == 1
+        assert page.evaluate('window.aeloSubmitPrevented') == [True, True]
+        assert errors == []
+
+    def test_site_classes_load_failure(self, pending_site_classes):
+        page, pending, errors = pending_site_classes
+        submissions = []
+        page.route('**/v1/calc/aelo_run',
+                   lambda route: submissions.append(route))
+        pending.pop().fulfill(status=503, body='Service unavailable')
+        status = page.locator('#aelo_site_classes_status')
+        message = ('Unable to load site classes. '
+                   'Reload the page to try again.')
+        expect(status).to_have_text(message)
+        form = AeloPage(page)
+        form.set_location(45, 9)
+        form.set_site_name('Pavia')
+        for version in ('ASCE7-22', 'ASCE7-16'):
+            form.select_asce_version(version)
+            expect(page.locator('#site_class')).to_be_disabled()
+            expect(page.locator('#site_class option')).to_have_text(
+                ['-- Site classes unavailable --'])
+            expect(page.locator('#vs30')).to_be_disabled()
+            expect(page.locator('#submit_aelo_calc')).to_be_enabled()
+            page.locator('#submit_aelo_calc').click()
+            expect(status).to_have_text(message)
+            expect(page.locator('.submit_aelo_calc_waiting')).to_be_hidden()
+            expect(page.locator('#submit_aelo_calc')).to_be_enabled()
+        assert page.evaluate('window.aeloSubmitPrevented') == [True, True]
+        assert submissions == []
+        assert errors == []
+
+    def test_submit_empty_form(self, authenticated_page):
+        page = authenticated_page
+        button = page.locator('#submit_aelo_calc')
+        expect(button).to_be_enabled()
+        page.wait_for_function('!$.isEmptyObject(window.AELO.site_classes)')
+        with page.expect_response('**/v1/calc/aelo_run') as response_info:
+            button.click()
+        response = response_info.value
+        assert response.status == 400
+        data = response.json()
+        assert {'lon', 'lat', 'site_name', 'asce_version'}.issubset(
+            data['invalid_inputs'])
+        dialog = page.locator('#errorDialog')
+        expect(dialog).to_be_visible()
+        expect(dialog.locator('.modal-body-pre')).to_have_text(
+            data['error_msg'])
+        expect(page.locator('.submit_aelo_calc_waiting')).to_be_hidden()
+        expect(button).to_be_enabled()
+        dialog.get_by_role('button', name='Close').click()
+        expect(page.locator('#lon')).to_be_focused()
+        with page.expect_response('**/v1/calc/aelo_run') as response_info:
+            page.locator('#lon').press('Enter')
+        assert response_info.value.status == 400
+        expect(dialog).to_be_visible()
+
+    def test_vs30_highlight_after_selecting_asce(self, authenticated_page):
+        page = authenticated_page
+        vs30 = page.locator('#vs30')
+        normal_background = vs30.evaluate(
+            'input => getComputedStyle(input).backgroundColor')
+        page.wait_for_function('!$.isEmptyObject(window.AELO.site_classes)')
+        with page.expect_response('**/v1/calc/aelo_run') as response_info:
+            page.locator('#submit_aelo_calc').click()
+        assert response_info.value.status == 400
+        assert 'vs30' in response_info.value.json()['invalid_inputs']
+        dialog = page.locator('#errorDialog')
+        expect(dialog).to_be_visible()
+        expect(vs30).to_have_css('background-color', 'rgb(242, 222, 222)')
+        dialog.get_by_role('button', name='Close').click()
+        page.locator('#asce_version').select_option('ASCE7-22')
+        expect(page.locator('#site_class')).to_have_value('BC')
+        expect(vs30).to_be_disabled()
+        expect(vs30).to_have_value('760')
+        expect(vs30).to_have_css('background-color', normal_background)
+
+    def test_submit_missing_inputs(self, aelo_form):
+        page = aelo_form
+        button = page.locator('#submit_aelo_calc')
+        spinner = page.locator('.submit_aelo_calc_waiting')
+        submissions = []
+
+        def respond_to_submission(route):
+            submissions.append(route.request)
+            route.fulfill(status=400, json={'error_msg': 'Try again'})
+
+        page.locator('#site_class').select_option('custom')
+        page.locator('#vs30').fill('760')
+        values = {'lat': ('45', 'Latitude'), 'lon': ('9', 'Longitude'),
+                  'site_name': ('Pavia', 'Site name'),
+                  'vs30': ('760', 'Vs30 (m/s)')}
+        dialog = page.locator('#errorDialog')
+        for field, (value, label) in values.items():
+            # Follow the backend's existing rules; site names aren't trimmed.
+            for missing in (('',) if field == 'site_name' else ('', ' ')):
+                page.locator(f'#{field}').fill(missing)
+                expect(button).to_be_enabled()
+                with page.expect_response(
+                        '**/v1/calc/aelo_run') as response_info:
+                    button.click()
+                response = response_info.value
+                assert response.status == 400
+                data = response.json()
+                assert data['invalid_inputs'] == [field]
+                assert label.split(' (')[0] in data['error_msg']
+                expect(dialog).to_be_visible()
+                expect(dialog.locator('.modal-body-pre')).to_have_text(
+                    data['error_msg'])
+                expect(spinner).to_be_hidden()
+                expect(button).to_be_enabled()
+                dialog.get_by_role('button', name='Close').click()
+                expect(page.locator(f'#{field}')).to_be_focused()
+                page.locator(f'#{field}').fill(value)
+        # The default class supplies Vs30 despite its disabled, empty input.
+        page.route('**/v1/calc/aelo_run', respond_to_submission)
+        page.locator('#site_class').select_option('default')
+        expect(page.locator('#vs30')).to_have_value('')
+        expect(page.locator('#vs30')).to_be_disabled()
+        button.click()
+        expect(dialog.locator('.modal-body-pre')).to_have_text('Try again')
+        assert len(submissions) == 1
+
+    def test_submit_state_during_request(self, aelo_form):
+        page = aelo_form
+        dialog = page.locator('#errorDialog')
+        pending = []
+        page.route('**/v1/calc/aelo_run',
+                   lambda route: pending.append(route))
+        button = page.locator('#submit_aelo_calc')
+        with page.expect_request('**/v1/calc/aelo_run'):
+            button.click()
+        expect(page.locator('.submit_aelo_calc_waiting')).to_be_visible()
+        page.locator('#site_name').fill('Edited site')
+        expect(button).to_be_disabled()
+        page.locator('#site_name').fill('')
+        expect(button).to_be_disabled()
+        # Even a programmatic submit cannot start a second request.
+        page.locator('#aelo_run_form').evaluate('form => form.requestSubmit()')
+        expect(dialog).to_be_hidden()
+        assert len(pending) == 1
+        pending.pop().fulfill(status=400, json={'error_msg': 'Try again'})
+        expect(dialog).to_be_visible()
+        expect(page.locator('.submit_aelo_calc_waiting')).to_be_hidden()
+        expect(button).to_be_enabled()
+        dialog.get_by_role('button', name='Close').click()
+        page.locator('#site_name').fill('Pavia')
+        expect(button).to_be_enabled()
+
     def test_spinner_on_second_submission(self, aelo_form):
         pending = []
         page = aelo_form
@@ -120,9 +337,26 @@ class TestAeloFormErrors:
         expect(page.locator('#lat')).to_have_css(
             'background-color', 'rgb(255, 255, 255)')
 
-    def test_no_tag_controls(self, aelo_form):
-        expect(aelo_form.locator('#tag-filters')).to_have_count(0)
-        expect(aelo_form.locator('.manage-tags')).to_have_count(0)
+    @pytest.mark.parametrize('tags', [[], ['Legacy tag']])
+    def test_no_tag_controls(self, authenticated_page, tags):
+        page = authenticated_page
+        job = dict(id=42, owner='test_user', calculation_mode='classical',
+                   status='complete', is_running=False, relevant=True,
+                   description='AELO test calculation', tags=tags)
+        page.route(re.compile(r'/v1/calc/list\?'),
+                   lambda route: route.fulfill(json=[job]))
+        page.route(re.compile(r'/v1/calc/list/count\?'),
+                   lambda route: route.fulfill(json=1))
+        page.reload()
+        row = AeloPage(page).get_job_row(42)
+        expect(row).to_be_visible()
+        expect(page.locator('#tag-filters')).to_have_count(0)
+        expect(page.locator('.manage-tags')).to_have_count(0)
+        expect(page.locator('#calculation_table th')).to_have_text([
+            'ID', 'User', 'Calculation', 'Description', 'Start time',
+            'Status', 'Action'])
+        expect(row.locator('td')).to_have_count(7)
+        expect(page.locator('.tag-column-table')).to_have_count(0)
 
     def test_no_tag_refresh_without_selector(self, aelo_form):
         # Check the request synchronously, including repeated refreshes.

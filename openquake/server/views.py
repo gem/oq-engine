@@ -61,12 +61,15 @@ from openquake.calculators import base, views
 from openquake.calculators.export import (
     export, AGGRISK_FIELD_DESCRIPTION, AGGRISK_FIELD_EXPLANATION,
     EXPOSED_VALUE_EXPLANATION, REPORTED_VALUE_EXPLANATION,
-    EXPOSURE_FIELD_DESCRIPTION)
+    DAMAGE_STATE_EXPLANATION, EXPOSURE_FIELD_DESCRIPTION)
 from openquake.calculators.export.risk import export_job_archive
 from openquake.calculators.extract import extract as _extract
 from openquake.risklib.scientific import TIME_EVENTS, TIME_LOSSES
 from openquake.calculators.postproc.compute_rtgm import notification_dtype
 from openquake.calculators.postproc.plots import plot_shakemap, plot_rupture
+from openquake.calculators.postrisk.impact_report_status import (
+    SKIPPED, FAILED, read_report_status, relevant_report_status,
+    format_report_status, complete_reports)
 from openquake.engine import __version__ as oqversion
 from openquake.engine import engine
 from openquake.engine.aelo import (
@@ -641,14 +644,17 @@ def calc_abort(request, calc_id):
     """Abort a running calculation after checking its ownership."""
     job = logs.dbcmd('get_job', calc_id)
     if job is None:
-        return JsonResponse({'error': 'Unknown job %s' % calc_id})
-    if job.status not in ('submitted', 'executing'):
-        return JsonResponse({'error': 'Job %s is not running' % job.id})
+        return JsonResponse({'error': 'Unknown job %s' % calc_id},
+                            status=404)
+    # the permission is checked first, so that the status of the jobs of
+    # other users is not disclosed
     if (job.user_name not in utils.get_valid_users(request) and
             not utils.is_superuser(request)):
         message = {'error': ('User %s has no permission to abort job %s' %
                              (request.user, job.id))}
         return JsonResponse(message, status=403)
+    if job.status not in ('submitted', 'executing'):
+        return JsonResponse({'error': 'Job %s is not running' % job.id})
     return internal_api.run(services.calc_abort, int(calc_id))
 
 
@@ -1188,9 +1194,10 @@ def impact_run_with_shakemap(request):
 
 
 def extract_report_from_datastore(dstore, iso3, file_format, page=1):
-    impact_group = dstore['impact']
-    if iso3 not in impact_group:
+    # only the reports listed in the impact resources can be downloaded
+    if iso3 not in complete_reports(dstore):
         raise ValueError(f"ISO3 '{iso3}' not found")
+    impact_group = dstore['impact']
     # the PNG of the first page is stored as report_png, the following
     # ones as report_png_2, report_png_3, ...
     name = f'report_{file_format}' + ('' if page == 1 else f'_{page}')
@@ -1224,6 +1231,10 @@ def build_impact_resources(request, calc_id, dstore):
         'exposure_by_mmi': None,
         'exposure_by_lse': {},
         'country_reports': {},
+        # outcome of the report generation for each country, explaining
+        # why a report is missing; None if the reports were not requested
+        # or were made by an older engine
+        'country_report_status': available['country_report_status'],
     }
     if available['assets']:
         outputs['assets'] = dict(png=_impact_output_url(
@@ -1546,6 +1557,16 @@ def calc_result(request, result_id):
         services.calc_result, int(result_id), export_type)
 
 
+SECONDARY_PERILS = ('liquefaction', 'landslide')
+
+
+def _bad_secondary_peril():
+    # the answer when the secondary_peril parameter of exposure_by_lse is
+    # missing or invalid
+    return HttpResponseBadRequest(
+        'Please specify secondary_peril: "landslide" or "liquefaction"')
+
+
 def _output_error(exc, job, what):
     # the answer when reading the output `what` of a job fails: 404 if the
     # job has no such output (a missing dataset, or no datastore at all),
@@ -1623,9 +1644,8 @@ def exposure_by_lse(request, calc_id):
         a JSON object as documented in rest-api.rst
     """
     secondary_peril = request.GET.get('secondary_peril')
-    if secondary_peril not in ('liquefaction', 'landslide'):
-        return HttpResponseBadRequest(
-            'Please specify secondary_peril: "landslide" or "liquefaction"')
+    if secondary_peril not in SECONDARY_PERILS:
+        return _bad_secondary_peril()
     try:
         # accepts 0/1 and false/true, as documented in rest-api.rst
         discard_empty = valid.boolean(request.GET.get('discard_empty', '1'))
@@ -1640,6 +1660,10 @@ def exposure_by_lse(request, calc_id):
                 f'&discard_empty={discard_empty}')
     except Exception as exc:
         return _output_error(exc, job, 'exposure_by_lse')
+    # the extractor encodes the strings as bytes, which are not JSON
+    for col in df.columns:
+        if df[col].dtype.kind == 'S':
+            df[col] = hdf5.decode_array(df[col])
     column_description = {
         col: description
         for col, description in EXPOSURE_FIELD_DESCRIPTION.items()
@@ -2059,10 +2083,22 @@ def determine_precision(weights):
 
 
 def get_impact_warnings(ds):
-    warnings = None
-    if 'warnings' in ds:
-        warnings = '\n'.join(s.decode('utf8') for s in ds['warnings'])
-    return warnings
+    warnings = []
+    if 'warnings' in ds:  # report failures stored by older engines
+        warnings.extend(s.decode('utf8') for s in ds['warnings'])
+    warnings.extend(format_report_status(read_report_status(ds), FAILED))
+    return '\n'.join(warnings) or None
+
+
+def get_impact_report_notes(ds):
+    """
+    :returns: the lines explaining why no country impact report was
+        generated, apart from the failures (which are warnings)
+    """
+    if not ds['oqparam'].make_impact_reports:
+        return ['Country impact reports were not requested']
+    statuses = relevant_report_status(read_report_status(ds))
+    return format_report_status(statuses, SKIPPED)
 
 
 def format_oqparam(oqparam, model_used=None):
@@ -2187,6 +2223,7 @@ def web_engine_get_outputs_impact(request, calc_id):
                 else None)
         impact_resources = build_impact_resources(request, calc_id, ds)
         warnings = get_impact_warnings(ds)
+        report_notes = get_impact_report_notes(ds)
     size_mb = '?' if job.size_mb is None else '%.2f' % job.size_mb
     if local_timestamp_str is not None:
         local_timestamp = datetime.strptime(
@@ -2203,7 +2240,8 @@ def web_engine_get_outputs_impact(request, calc_id):
                        size_mb=size_mb, losses=losses,
                        losses_header=losses_header,
                        weights_precision=weights_precision,
-                       warnings=warnings, impact_resources=impact_resources,
+                       warnings=warnings, report_notes=report_notes,
+                       impact_resources=impact_resources,
                        usgs_id=usgs_id, input_params=input_params)
                   )
 
@@ -2277,6 +2315,8 @@ def _impact_summary_labels(oqparam):
 def extract_html_table(request, calc_id, name):
     summarize = _get_bool_param(request.GET, 'summarize')
     secondary_peril = request.GET.get('secondary_peril')
+    if name == 'exposure_by_lse' and secondary_peril not in SECONDARY_PERILS:
+        return _bad_secondary_peril()
     if secondary_peril:
         name += f'?secondary_peril={secondary_peril}'
     job = get_job_for_view(request, calc_id)
@@ -2388,6 +2428,10 @@ def extract_html_table(request, calc_id, name):
                 AGGRISK_FIELD_DESCRIPTION[key], explanation)
             for key, explanation in REPORTED_VALUE_EXPLANATION.items()
         ) + '</ul>'
+        damage_states = '<ul>' + ''.join(
+            '<li><strong>%s:</strong> %s.</li>' % (state, explanation)
+            for state, explanation in DAMAGE_STATE_EXPLANATION.items()
+        ) + '</ul>'
         additional_explanations = {
             'value': (
                 'The exposed value depends on the impact metric. Below we '
@@ -2397,6 +2441,8 @@ def extract_html_table(request, calc_id, name):
         }
         explanations = {
             'Loss types': loss_types,
+            # the loss types refer to the damage states
+            'Damage states': damage_states,
             **additional_explanations,
         }
         field_explanations = [

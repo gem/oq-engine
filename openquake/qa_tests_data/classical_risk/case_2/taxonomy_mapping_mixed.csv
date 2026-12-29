@@ -1,0 +1,5 @@
+taxonomy,conversion,weight
+A,A,1
+B,B,1
+AB,A,0.5
+AB,B,0.5

@@ -1,0 +1,6 @@
+taxonomy,conversion,weight
+Adobe,Adobe,0.25
+Adobe,Wood,0.75
+Wood,Wood,1
+Stone-Masonry,Stone-Masonry,1
+Unreinforced-Brick-Masonry,Unreinforced-Brick-Masonry,1
