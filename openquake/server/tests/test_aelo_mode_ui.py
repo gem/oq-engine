@@ -85,9 +85,8 @@ class TestAeloFormErrors:
             route.fulfill(status=400, json={'error_msg': 'Try again'})
 
         page.route('**/v1/calc/aelo_run', respond_to_submission)
-        expect(page.locator('#submit_aelo_calc')).to_be_disabled()
-        # A programmatic submit must also be safe while the button is locked.
-        page.locator('#aelo_run_form').evaluate('form => form.requestSubmit()')
+        expect(page.locator('#submit_aelo_calc')).to_be_enabled()
+        page.locator('#submit_aelo_calc').click()
         assert errors == []
         assert page.evaluate('window.aeloSubmitPrevented') == [True]
         assert submissions == []
@@ -95,7 +94,7 @@ class TestAeloFormErrors:
         expect(status).to_have_text(
             'Site classes are still loading. Please wait.')
         expect(page.locator('.submit_aelo_calc_waiting')).to_be_hidden()
-        expect(page.locator('#submit_aelo_calc')).to_be_disabled()
+        expect(page.locator('#submit_aelo_calc')).to_be_enabled()
         route = pending.pop()
         response = route.fetch()
         classes = response.json()[asce_version]
@@ -133,46 +132,89 @@ class TestAeloFormErrors:
             expect(page.locator('#site_class option')).to_have_text(
                 ['-- Site classes unavailable --'])
             expect(page.locator('#vs30')).to_be_disabled()
-            expect(page.locator('#submit_aelo_calc')).to_be_disabled()
-            page.locator('#aelo_run_form').evaluate(
-                'form => form.requestSubmit()')
+            expect(page.locator('#submit_aelo_calc')).to_be_enabled()
+            page.locator('#submit_aelo_calc').click()
             expect(status).to_have_text(message)
             expect(page.locator('.submit_aelo_calc_waiting')).to_be_hidden()
-            expect(page.locator('#submit_aelo_calc')).to_be_disabled()
+            expect(page.locator('#submit_aelo_calc')).to_be_enabled()
         assert page.evaluate('window.aeloSubmitPrevented') == [True, True]
         assert submissions == []
         assert errors == []
 
-    def test_submit_requires_inputs(self, authenticated_page):
+    def test_submit_empty_form(self, authenticated_page):
         page = authenticated_page
         button = page.locator('#submit_aelo_calc')
-        expect(button).to_be_disabled()
-        values = {'lat': '45', 'lon': '9', 'site_name': 'Pavia'}
-        for field, value in values.items():
-            page.locator(f'#{field}').fill(value)
-            expect(button).to_be_disabled()
-        page.locator('#asce_version').select_option('ASCE7-22')
         expect(button).to_be_enabled()
-        for field, value in values.items():
-            page.locator(f'#{field}').fill(' ')
-            expect(button).to_be_disabled()
-            page.locator(f'#{field}').fill(value)
-            expect(button).to_be_enabled()
+        page.wait_for_function('!$.isEmptyObject(window.AELO.site_classes)')
+        with page.expect_response('**/v1/calc/aelo_run') as response_info:
+            button.click()
+        response = response_info.value
+        assert response.status == 400
+        data = response.json()
+        assert {'lon', 'lat', 'site_name', 'asce_version'}.issubset(
+            data['invalid_inputs'])
+        dialog = page.locator('#errorDialog')
+        expect(dialog).to_be_visible()
+        expect(dialog.locator('.modal-body-pre')).to_have_text(
+            data['error_msg'])
+        expect(page.locator('.submit_aelo_calc_waiting')).to_be_hidden()
+        expect(button).to_be_enabled()
+        dialog.get_by_role('button', name='Close').click()
+        expect(page.locator('#lon')).to_be_focused()
+        with page.expect_response('**/v1/calc/aelo_run') as response_info:
+            page.locator('#lon').press('Enter')
+        assert response_info.value.status == 400
+        expect(dialog).to_be_visible()
+
+    def test_submit_missing_inputs(self, aelo_form):
+        page = aelo_form
+        button = page.locator('#submit_aelo_calc')
+        spinner = page.locator('.submit_aelo_calc_waiting')
+        submissions = []
+
+        def respond_to_submission(route):
+            submissions.append(route.request)
+            route.fulfill(status=400, json={'error_msg': 'Try again'})
+
         page.locator('#site_class').select_option('custom')
-        expect(button).to_be_disabled()
         page.locator('#vs30').fill('760')
-        expect(button).to_be_enabled()
-        page.locator('#vs30').fill('')
-        expect(button).to_be_disabled()
-        for site_class in ('default', 'BC'):
-            page.locator('#site_class').select_option(site_class)
-            expect(page.locator('#vs30')).to_be_disabled()
-            expect(button).to_be_enabled()
-        page.locator('#asce_version').select_option('ASCE7-16')
-        expect(button).to_be_enabled()
+        values = {'lat': ('45', 'Latitude'), 'lon': ('9', 'Longitude'),
+                  'site_name': ('Pavia', 'Site name'),
+                  'vs30': ('760', 'Vs30 (m/s)')}
+        dialog = page.locator('#errorDialog')
+        for field, (value, label) in values.items():
+            # Follow the backend's existing rules; site names aren't trimmed.
+            for missing in (('',) if field == 'site_name' else ('', ' ')):
+                page.locator(f'#{field}').fill(missing)
+                expect(button).to_be_enabled()
+                with page.expect_response(
+                        '**/v1/calc/aelo_run') as response_info:
+                    button.click()
+                response = response_info.value
+                assert response.status == 400
+                data = response.json()
+                assert data['invalid_inputs'] == [field]
+                assert label.split(' (')[0] in data['error_msg']
+                expect(dialog).to_be_visible()
+                expect(dialog.locator('.modal-body-pre')).to_have_text(
+                    data['error_msg'])
+                expect(spinner).to_be_hidden()
+                expect(button).to_be_enabled()
+                dialog.get_by_role('button', name='Close').click()
+                expect(page.locator(f'#{field}')).to_be_focused()
+                page.locator(f'#{field}').fill(value)
+        # The default class supplies Vs30 despite its disabled, empty input.
+        page.route('**/v1/calc/aelo_run', respond_to_submission)
+        page.locator('#site_class').select_option('default')
+        expect(page.locator('#vs30')).to_have_value('')
+        expect(page.locator('#vs30')).to_be_disabled()
+        button.click()
+        expect(dialog.locator('.modal-body-pre')).to_have_text('Try again')
+        assert len(submissions) == 1
 
     def test_submit_state_during_request(self, aelo_form):
         page = aelo_form
+        dialog = page.locator('#errorDialog')
         pending = []
         page.route('**/v1/calc/aelo_run',
                    lambda route: pending.append(route))
@@ -184,11 +226,15 @@ class TestAeloFormErrors:
         expect(button).to_be_disabled()
         page.locator('#site_name').fill('')
         expect(button).to_be_disabled()
+        # Even a programmatic submit cannot start a second request.
+        page.locator('#aelo_run_form').evaluate('form => form.requestSubmit()')
+        expect(dialog).to_be_hidden()
+        assert len(pending) == 1
         pending.pop().fulfill(status=400, json={'error_msg': 'Try again'})
-        expect(page.locator('#errorDialog')).to_be_visible()
+        expect(dialog).to_be_visible()
         expect(page.locator('.submit_aelo_calc_waiting')).to_be_hidden()
-        expect(button).to_be_disabled()
-        page.locator('#errorDialog').get_by_role('button', name='Close').click()
+        expect(button).to_be_enabled()
+        dialog.get_by_role('button', name='Close').click()
         page.locator('#site_name').fill('Pavia')
         expect(button).to_be_enabled()
 

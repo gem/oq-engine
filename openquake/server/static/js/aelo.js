@@ -19,20 +19,6 @@ window.initAeloForm = function() {
     const PRESELECTED_SITE_CLASS = 'BC';
     let submitting = false;
 
-    // Check enabled required fields. For predefined site classes,
-    // Vs30 is supplied automatically, so its disabled input is ignored.
-    function update_submit_button() {
-        const asce_version = $('#asce_version').val();
-        const site_class = $('#site_class').val();
-        const site_classes = window.AELO.site_classes[asce_version];
-        const inputs_complete = $('#aelo_run_form [required]:enabled')
-            .get().every(input => input.value.trim() !== '');
-        const disabled = submitting || !site_classes ||
-            !site_classes[site_class] || !inputs_complete;
-        $('#submit_aelo_calc').prop('disabled', disabled);
-        return !disabled;
-    }
-
     var vs30_original_placeholder = $('input#vs30').attr('placeholder');
     $('select#site_class').on('change', function() {
         const site_class = $(this).val();
@@ -129,29 +115,28 @@ window.initAeloForm = function() {
 
     $("#aelo_run_form").submit(function (event) {
         event.preventDefault();
+        if (submitting) {
+            return;
+        }
         const site_class = $('select#site_class').val();
         const asce_version = $("#asce_version").val();
-        const site_classes = window.AELO.site_classes[asce_version];
+        const site_classes = window.AELO.site_classes[asce_version] || {};
         // Disabled required fields do not prevent submission while loading.
-        if (!site_classes || !site_classes[site_class]) {
+        if ($.isEmptyObject(window.AELO.site_classes)) {
             $('#aelo_site_classes_status').text(
                 window.AELO.site_classes_error ||
                 'Site classes are still loading. Please wait.');
             return;
         }
-        if (!update_submit_button()) {
-            return;
-        }
         submitting = true;
-        update_submit_button();
+        $('#submit_aelo_calc').prop('disabled', true);
         $('.submit_aelo_calc_waiting').show();
         $('.submit_aelo_calc_waiting').html(
             '<img src="' + gem_static_url + 'img/spinner.gif" ' +
             'class="loading-spinner" /> Processing...');
-        var vs30;
-        if (site_class === 'custom') {
-            vs30 = $("input#vs30").val();
-        } else {
+        // Leave missing selections to the backend's input validation.
+        var vs30 = $("input#vs30").val();
+        if (site_class !== 'custom' && site_classes[site_class]) {
             vs30 = site_classes[site_class]['vs30'];
             if (Array.isArray(vs30)) { // the default site class has 3 Vs30 values
                 vs30 = vs30.join(' ');
@@ -188,22 +173,26 @@ window.initAeloForm = function() {
                     $("#aelo_run_form #" + input_id).css(
                         "background-color", "#F2DEDE");
                 }
+                if (resp.invalid_inputs.length) {
+                    const input = $(
+                        '#aelo_run_form #' + resp.invalid_inputs[0]);
+                    diaerror.getdiv().one('hidden.aeloValidation', function() {
+                        input.trigger('focus');
+                    });
+                }
             }
             var err_msg = resp.error_msg ||
                 'AELO request failed (HTTP ' + data.status + ').';
             diaerror.show_text(false, "Error", err_msg);
         }).always(function () {
             submitting = false;
-            update_submit_button();
+            $('#submit_aelo_calc').prop('disabled', false);
             $('.submit_aelo_calc_waiting').hide();
         });
     });
 
-    $("#aelo_run_form input").click(function() {
-        $(this).css("background-color", "white");
-    });
-    $('#aelo_run_form').on('input change', 'input, select', function() {
-        update_submit_button();
-    });
-    update_submit_button();
+    $('#aelo_run_form input, #aelo_run_form select')
+        .on('click input change', function() {
+            $(this).css("background-color", "white");
+        });
 }

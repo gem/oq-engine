@@ -5,7 +5,7 @@
               WARNING: no email address is specified for your user account, therefore email notifications will be disabled
             </h3>
             {% endif %}
-            <form id="aelo_run_form" method="post">
+            <form id="aelo_run_form" method="post" novalidate>
               {% csrf_token %}
               <table class="table-aelo-form table">
                 <thead>
@@ -60,7 +60,7 @@
                 </tbody>
               </table>
               <div id="aelo_site_classes_status" role="status"></div>
-              <button id="submit_aelo_calc" type="submit" class="btn" disabled>
+              <button id="submit_aelo_calc" type="submit" class="btn">
                 Submit</button>
               <!-- <input type="submit"> -->
               <br/>
