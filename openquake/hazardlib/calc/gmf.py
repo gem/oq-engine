@@ -152,7 +152,10 @@ class EventSamplingGrid:
                       for n in layout.grid_shape)
         layout = replace(layout, grid_shape=shape)
         if self.regular:
-            grid = self._grid(computer, layout, budget)
+            try:
+                grid = self._grid(computer, layout, budget)
+            except ValueError as exc:
+                return computer._dense_fallback(budget, exc)
             cells = np.ravel_multi_index(points.T, layout.grid_shape)
             return replace(grid, site_indices=cells)
 

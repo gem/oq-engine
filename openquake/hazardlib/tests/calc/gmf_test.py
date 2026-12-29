@@ -121,11 +121,15 @@ def test_ce_selection(model_cls):
     numpy.testing.assert_array_equal(factor.site_indices, [4, 0, 2])
 
 
-def test_fine_regular_grid():
+@pytest.mark.parametrize('event', [False, True])
+def test_fine_regular_grid(event):
     # At 100 m spacing the embedding fails even at the last multiplier.
     # 24 x 24 sites and two IMTs exceed the dense speed threshold.
     computer = build_computer(regular_sites((24, 24), spacing=100))
-    factor = computer._get_ce_factor()
+    if event:
+        computer.event_grid = EventSamplingGrid(computer.sites)
+        computer.cmaker.oq.within_event_correlation_params = {}
+    factor = computer._sampling_factor(1024 ** 3)
     samples = computer.rng.standard_normal((factor.input_size, 2))
     fields = factor.apply(samples)
     assert fields.shape == (computer.N * computer.M, 2)
