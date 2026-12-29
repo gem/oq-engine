@@ -277,3 +277,23 @@ def test_cross_im_memory():
     # of the site count, instead of a dense joint field matrix.
     model = BakerJayaram2008()
     assert _dense_correlation_bytes(model, range(50_000), 4) == 3 * 4 ** 2 * 8
+
+
+def test_strip_zeros_explicit_event_indices():
+    computer = SimpleNamespace(
+        ctx=SimpleNamespace(sids=numpy.array([7, 3], dtype='uint32')),
+        eid=numpy.array([51, 13, 91], dtype='uint32'),
+        rlz=numpy.array([2, 1, 0], dtype='uint32'),
+        gmv_fields=['gmv_0'],
+        cmaker=SimpleNamespace(
+            oq=SimpleNamespace(minimum_intensity={}, sec_imts=[])))
+    gmvs = numpy.array([[[1., 0.]], [[2., 3.]]], dtype=F32)
+    actual = GmfComputer.strip_zeros(
+        computer, {'gmv': [gmvs]}, numpy.array([2, 0]))
+    expected = pandas.DataFrame({
+        'gmv_0': numpy.array([1., 2., 3.], dtype=F32),
+        'eid': numpy.array([91, 91, 51], dtype='uint32'),
+        'sid': numpy.array([7, 3, 3], dtype='uint32'),
+        'rlz': numpy.array([0, 0, 2], dtype='uint32')},
+        index=[0, 1, 3])
+    pandas.testing.assert_frame_equal(actual, expected)

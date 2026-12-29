@@ -228,8 +228,10 @@ def analyze_taz_nodes(dstore, exposure_df, G_original, TAZ_nodes, eff_nodes,
     if oq.calculation_mode == "event_based_damage":
         inv_time = oq.investigation_time
         ses_per_ltp = oq.ses_per_logic_tree_path
-        num_lt_samples = oq.number_of_logic_tree_samples
-        eff_inv_time = inv_time * ses_per_ltp * num_lt_samples
+        # with full enumeration number_of_logic_tree_samples is 0
+        num_rlzs = (oq.number_of_logic_tree_samples or
+                    len(dstore['weights']))
+        eff_inv_time = inv_time * ses_per_ltp * num_rlzs
         o.avg_connectivity_loss_pcl = (
             sum_connectivity_loss_pcl / eff_inv_time)
         o.avg_connectivity_loss_wcl = sum_connectivity_loss_wcl/eff_inv_time
@@ -291,8 +293,10 @@ def analyze_demand_nodes(dstore, exposure_df, G_original, eff_nodes,
     if calculation_mode == "event_based_damage":
         inv_time = oq.investigation_time
         ses_per_ltp = oq.ses_per_logic_tree_path
-        num_lt_samples = oq.number_of_logic_tree_samples
-        eff_inv_time = inv_time * ses_per_ltp * num_lt_samples
+        # with full enumeration number_of_logic_tree_samples is 0
+        num_rlzs = (oq.number_of_logic_tree_samples or
+                    len(dstore['weights']))
+        eff_inv_time = inv_time * ses_per_ltp * num_rlzs
         o.avg_connectivity_loss_ccl = (
             sum_connectivity_loss_ccl / eff_inv_time)
         o.avg_connectivity_loss_pcl = (
@@ -355,8 +359,10 @@ def analyze_generic_nodes(dstore, exposure_df, G_original, eff_nodes,
     if oq.calculation_mode == "event_based_damage":
         inv_time = oq.investigation_time
         ses_per_ltp = oq.ses_per_logic_tree_path
-        num_lt_samples = oq.number_of_logic_tree_samples
-        eff_inv_time = inv_time * ses_per_ltp * num_lt_samples
+        # with full enumeration number_of_logic_tree_samples is 0
+        num_rlzs = (oq.number_of_logic_tree_samples or
+                    len(dstore['weights']))
+        eff_inv_time = inv_time * ses_per_ltp * num_rlzs
         avg_connectivity_loss_eff = sum_connectivity_loss_eff/eff_inv_time
         if N <= oq.max_nodes_network:
             node_el["EL"] /= eff_inv_time

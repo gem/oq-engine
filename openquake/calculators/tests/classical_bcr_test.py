@@ -39,3 +39,9 @@ class ClassicalBCRTestCase(CalculatorTestCase):
         for fname in fnames:
             self.assertEqualFiles('expected/' + strip_calc_id(fname), fname,
                                   delta=2E-3)  # big tolerance for macos
+
+        # test with a taxonomy (Adobe) mapped to two risk models
+        out = self.run_calc(case_2.__file__, 'job.ini', exports='csv',
+                            taxonomy_mapping_csv='taxonomy_mapping.csv')
+        [fname] = out['bcr-stats', 'csv']
+        self.assertEqualFiles('expected/bcr-mapping.csv', fname, delta=2E-3)

@@ -237,6 +237,7 @@ class NrmlSourceToHazardlibTestCase(unittest.TestCase):
         surface.original_tor = numpy.array(
             [[p.longitude, p.latitude] for p in fault_trace.points])
         surface.original_dip = 45.0
+        surface.original_zbot = 20.0  # and the declared lower depth
 
         char = source.CharacteristicFaultSource(
             source_id="5",
@@ -282,6 +283,8 @@ class NrmlSourceToHazardlibTestCase(unittest.TestCase):
         # the converter attaches the declared top edge to characteristic faults
         complex_surface.original_tor = numpy.array(
             [[p.longitude, p.latitude] for p in edges[0].points])
+        # and the deepest point of the bottom edge
+        complex_surface.original_zbot = 0.2038490E+02
 
         char = source.CharacteristicFaultSource(
             source_id="6",
@@ -514,7 +517,12 @@ class NrmlSourceToHazardlibTestCase(unittest.TestCase):
             area_source_discretization=1.)
         [np] = nrml.read(NONPARAMETRIC_SOURCE).sourceModel
         converter.fname = NONPARAMETRIC_SOURCE
-        converter.convert_node(np)
+        [src] = converter.convert_node(np)
+        # the declared lower seismogenic depth of the simple and complex
+        # fault ruptures is kept, for the PFD calculator
+        bottoms = [getattr(rup.surface, 'original_zbot', None)
+                   for rup, _pmf in src.data]
+        self.assertEqual(bottoms, [None, None, None, 35.5, 35.5, None])
 
     def test_alternative_mfds(self):
         converter = s.SourceConverter(
