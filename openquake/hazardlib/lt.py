@@ -273,8 +273,16 @@ def to_surface(pairs):
 
     if len(surfaces) > 1:
         return geo.MultiSurface(surfaces)
-    else:
-        return surfaces[0]
+    # a single surface also keeps the declared top edge, as when the source
+    # model gives it (see SourceConverter.convert_characteristicFaultSource)
+    [(tag, extra)] = pairs
+    surface = surfaces[0]
+    if tag == 'simpleFaultGeometry':
+        surface.original_tor = numpy.array([p[:2] for p in extra[0]], float)
+    elif tag == 'complexFaultGeometry':
+        surface.original_tor = numpy.array(
+            [p[:2] for p in extra[0][0]], float)
+    return surface
 
 
 @parse_uncertainty.add('characteristicFaultGeometryAbsolute')

@@ -59,6 +59,12 @@ The new parameters introduced in the above example configuration file are descri
 - ``interest_rate``: this parameter is used in the calculation of the present value of potential future benefits by discounting future cash flows
 - ``asset_life_expectancy``: this variable defines the life expectancy or design life of the assets, and is used as the time-frame in which the costs and benefits of the retrofit will be compared
 
+The ``classical_bcr`` calculator uses one-year loss exceedance curves to
+calculate annual losses, regardless of the ``risk_investigation_time``. The
+``investigation_time`` is still used to interpret the hazard probabilities.
+If a different ``risk_investigation_time`` is explicitly set, the engine
+logs a warning and uses one year for the benefit-cost calculation.
+
 The above calculation can be run using the command line::
 
 	user@ubuntu:~$ oq engine --run job.ini

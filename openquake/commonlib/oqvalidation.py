@@ -180,20 +180,6 @@ calibration_only:
 collapse_gsim_logic_tree:
   INTERNAL
 
-collapse_precision:
-  Used in classical calculations to collapse the contexts of the Poissonian
-  sources (all but the nonparametric ones): the contexts of the same site
-  with the same rupture parameters (dip, strike and rake rounded to one
-  decimal place) and with distances equal within the given
-  relative precision (on log(1 + d)) are merged by summing their
-  occurrence rates. The gsims requiring the same rupture parameters and
-  distances are grouped, and the contexts are collapsed once per group
-  using only the parameters required by the group, so the gsims requiring
-  fewer parameters collapse more. The far away sites benefit the most,
-  since many ruptures are at similar distances from them.
-  Example: *collapse_precision = 0.02*.
-  Default: 0, meaning no collapsing
-
 collect_rlzs:
   Collect all realizations into a single effective realization. If not given
   it is true for sampling and false for full enumeration.
@@ -832,7 +818,8 @@ risk_imtls:
 
 risk_investigation_time:
   Used in risk calculations. If not specified, the (hazard) investigation_time
-  is used instead.
+  is used instead. Classical benefit-cost ratio calculations always use
+  one-year loss curves, regardless of this parameter.
   Example: *risk_investigation_time = 50*.
   Default: None
 
@@ -1227,7 +1214,6 @@ class OqParam(valid.ParamSet):
     calculation_mode = valid.Param(valid.Choice(*ALL_CALCULATORS))
     calibration_only = valid.Param(valid.boolean, False)
     collapse_gsim_logic_tree = valid.Param(valid.namelist, [])
-    collapse_precision = valid.Param(valid.positivefloat, 0)
     collect_rlzs = valid.Param(valid.boolean, None)
     coordinate_bin_width = valid.Param(valid.positivefloat, 100.)
     compare_with_classical = valid.Param(valid.boolean, False)
@@ -1600,6 +1586,11 @@ class OqParam(valid.ParamSet):
         self.check_gsim_lt(given)
         self.set_loss_types()
         self.check_risk()
+        if (self.calculation_mode == 'classical_bcr' and
+                self.risk_investigation_time not in (None, 1.)):
+            logging.warning('Ignoring risk_investigation_time in '
+                            'classical_bcr calculations: annual losses '
+                            'require one year')
 
     def raise_invalid(self, msg):
         """
