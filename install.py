@@ -71,8 +71,8 @@ except ImportError:
         sys.exit(VENV_ERROR)
 
 PYVER = sys.version_info
-if PYVER < (3, 11, 0):
-    sys.exit(f"Error: you need at least Python 3.11, but you have "
+if PYVER < (3, 13, 0):
+    sys.exit(f"Error: you need at least Python 3.13, but you have "
              f"{'.'.join(map(str, sys.version_info))}")
 
 # check macOS
