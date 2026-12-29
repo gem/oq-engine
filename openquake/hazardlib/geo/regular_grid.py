@@ -18,8 +18,9 @@
 Input locations are transformed to one local transverse Mercator coordinate
 reference system, centred on the middle of their longitude extent, as used by
 the CE grid detector. Their projected bounds are expanded and snapped outward
-to multiples of the requested spacing. Equal steps along the easting and northing axes then define a square
-lattice, including all cells in its enclosing rectangle. Coordinates are
+to multiples of the requested spacing, symmetrically about the central
+meridian. Equal steps along the easting and northing axes then define a
+square lattice, including all cells in its enclosing rectangle. Coordinates are
 transformed back to longitude and latitude, rounded for site-model CSV output,
 and checked with the CE detector.
 
@@ -65,7 +66,8 @@ def regular_grid(mesh, spacing, padding=None):
     side of the input's projected bounds and defaults to one grid spacing.
     It defines the requested site-grid extent, not CE computational padding.
     Bounds are snapped outward to multiples of the spacing from the projected
-    origin. Rows run west to east, ordered south to north.
+    origin, symmetrically about the central meridian. Rows run west to
+    east, ordered south to north.
     Longitude/latitude coordinates are rounded to five decimals, matching
     the site-model CSV writer, and validated with the engine's CE detector.
     """
@@ -89,6 +91,12 @@ def regular_grid(mesh, spacing, padding=None):
     step, margin = spacing * 1000, padding * 1000
     lower = numpy.floor((numpy.array([min(x), min(y)]) - margin) / step)
     upper = numpy.ceil((numpy.array([max(x), max(y)]) + margin) / step)
+    # Make the columns symmetric about the central meridian: the CE detector
+    # centres its projection on the middle of the longitude extent of the
+    # grid, which otherwise differs from the one of the input locations,
+    # rotating the lattice by up to tens of metres over hundreds of km
+    half = max(-lower[0], upper[0])
+    lower[0], upper[0] = -half, half
     dimensions = upper - lower + 1
     # Check limits before allocating coordinate arrays for the rectangle.
     if (not numpy.isfinite(dimensions).all() or
@@ -108,7 +116,9 @@ def regular_grid(mesh, spacing, padding=None):
         raise ValueError('Duplicate grid cells after coordinate rounding; '
                          'increase the grid spacing')
     grid = Mesh(lons, lats)
-    layout = RegularGridLayout.from_sites(grid, crs=crs)
+    # validate with the projection inferred from the grid itself, as done
+    # by circulant_embedding_feasible before sampling the GMFs
+    layout = RegularGridLayout.from_sites(grid)
     logging.info('Regular grid %s: %d rows x %d columns, '
                  '%g km spacing, %d sites', layout.crs,
                  *layout.grid_shape, spacing, len(lons))

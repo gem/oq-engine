@@ -25,6 +25,7 @@ from shapely.validation import make_valid, explain_validity
 import pandas as pd
 from openquake.baselib import config
 from openquake.baselib.geolibs import get_geopandas
+from openquake.calculators.postproc.plots import build_legend_labels
 
 gpd = get_geopandas()
 
@@ -306,17 +307,30 @@ def aggregate_losses(points_gdf, admin_gdf, tags_agg):
     return admin_gdf.merge(aggregated, **merge_args)
 
 
-def save_most_affected_regions(df, dstore, iso3, *, num_regions=5):
+def save_most_affected_regions(df, dstore, iso3, classifier, *,
+                               num_regions=5, legend_digits=0):
     """
-    Save the regions with the highest number of fatalities.
+    Save the regions with the highest number of fatalities, together with
+    the intervals of the fatalities map legend in which they fall.
 
     :param df: aggregated regional losses with a fatalities column
     :param dstore: datastore receiving the result
     :param iso3: three-letter country code used in the datastore path
+    :param classifier: the classifier used for the fatalities map
     :param num_regions: maximum number of region names to save
-    :returns: ``None``; the names are written to the datastore
+    :param legend_digits: number of decimals of the map legend
+    :returns: ``None``; names and intervals are written to the datastore
     """
     fatalities_label = LOSS_METADATA["occupants"]["label"]
-    regions = df.nlargest(
-        num_regions, fatalities_label)['region_name'].dropna().tolist()
-    dstore[f"impact/{iso3}/most_affected_regions"] = regions
+    # discard the unnamed regions before selecting the top ones
+    top = df[df['region_name'].notna()].nlargest(
+        num_regions, fatalities_label)
+    # use the same labels of the map legend, so that the intervals
+    # listed in the report are consistent with the colors of the map
+    labels = build_legend_labels(classifier, legend_digits)
+    classes = (classifier(top[fatalities_label].to_numpy())
+               if len(top) else [])
+    dstore[f"impact/{iso3}/most_affected_regions"] = (
+        top['region_name'].tolist())
+    dstore[f"impact/{iso3}/most_affected_intervals"] = [
+        labels[cls] for cls in classes]

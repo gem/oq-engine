@@ -23,7 +23,7 @@ from openquake.hazardlib.shakemap.gmfs import (
     to_gmfs, amplify_ground_shaking,
     spatial_correlation_array, spatial_covariance_array,
     cross_correlation_matrix, cholesky, _correlate_residuals,
-    _circulant_factor)
+    _circulant_factor, _check_cholesky_limit)
 
 F64 = numpy.float64
 imts = [imt.from_string(x)
@@ -323,6 +323,21 @@ class ShakemapTestCase(unittest.TestCase):
 
         res = amplify_ground_shaking(T=0.3, vs30=780, gmvs=gmvs)
         aae(res, [0.09909498, 0.19870543, 0.29922175])
+
+    def test_cholesky_limit(self):
+        _check_cholesky_limit(5, 2000, 10_000, 1.)  # at the limit, no error
+        # the number of sites of the Japan event us6000st1m at 200 km
+        with self.assertRaises(ValueError) as ctx:
+            _check_cholesky_limit(5, 11665, 10_000, 1.)
+        msg = str(ctx.exception)
+        self.assertIn('M=5 x N=11665 > 10000', msg)
+        self.assertIn('from 1 km to at least 2.5 km', msg)
+        self.assertIn('fewer sites', msg)
+        # without a grid there is no suggested spacing
+        with self.assertRaises(ValueError) as ctx:
+            _check_cholesky_limit(5, 11665, 10_000)
+        self.assertIn('set a proper `region_grid_spacing`',
+                      str(ctx.exception))
 
     def test_matrices(self):
         # distance matrix

@@ -446,26 +446,21 @@ class MapArray(object):
         arr = self.to_rates().to_array(numpy.arange(G))
         return pandas.DataFrame({name: arr[name] for name in arr.dtype.names})
 
-    def update_indep(self, poes, ctxt, itime, rates=None, gslc=slice(None)):
+    def update_indep(self, poes, ctxt, itime, rates=None):
         """
-        Update probabilities for independent ruptures; if `gslc` is given,
-        only the gsims in that slice are updated
+        Update probabilities for independent ruptures
         """
         if rates is None:
             rates = ctxt.occurrence_rate
         self._update_indep_arrays(poes, rates, ctxt.probs_occur,
-                                  ctxt.sids, itime, gslc)
+                                  ctxt.sids, itime)
 
-    def _update_indep_arrays(self, poes, rates, probs_occur, sids, itime,
-                             gslc=slice(None)):
+    def _update_indep_arrays(self, poes, rates, probs_occur, sids, itime):
         # like update_indep, but taking the plain arrays of the fields
         # (faster, since numpy record field access is slow)
         sidxs = self.sidx[sids]
-        arr = self.array[:, :, gslc]  # a view
-        if self.rates:
-            update_pmap_r(arr, poes, rates, probs_occur, sidxs, itime)
-        else:
-            update_pmap_i(arr, poes, rates, probs_occur, sidxs, itime)
+        update = update_pmap_r if self.rates else update_pmap_i
+        update(self.array, poes, rates, probs_occur, sidxs, itime)
 
     def update_mutex(self, poes, ctxt, itime, mutex_weight):
         """

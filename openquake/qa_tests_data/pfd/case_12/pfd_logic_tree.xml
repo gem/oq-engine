@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<nrml xmlns="http://openquake.org/xmlns/nrml/0.4">
+  <logicTree logicTreeID="lt_pfd_case_12">
+  <logicTreeBranchSet branchSetID="bs_1" uncertaintyType="fdhaPrimarySRModel">
+    <logicTreeBranch branchID="B1_PSR">
+      <!-- the curves of Figure 13 are conditional on surface rupture -->
+      <uncertaintyModel>
+        [FixedPrimarySR]
+        value = 1.0
+      </uncertaintyModel>
+      <uncertaintyWeight>1.0</uncertaintyWeight>
+    </logicTreeBranch>
+  </logicTreeBranchSet>
+  <logicTreeBranchSet branchSetID="bs_2" uncertaintyType="fdhaSecondarySRModel" applyToBranches="B1_PSR">
+    <logicTreeBranch branchID="B2_SSR">
+      <!-- FDHLab uses uniform placement and bounded normal lengths by
+           default. This example keeps uniform placement and uses the
+           engine's legacy lengths (clipped lognormal) -->
+      <uncertaintyModel>
+        [Visini2025SecondarySR]
+        style = "normal"
+        pixel_size = 100
+        segment_sampling = "legacy"
+        distribution_type = "uniform"
+      </uncertaintyModel>
+      <uncertaintyWeight>1.0</uncertaintyWeight>
+    </logicTreeBranch>
+  </logicTreeBranchSet>
+  <logicTreeBranchSet branchSetID="bs_3" uncertaintyType="fdhaSecondaryFDModel" applyToBranches="B2_SSR">
+    <logicTreeBranch branchID="B3_SFD">
+      <!-- TPFm = 1.42 m is the mean throw on the principal fault given
+           in the paper for this scenario -->
+      <uncertaintyModel>
+        [Visini2025SecondaryFD]
+        case = "case3"
+        style = "normal"
+        tpfm = 1.42
+        n_sigma = 3
+      </uncertaintyModel>
+      <uncertaintyWeight>1.0</uncertaintyWeight>
+    </logicTreeBranch>
+  </logicTreeBranchSet>
+  </logicTree>
+</nrml>

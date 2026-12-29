@@ -61,8 +61,8 @@ def get_tuws(lam0s, phi0s, coos, slens, uhats, thats,
     for i, idx in enumerate(soidx):
         if flipped[idx]:
             out[i] = get_tuw(lam0s[idx], phi0s[idx], np.flipud(coos[idx]),
-                             slens[idx], -uhats[idx], -thats[idx],
-                             lons, lats)
+                             slens[idx, ::-1], -uhats[idx, ::-1],
+                             -thats[idx, ::-1], lons, lats)
         else:
             out[i] = get_tuw(lam0s[idx], phi0s[idx], coos[idx],
                              slens[idx], uhats[idx], thats[idx],
@@ -214,8 +214,9 @@ class MultiLine(object):
             slen, uhat, that = line.sut_hat
             if self.flipped[idx]:
                 coo = np.flipud(line.coo[:, 0:2])
-                uhat = -uhat
-                that = -that
+                slen = slen[::-1]
+                uhat = -uhat[::-1]
+                that = -that[::-1]
             else:
                 coo = line.coo[:, :2]
             tuw = get_tuw(line.proj.lam0, line.proj.phi0, coo,
