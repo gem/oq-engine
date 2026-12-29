@@ -18,6 +18,7 @@
 if (window.application_mode === 'AELO') {
     window.AELO = window.AELO || {};
     window.AELO.site_classes = {};
+    window.AELO.site_classes_error = '';
 }
 else if (window.application_mode === 'IMPACT') {
     window.IMPACT = window.IMPACT || {};
@@ -107,10 +108,15 @@ else if (window.application_mode === 'IMPACT') {
                     dataType: "json",
                     success: function(data) {
                         window.AELO.site_classes = data;
+                        window.AELO.site_classes_error = '';
                         $('#asce_version').trigger('change');
                     },
                     error: function(xhr, status, error) {
                         console.error("Error loading site classes:", error);
+                        window.AELO.site_classes_error =
+                            'Unable to load site classes. ' +
+                            'Reload the page to try again.';
+                        $('#asce_version').trigger('change');
                     }
                 });
                 initAeloForm();

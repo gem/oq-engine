@@ -91,5 +91,19 @@ class BaylessAbrahamson2018TestCase(BaseGSIMTestCase):
         np.testing.assert_allclose(                       # alternating lower
             actual, expected, rtol=1e-12, atol=1e-14)     # and upper endpoint 
                                                           # values
-             
-        
+
+    def test_reordered_sites(self):
+        gsim = self.GSIM_CLASS()
+        ctx = np.rec.fromrecords(
+            [(6., 10., 180., 1., 0., 500.),
+             (6., 10., 760., 1., 0., 500.),
+             (6., 10., 400., 1., 0., 500.)],
+            names='mag, rrup, vs30, ztor, rake, z1pt0')
+        imts = [EAS(2.238721), EAS(100.)]
+        expected = np.zeros((4, len(imts), len(ctx)))
+        gsim.compute(ctx, imts, *expected)
+        order = [2, 0, 1, 0]
+        actual = np.zeros((4, len(imts), len(order)))
+        gsim.compute(ctx[order], imts, *actual)
+        np.testing.assert_allclose(
+            actual, expected[:, :, order], rtol=1e-12, atol=1e-14)

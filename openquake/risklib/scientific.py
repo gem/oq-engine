@@ -1125,6 +1125,13 @@ def conditional_loss_ratio(loss_ratios, poes, probability):
         loss_ratios = numpy.float32(loss_ratios)
     if not isinstance(poes, numpy.ndarray):
         poes = numpy.float32(poes)
+    # Both coordinates are NaN in the padding of shorter curves.
+    # Keep genuine NaN probabilities at finite loss coordinates.
+    padding = numpy.isnan(loss_ratios) & numpy.isnan(poes)
+    if padding.all():
+        return float('nan')
+    if padding.any():
+        loss_ratios, poes = loss_ratios[~padding], poes[~padding]
     rpoes = poes[::-1]
     if probability > poes[0]:  # max poes
         return 0.0
@@ -1691,6 +1698,20 @@ class RiskComputer(dict):
                 else:
                     self.wdic[riskid, peril] = weight
 
+        if self.calculation_mode == 'classical_risk':
+            self._align_loss_ratios(crm.common_ratios)
+
+    def _align_loss_ratios(self, common_ratios):
+        # Fixed union of mapped grids; weights change probabilities, not knots.
+        # Keep the existing composite-model grid policy and shared models.
+        ratios = {lt: common_ratios.get(lt) or tuple(
+            sorted({x for rm in self.values() for x in rm.loss_ratios[lt]}))
+                  for lt in self.loss_types}
+        for rid, rm in self.items():
+            if rm.loss_ratios != ratios:
+                self[rid] = copy.copy(rm)
+                self[rid].loss_ratios = ratios
+
     def output(self, asset_df, haz, sec_losses=(), rndgen=None):
         """
         Compute averages by using the taxonomy mapping
@@ -1722,10 +1743,14 @@ class RiskComputer(dict):
                 elif len(outs) > 1:
                     if outs[0].dtype.names:
                         # tested case_lisa with a composite array 'loss', 'poe'
-                        out[lt] = outs[0]
-                        poes = numpy.sum([out['poe'] * wei for out, wei in zip(
-                            outs, weights[peril, lt])], axis=0)
-                        out[lt]['poe'] = poes
+                        pairs = list(zip(outs, weights[peril, lt]))
+                        if self.calculation_mode == 'classical_risk':
+                            # Zero-weight models contribute knots, not PoEs.
+                            nonzero = [(c, w) for c, w in pairs if w != 0]
+                            pairs = nonzero or pairs
+                        out[lt] = outs[0].copy()
+                        out[lt]['poe'] = numpy.sum(
+                            [c['poe'] * w for c, w in pairs], axis=0)
                     else:
                         # for oq-risk-tests test_ebd
                         out[lt] = numpy.average(

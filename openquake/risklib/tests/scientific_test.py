@@ -18,11 +18,16 @@
 
 import unittest
 import pickle
+import os
+import tempfile
+from types import SimpleNamespace
 import toml
 
 import numpy
 import pandas
 import matplotlib.pyplot as plt
+from openquake.baselib import hdf5
+from openquake.baselib.general import DictArray
 from openquake.risklib import riskmodels, scientific
 
 PLOTTING = False
@@ -680,6 +685,186 @@ class ComposeDDSTestCase(unittest.TestCase):
 
 
 class RiskComputerTestCase(unittest.TestCase):
+    poes = numpy.array([0.9, 0.8, 0.6, 0.3, 0.1, 0.01])
+
+    def _classical_model(self, ratios, ids=('a', 'b')):
+        imtls = DictArray({'PGA': [0.01, 0.05, 0.1, 0.2, 0.4, 0.8]})
+        oq = SimpleNamespace(
+            calculation_mode='classical_risk', imtls=imtls,
+            investigation_time=1., risk_investigation_time=1.,
+            lrem_steps_per_interval=1, steps_per_interval=1,
+            time_event=None, minimum_asset_loss={lt: 0. for lt in ratios[0]},
+            minimum_intensity={'PGA': 0.}, ignore_covs=False, impact=False,
+            set_risk_imts=lambda rfs: ['groundshaking'])
+        rfs = riskmodels.RiskFuncList()
+        rfs.limit_states = []
+        for rid, by_lt in zip(ids, ratios):
+            for lt, values in by_lt.items():
+                imls = [0.1, 0.2, 0.4, 0.8][:len(values)]
+                vf = scientific.VulnerabilityFunction(rid, 'PGA', imls,
+                                                      values)
+                vf.peril = 'groundshaking'
+                vf.loss_type = lt
+                vf.init()
+                rfs.append(vf)
+        return riskmodels.CompositeRiskModel(oq, rfs)
+
+    def _classical_output(self, crm, ids, weights, order):
+        crm.tmap_df = pandas.DataFrame(dict(
+            taxi=0, country='?', peril='*', risk_id=ids,
+            weight=weights)).iloc[order]
+        assets = pandas.DataFrame({'value-' + lt: [1., 2.]
+                                    for lt in crm.loss_types})
+        rc = scientific.RiskComputer(crm, 0)
+        [out] = rc.output(assets, self.poes)
+        return rc, out
+
+    def test_classical_padded_loss_map(self):
+        losses = numpy.array([0., 10., 20., numpy.nan, numpy.nan])
+        poes = numpy.array([.8, .3, .1, numpy.nan, numpy.nan])
+        for probability in (.9, .5, .1, .01):
+            aac(scientific.conditional_loss_ratio(losses, poes, probability),
+                scientific.conditional_loss_ratio(
+                    losses[:3], poes[:3], probability))
+        self.assertTrue(numpy.isnan(scientific.conditional_loss_ratio(
+            numpy.full(3, numpy.nan), numpy.full(3, numpy.nan), .1)))
+
+    def test_classical_loss_ratio_alignment(self):
+        a = [0.05, 0.15, 0.30]
+        b = [0.30, 0.60, 0.90]
+        for ratios_b in (a, b, b + [0.95]):
+            # Different loss types can need grids from different models.
+            ratios = [dict(structural=a, contents=b),
+                      dict(structural=ratios_b, contents=a)]
+            crm = self._classical_model(ratios)
+            original = {rid: rm.loss_ratios.copy()
+                        for rid, rm in crm.items()}
+            weights = [0.25, 0.75]
+            rc, expected = self._classical_output(
+                crm, ['a', 'b'], weights, [0, 1])
+            for lt in crm.loss_types:
+                grid = rc['a'].loss_ratios[lt]
+                self.assertEqual(rc['b'].loss_ratios[lt], grid)
+                curves = [scientific.classical(
+                    rm.risk_functions['groundshaking'][lt],
+                    rm.hazard_imtls['PGA'], self.poes, grid, 1., 1.)[1]
+                    for rm in crm.values()]
+                aac(expected[lt]['loss'], numpy.outer([1., 2.], grid))
+                aac(expected[lt]['poe'], numpy.tile(numpy.average(
+                    curves, axis=0, weights=weights), (2, 1)))
+            # Mapping order and the names of risk models are immaterial.
+            for ids in (('a', 'b'), ('b', 'a')):
+                renamed = self._classical_model(ratios, ids)
+                for order in ([0, 1], [1, 0]):
+                    _, out = self._classical_output(
+                        renamed, list(ids), weights, order)
+                    for lt in crm.loss_types:
+                        aac(out[lt]['loss'], expected[lt]['loss'])
+                        aac(out[lt]['poe'], expected[lt]['poe'])
+            for rid, rm in crm.items():
+                self.assertEqual(rm.loss_ratios, original[rid])
+
+    def test_classical_already_aligned(self):
+        a = [0.05, 0.15, 0.30]
+        for b in (a, a + [0.60]):
+            crm = self._classical_model([dict(structural=a),
+                                         dict(structural=b)])
+            rc, out = self._classical_output(crm, ['a', 'b'],
+                                             [0.25, 0.75], [0, 1])
+            if a == b:
+                for rid in rc:
+                    self.assertIs(rc[rid], crm[rid])
+            # if the lengths are different the longest grid is used
+            grid = crm['b'].loss_ratios['structural']
+            for rid in rc:
+                self.assertEqual(rc[rid].loss_ratios['structural'], grid)
+            aac(out['structural']['loss'], numpy.outer([1., 2.], grid))
+
+    def test_classical_zero_weight_grid(self):
+        ratios = [dict(structural=[0.05, 0.15, 0.30]),
+                  dict(structural=[0.30, 0.60, 0.90])]
+        crm = self._classical_model(ratios)
+        grid = tuple(sorted({x for rm in crm.values()
+                             for x in rm.loss_ratios['structural']}))
+        for active in ('a', 'b'):
+            single_rc, single = self._classical_output(
+                crm, [active], [1.], [0])
+            self.assertIs(single_rc[active], crm[active])
+            weights = [1. if rid == active else 0. for rid in ('a', 'b')]
+            for order in ([0, 1], [1, 0]):
+                _, out = self._classical_output(
+                    crm, ['a', 'b'], weights, order)
+                # A listed zero-weight model can refine the fixed grid,
+                # but cannot change the probability at existing nodes.
+                aac(out['structural']['loss'], numpy.outer([1., 2.], grid))
+                idx = [grid.index(x)
+                       for x in crm[active].loss_ratios['structural']]
+                aac(out['structural']['poe'][:, idx],
+                    single['structural']['poe'])
+            _, after = self._classical_output(crm, [active], [1.], [0])
+            numpy.testing.assert_array_equal(after['structural'],
+                                             single['structural'])
+
+    def test_classical_zero_weight_mixture(self):
+        ratios = [dict(structural=[0.05, 0.15, 0.30]),
+                  dict(structural=[0.15, 0.30, 0.60]),
+                  dict(structural=[0.30, 0.60, 0.90])]
+        crm = self._classical_model(ratios, ('a', 'b', 'c'))
+        _, expected = self._classical_output(
+            crm, ['a', 'b'], [0.25, 0.75], [0, 1])
+        grid_ab = tuple(sorted({x for rid in ('a', 'b')
+                               for x in crm[rid].loss_ratios['structural']}))
+        grid_abc = tuple(sorted({x for rm in crm.values()
+                                for x in rm.loss_ratios['structural']}))
+        idx = [grid_abc.index(x) for x in grid_ab]
+        for order in ([0, 1, 2], [2, 1, 0]):
+            _, out = self._classical_output(
+                crm, ['a', 'b', 'c'], [0.25, 0.75, 0.], order)
+            aac(out['structural']['loss'], numpy.outer([1., 2.], grid_abc))
+            aac(out['structural']['poe'][:, idx],
+                expected['structural']['poe'])
+
+    def test_classical_weight_continuity(self):
+        ratios = [dict(structural=[0.05, 0.15, 0.30]),
+                  dict(structural=[0.30, 0.60, 0.90])]
+        crm = self._classical_model(ratios)
+        means = []
+        for weight in (0., 1e-6, 1e-3, .25, .5, .75, 1.):
+            _, out = self._classical_output(
+                crm, ['a', 'b'], [1. - weight, weight], [0, 1])
+            means.append(scientific.average_loss(out['structural'][0]))
+        self.assertGreater(means[1], means[0])
+        # Fixed-grid endpoint areas established by the independent
+        # reviewer-case oracle; not the separate one-model coarse integral.
+        aac(means[0], 0.1586720867208672, rtol=1e-9)
+        aac(means[1], 0.15867242818428182, rtol=1e-9)
+        weights = numpy.array([0., 1e-6, 1e-3, .25, .5, .75, 1.])
+        aac(means, means[0] + weights * (means[-1] - means[0]),
+            rtol=1e-9, atol=1e-12)
+
+    def test_classical_loss_ratio_roundtrip(self):
+        ratios = [dict(structural=[0.05, 0.15, 0.30]),
+                  dict(structural=[0.30, 0.60, 0.90])]
+        crm = self._classical_model(ratios)
+        _, expected = self._classical_output(
+            crm, ['a', 'b'], [0.25, 0.75], [1, 0])
+        # Use the same datasets as the calculator's save_crmodel method.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, 'risk.hdf5')
+            with hdf5.File(path, 'w') as h5:
+                h5.create_df('crm', crm.to_dframe(), **crm.get_attrs())
+                h5.create_df('taxmap', crm.tmap_df)
+            with hdf5.File(path, 'r') as h5:
+                restored = riskmodels.CompositeRiskModel.read(h5, crm.oqparam)
+                assets = pandas.DataFrame({'value-structural': [1., 2.]})
+                rc = scientific.RiskComputer(restored, 0)
+                [out] = rc.output(assets, self.poes)
+        numpy.testing.assert_array_equal(out['structural'],
+                                         expected['structural'])
+        grid = {x for rm in crm.values()
+                for x in rm.loss_ratios['structural']}
+        self.assertEqual(out['structural'].shape[1], len(grid))
+
     def test1(self):
         dic = {'calculation_mode': 'event_based_risk',
                'risk_functions': {

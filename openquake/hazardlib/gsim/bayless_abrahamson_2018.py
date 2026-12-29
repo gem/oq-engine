@@ -201,18 +201,9 @@ def _get_nl_site_response(ctx, ln_ir_outcrop, coeff_nl, lowess_matrix):
         [number of freqs, number of sites]
     """
     vsref_nl = 760.0
-    num_sites = len(ctx.vs30)
-    num_freqs = coeff_nl.shape[0]
-
-    # Updating the matrix with the coefficients. This has shape (number of
-    # frequencies) * (number of coeffs) * (number of sites)
-    coeff_nl = np.expand_dims(coeff_nl, 2)
-    coeff_nl = np.repeat(coeff_nl, num_sites, 2)
-
-    # Updating the matrix with Vs30 values. This has shape (number of
-    # frequencies) * (number of sites)
-    vs30 = np.tile(ctx.vs30, (num_freqs, 1))
-    ln_ir_outcrop = np.tile(ln_ir_outcrop, (num_freqs, 1))
+    # Broadcast frequency coefficients against site values.
+    coeff_nl = coeff_nl[:, :, None]
+    vs30 = ctx.vs30
 
     # Computing
     t1 = np.exp(coeff_nl[:, 2] * (np.minimum(vs30, vsref_nl)-360.))
@@ -225,7 +216,7 @@ def _get_nl_site_response(ctx, ln_ir_outcrop, coeff_nl, lowess_matrix):
 
     # Applying correction as described at page 2093 in BA18: from the
     # minimum on, each column is set to its minimum
-    below = np.arange(num_freqs)[:, None] >= idxs[None, :]
+    below = np.arange(len(fnl_0))[:, None] >= idxs[None, :]
     fnl_0 = np.where(below, fnl_0.min(axis=0)[None, :], fnl_0)
     # Smooth after flattening, as in smooth2(fNL_mod0, 20, 'lowess').
     return lowess_matrix @ fnl_0

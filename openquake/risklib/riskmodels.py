@@ -233,7 +233,7 @@ def rescale(curves, values):
     A, _, C = curves.shape
     assert A == len(values), (A, len(values))
     array = numpy.zeros((A, C), loss_poe_dt)
-    array['loss'] = [c * v for c, v in zip(curves[:, 0], values)]
+    array['loss'] = curves[:, 0] * values[:, None]
     array['poe'] = curves[:, 1]
     return array
 
@@ -283,7 +283,6 @@ class RiskModel(object):
     :param risk_functions: a dict peril -> (loss_type, kind) -> risk_function
     """
     time_event = None  # used in scenario_risk
-    compositemodel = None  # set by get_crmodel
 
     def __init__(self, calcmode, taxonomy, risk_functions, **kw):
         self.calcmode = calcmode
@@ -374,8 +373,7 @@ class RiskModel(object):
         """
         n = len(assets)
         vf = self.risk_functions[peril][loss_type]
-        lratios = self.compositemodel.common_ratios.get(
-            loss_type, self.loss_ratios[loss_type])
+        lratios = self.loss_ratios[loss_type]
         imls = self.hazard_imtls[vf.imt]
         poes = hazard_curve[self.hazard_imtls(vf.imt)]
         if loss_type == 'occupants':
@@ -383,9 +381,9 @@ class RiskModel(object):
         else:
             values = assets['value-' + loss_type].to_numpy()
         rtime = self.risk_investigation_time or self.investigation_time
-        lrcurves = numpy.array(
-            [scientific.classical(
-                vf, imls, poes, lratios, self.investigation_time, rtime)] * n)
+        curve = scientific.classical(
+            vf, imls, poes, lratios, self.investigation_time, rtime)
+        lrcurves = numpy.broadcast_to(curve, (n,) + curve.shape)
         return rescale(lrcurves, values)
 
     def classical_bcr(self, peril, loss_type, assets, hazard, rng=None):
@@ -825,7 +823,6 @@ class CompositeRiskModel(collections.abc.Mapping):
         self.lti = {lt: li for li, lt in enumerate(self.loss_types)}
         self.distributions = set()
         for rm in self._riskmodels.values():
-            rm.compositemodel = self
             for lt, rf in rm.risk_functions.items():
                 if hasattr(rf, 'distribution_name'):
                     self.distributions.add(rf.distribution_name)
@@ -999,7 +996,6 @@ class CompositeRiskModel(collections.abc.Mapping):
         for riskid, rm in self._riskmodels.items():
             if riskid in taxonomies:
                 new._riskmodels[riskid] = rm
-                rm.compositemodel = new
         # Preserve list metadata without serializing unused risk functions.
         # In impact test case 1, this shrinks the worker model from
         # 65.8 MiB to 0.84 MiB.
