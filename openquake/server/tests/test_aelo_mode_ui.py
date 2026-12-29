@@ -166,6 +166,26 @@ class TestAeloFormErrors:
         assert response_info.value.status == 400
         expect(dialog).to_be_visible()
 
+    def test_vs30_highlight_after_selecting_asce(self, authenticated_page):
+        page = authenticated_page
+        vs30 = page.locator('#vs30')
+        normal_background = vs30.evaluate(
+            'input => getComputedStyle(input).backgroundColor')
+        page.wait_for_function('!$.isEmptyObject(window.AELO.site_classes)')
+        with page.expect_response('**/v1/calc/aelo_run') as response_info:
+            page.locator('#submit_aelo_calc').click()
+        assert response_info.value.status == 400
+        assert 'vs30' in response_info.value.json()['invalid_inputs']
+        dialog = page.locator('#errorDialog')
+        expect(dialog).to_be_visible()
+        expect(vs30).to_have_css('background-color', 'rgb(242, 222, 222)')
+        dialog.get_by_role('button', name='Close').click()
+        page.locator('#asce_version').select_option('ASCE7-22')
+        expect(page.locator('#site_class')).to_have_value('BC')
+        expect(vs30).to_be_disabled()
+        expect(vs30).to_have_value('760')
+        expect(vs30).to_have_css('background-color', normal_background)
+
     def test_submit_missing_inputs(self, aelo_form):
         page = aelo_form
         button = page.locator('#submit_aelo_calc')

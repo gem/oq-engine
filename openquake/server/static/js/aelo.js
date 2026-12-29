@@ -25,6 +25,7 @@ window.initAeloForm = function() {
         const input_vs30 = $('input#vs30');
         const asce_version = $("#asce_version").val();
         if (!site_class) return;
+        input_vs30.css('background-color', '');
         if (site_class === 'custom') {
             input_vs30.prop('disabled', false);
             input_vs30.val('');
