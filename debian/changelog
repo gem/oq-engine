@@ -3,6 +3,8 @@
     independently of the risk investigation time.
 
   [Michele Simionato]
+  * Fixed an error in classical_bcr calculations when a taxonomy is mapped
+    to multiple risk models
   * Fixed the impact jobs producing country reports, which were marked as
     complete before their outputs were available.
   * Prevent event ID collisions when merging sparse HDF5 GMFs.
