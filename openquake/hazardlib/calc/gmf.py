@@ -128,7 +128,7 @@ class EventSamplingGrid:
         model = computer.within_event_model
         params = computer.cmaker.oq.within_event_correlation_params
         context = computer.correlation_context
-        if getattr(model, 'RUPTURE_INDEPENDENT', False):
+        if model.RUPTURE_INDEPENDENT:
             context = None
         key = (type(model), repr(params), tuple(computer.imts), context)
         if self.key != key:
