@@ -330,10 +330,10 @@ giving priority to neighbours within half a cell even across cell boundaries.
 Conditional errors are independent between groups. This approximation can
 underestimate correlation between nearby sites in different groups.
 
-For joint Gaussian conditioning, a target and a station sharing a site ID
-use the same simulated prior value. The engine includes station uncertainty
-in the observation system. Finite truncated joint conditioning remains
-unsupported.
+For joint Gaussian conditioning, a target and a station at the same
+coordinates use the same simulated prior value. The engine includes
+station uncertainty in the observation system. Finite truncated joint
+conditioning remains unsupported.
 
 Configuration examples are provided in the User Guide for
 :ref:`scenario hazard <scenario-hazard-params>`,

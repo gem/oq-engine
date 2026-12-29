@@ -154,14 +154,16 @@ matrix whose dimensions are the number of targets multiplied by the number of
 IMTs. This is retained as a reference for small calculations but is infeasible
 for realistic regional grids.
 
-For sufficiently large regular grids and compatible joint models, the engine
-therefore uses circulant embedding to generate an unconditional target field
-and Matheron substitution to condition it. Paired unconditional values are
-generated at the target grid and station locations; the difference between
-the observed and simulated station values is then propagated to the target
-field with the same covariance weights used for the conditional mean. This
-applies the conditional-Gaussian transform without forming its dense target
-covariance.
+With a compatible joint model and
+``correlation_strategy = circulant_embedding``, the engine generates an
+unconditional field at the target and station locations. It uses a regular
+target grid directly when possible. For irregularly spaced sites, it builds
+a temporary grid covering the targets and stations. The ground motion
+models are evaluated at the original locations in both cases.
+
+Matheron substitution propagates the difference between observed and
+simulated station values to the targets using the same regression weights
+as the conditional mean. This avoids forming the dense target covariance.
 
 This follows the same broad strategy used by Engler et al. (2025) for
 post-earthquake impact modelling: generate an unconditional within-event
@@ -170,16 +172,18 @@ kriging. The OpenQuake engine expresses the complete between- and within-event
 update as the joint Matheron substitution above, rather than realizing the
 conditional components in separate stages.
 
-Stations that coincide with grid cells share their simulated values exactly.
-Off-grid stations use the fourth-order local-kriging approximation proposed by
-Bailey et al. (2022). Stations occupying the same grid box are simulated
-jointly across all IMTs, while conditional errors belonging to different grid
-boxes are treated as independent. Regression weights and GMFs are processed
-in batches governed by ``memory.conditioned_gmf_gb``.
+Targets and stations at the same coordinates share one simulated
+within-event residual for each IMT. The engine uses fourth-order local
+kriging for off-grid locations following Bailey et al. (2022). It samples
+nearby locations jointly across IMTs within each group and treats the
+conditional errors of different groups as independent.
 
-``DuNing2021`` is currently enabled for this scalable joint path. Other joint
-models retain dense sampling until their structured embeddings have been
-validated.
+The engine builds the regression weights in chunks and reuses them across
+batches of fields. Local workers share the ``memory.conditioned_gmf_gb``
+budget. Reducing the number of workers allows each branch to use a larger
+grid or more IMTs, including IMTs observed only at stations.
+
+Both ``DuNing2021`` and ``DuNing2021Interpolated`` support this approach.
 
 The scalable joint path currently supports untruncated Gaussian conditioning.
 Finite truncated multivariate-normal sampling is not available for joint
