@@ -53,6 +53,7 @@ TRUNCATION_THRESHOLD = 1E-9
 # For small irregular subsets a single dense solve is cheaper than an FFT
 # with the padding needed by the long-range Du-Ning components.
 DENSE_DIMENSION = 1024
+DENSE_BYTES_PER_ENTRY = 32
 
 
 class _DenseSubset:
@@ -675,6 +676,17 @@ class GmfComputer(object):
         self._ce_checked = True
         return self._ce_factor
 
+    def _dense_fallback(self, budget, exc):
+        # The speed threshold does not apply when the embedding fails.
+        required = DENSE_BYTES_PER_ENTRY * (self.N * self.M) ** 2
+        if required > budget:
+            raise ValueError(
+                f'Cannot build the embedding ({exc}). Dense sampling '
+                f'requires {required:,} bytes but the correlation budget '
+                f'is {budget:,} bytes') from exc
+        logging.warning('Falling back to dense correlation: %s', exc)
+        return _DenseSubset(self)
+
     def _sampling_factor(self, budget):
         # Preserve direct sampling of an existing lattice, including holes.
         model = self.within_event_model
@@ -685,7 +697,7 @@ class GmfComputer(object):
         except ValueError:
             dimension = self.N * self.M
             if (dimension <= DENSE_DIMENSION and
-                    32 * dimension ** 2 <= budget):
+                    DENSE_BYTES_PER_ENTRY * dimension ** 2 <= budget):
                 return _DenseSubset(self)
             layout, points = RegularGridLayout.covering(self.sites, margin=4)
             local = LocalKrigingFactor.from_points(
@@ -703,11 +715,8 @@ class GmfComputer(object):
             factor = CirculantEmbeddingFactor.build(
                 model, self.imts, layout.grid_shape, layout.spacing,
                 component, context, site_indices, memory_budget=budget)
-        except ValueError:
-            dimension = self.N * self.M
-            if dimension <= DENSE_DIMENSION and 32 * dimension ** 2 <= budget:
-                return _DenseSubset(self)
-            raise
+        except ValueError as exc:
+            return self._dense_fallback(budget, exc)
         logging.info(
             'Using circulant embedding for %s: grid=%sx%s, '
             'occupancy=%.1f%%, embedding=%sx%s, factor=%s',

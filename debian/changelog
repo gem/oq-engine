@@ -54,6 +54,8 @@
   [Anirudh Rao]
   * Enabled correlated scenario GMFs at irregularly spaced sites using
     circulant embedding and local kriging
+  * Retained the Cholesky fallback for fine regular grids when the
+    embedding fails and the dense factorization fits in memory
 
   [Christopher Brooks]
   * Added an optional `pga_floor` parameter to GridAdjustedGMPE, raising the

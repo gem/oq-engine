@@ -72,12 +72,12 @@ def build_computer(sites, factor=None, seed=7):
     return computer
 
 
-def regular_sites(shape):
+def regular_sites(shape, spacing=1_000):
     y, x = numpy.indices(shape)
     transformer = Transformer.from_crs(32610, 4326, always_xy=True)
     lons, lats = transformer.transform(
-        500_000 + x.ravel() * 1_000,
-        4_200_000 + y.ravel() * 1_000)
+        500_000 + x.ravel() * spacing,
+        4_200_000 + y.ravel() * spacing)
     return SiteCollection.from_points(lons, lats)
 
 
@@ -118,6 +118,19 @@ def test_ce_selection(model_cls):
     assert factor.grid_shape == (2, 3)
     assert factor.output_size == len(IMTS) * len(sites)
     numpy.testing.assert_array_equal(factor.site_indices, [4, 0, 2])
+
+
+def test_fine_regular_grid():
+    # At 100 m spacing the embedding fails even at the last multiplier.
+    # 24 x 24 sites and two IMTs exceed the dense speed threshold.
+    computer = build_computer(regular_sites((24, 24), spacing=100))
+    factor = computer._get_ce_factor()
+    samples = computer.rng.standard_normal((factor.input_size, 2))
+    fields = factor.apply(samples)
+    assert fields.shape == (computer.N * computer.M, 2)
+    assert numpy.isfinite(fields).all()
+    with pytest.raises(ValueError, match='budget'):
+        computer._sampling_factor(1)
 
 
 def test_ce_selection_with_off_grid_complete_sites():
