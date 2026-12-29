@@ -1,6 +1,8 @@
   [Johnny Kao]
   * Compute classical benefit-cost ratios from one-year loss curves,
     independently of the risk investigation time.
+  * Align loss-ratio grids using their union when combining classical risk
+    models in a taxonomy mapping.
 
   [Michele Simionato]
   * Fixed an error in classical_bcr calculations when a taxonomy is mapped
