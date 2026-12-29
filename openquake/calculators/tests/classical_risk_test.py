@@ -16,6 +16,10 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with OpenQuake. If not, see <http://www.gnu.org/licenses/>.
 
+import numpy
+import pandas
+from openquake.risklib import scientific
+from openquake.calculators.export.risk import get_loss_maps
 from openquake.qa_tests_data.classical_risk import (
     case_1, case_2, case_3, case_4, case_5, case_lisa, case_master)
 from openquake.calculators.tests import CalculatorTestCase, strip_calc_id
@@ -39,6 +43,39 @@ class ClassicalRiskTestCase(CalculatorTestCase):
 
         [fname] = export(('avg_losses-stats', 'csv'), self.calc.datastore)
         self.assertEqualFiles('expected/avg_losses-mean.csv', fname)
+
+    def test_mixed_taxonomies(self):
+        self.run_calc(case_2.__file__, 'job_mixed.ini')
+        dstore = self.calc.datastore
+        curves = dstore['loss_curves-stats']['structural'][:, 0]
+        ids = [aid.decode() for aid in dstore['assetcol']['id']]
+        counts = dict(zip(ids, numpy.isfinite(curves['losses']).sum(axis=1)))
+        # The two single-model curves are padded to the union's length.
+        self.assertEqual(counts, dict(a1=5, a2=5, a3=7))
+        self.assertEqual(curves.shape[0], 3)
+        with self.subTest('loss maps'):
+            maps = get_loss_maps(dstore, 'stats')['structural'][:, 0]
+            for i, curve in enumerate(curves):
+                valid = numpy.isfinite(curve['losses'])
+                for poe in self.calc.oqparam.conditional_loss_poes:
+                    expected = scientific.conditional_loss_ratio(
+                        curve['losses'][valid], curve['poes'][valid], poe)
+                    actual = maps['poe-%s' % poe][i]
+                    self.assertTrue(numpy.isfinite(actual))
+                    numpy.testing.assert_allclose(actual, expected)
+        with self.subTest('loss curve CSV'):
+            [fname] = export(('loss_curves/mean', 'csv'), dstore)
+            df = pandas.read_csv(fname, comment='#')
+            self.assertEqual(df.groupby('asset_id').size().to_dict(), counts)
+            self.assertTrue(numpy.isfinite(
+                df[['loss_value', 'loss_ratio', 'poe']]).all().all())
+            for aid, curve in zip(ids, curves):
+                valid = numpy.isfinite(curve['losses'])
+                rows = df[df.asset_id == aid]
+                numpy.testing.assert_allclose(
+                    rows.loss_value, curve['losses'][valid], rtol=1E-5)
+                numpy.testing.assert_allclose(
+                    rows.poe, curve['poes'][valid], rtol=1E-5)
 
     def test_prob_above1(self):
         with self.assertRaises(InvalidFile) as ctx:
