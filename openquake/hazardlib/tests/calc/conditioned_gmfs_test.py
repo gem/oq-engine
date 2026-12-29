@@ -571,12 +571,16 @@ def test_ce_prior_covariance():
     aac(weights.posterior_mean(), full.posterior_mean())
 
 
-def test_irregular_posterior():
+@pytest.mark.parametrize("separate", [False, True])
+def test_irregular_posterior(separate):
     # One local group spans the central meridian. The two observations
     # are also targets, with different ordering and nonzero uncertainty.
     sites = _sitecol([-150, -50, 50, 150],
                      [4200250, 4200230, 4200210, 4200250])
     stations = sites.filtered([3, 0])
+    if separate:
+        # Independent collections can reuse target IDs at other locations.
+        stations = SiteCollection.from_points(stations.lons, stations.lats)
     data = pandas.DataFrame({'PGA_mean': [1.2, .8], 'PGA_std': [.1, .2]})
     imts = [PGA(), SA(.3)]
     model = DuNing2021()

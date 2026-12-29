@@ -747,38 +747,32 @@ def build_station_conditioning(inp, mean_stds_D, DD):
         cov_YD_YD_inv)
 
 
-def _target_grid(inp):
-    """Return the regular target sites after excluding station locations."""
-    is_station = numpy.isin(inp.sites_Y.sids, inp.sites_D.sids)
-    grid_sites = inp.sites_Y.filter(~is_station)
-    if grid_sites is None or len(grid_sites) < 4:
-        raise ValueError(
-            'Circulant conditioning requires at least four non-station '
-            'target grid sites')
-    return grid_sites
-
-
 def _prior_sites(inp):
-    # Include every site once, even when an observation is also a target.
-    # Return indices in the original order of each collection.
+    # Independent site collections can assign the same ID to different
+    # locations. A shared location must have just one within-event draw.
     targets, stations = inp.sites_Y, inp.sites_D
-    sids = numpy.concatenate((targets.sids, stations.sids))
-    _, pos, inverse = numpy.unique(
-        sids, return_index=True, return_inverse=True)
-    mesh = Mesh(numpy.concatenate((targets.lons, stations.lons))[pos],
-                numpy.concatenate((targets.lats, stations.lats))[pos])
-    return mesh, inverse[:len(targets)], inverse[len(targets):]
+    coords = numpy.column_stack((
+        numpy.concatenate((targets.lons, stations.lons)),
+        numpy.concatenate((targets.lats, stations.lats))))
+    unique, inverse = numpy.unique(coords, axis=0, return_inverse=True)
+    inverse = inverse.ravel()
+    return Mesh(*unique.T), inverse[:len(targets)], inverse[len(targets):]
 
 
-def _conditioning_layout(inp, order):
-    # Fit the target lattice and pad it around the station sites.
-    try:
-        layout = RegularGridLayout.from_sites(_target_grid(inp), crs=inp.crs)
-    except ValueError:
-        sites, _, _ = _prior_sites(inp)
-        layout, _ = RegularGridLayout.covering(sites, order)
-        return layout
-    return layout.expanded(inp.sites_D, order)
+def _conditioning_layout(inp, order, prior):
+    # Infer a regular target grid without the stations. If that fails,
+    # enclose the entire joint field in a padded internal grid.
+    sites, targets, stations = prior
+    grid = inp.sites_Y.filter(~numpy.isin(targets, stations))
+    if grid is not None and len(grid) >= 4:
+        try:
+            layout = RegularGridLayout.from_sites(grid, crs=inp.crs)
+        except ValueError:
+            pass
+        else:
+            return layout.expanded(inp.sites_D, order)
+    layout, _ = RegularGridLayout.covering(sites, order)
+    return layout
 
 
 @dataclass(frozen=True)
@@ -806,16 +800,19 @@ class CirculantConditioningSampler:
                 self.station_factor.nbytes)
 
     @classmethod
-    def build(cls, inp, station, order=4, layout=None, memory_budget=None):
+    def build(cls, inp, station, order=4, layout=None, memory_budget=None,
+              prior=None):
         """Build the CE and local-kriging factors for one station system."""
         model = inp.within_event_model
         if not model.SUPPORTS_CIRCULANT_EMBEDDING:
             raise ValueError(
                 f'{model.__class__.__name__} is not enabled for '
                 'circulant embedding')
+        if prior is None:
+            prior = _prior_sites(inp)
         if layout is None:
-            layout = _conditioning_layout(inp, order)
-        sites, targets, stations = _prior_sites(inp)
+            layout = _conditioning_layout(inp, order, prior)
+        sites, targets, stations = prior
         points = numpy.column_stack(layout.grid_coordinates(sites))
         internal = not len(layout.site_indices)
         station_factor = LocalKrigingFactor.from_points(
@@ -1535,14 +1532,15 @@ def _conditioning_batch_size(computer, sampler, weights, memory_budget):
 def conditioned_ce(computer, conditioner, memory_budget, monitor):
     """Yield scalable station-conditioned GMF tables in bounded batches."""
     order = 4
-    layout = _conditioning_layout(conditioner.inp, order)
+    prior = _prior_sites(conditioner.inp)
+    layout = _conditioning_layout(conditioner.inp, order, prior)
     DD = _layout_distances(
         layout, conditioner.inp.sites_D, conditioner.inp.sites_D)
     station = build_station_conditioning(
         conditioner.inp, conditioner.mean_stds_D, DD)
     log_event_posterior(conditioner, station)
     sampler = CirculantConditioningSampler.build(
-        conditioner.inp, station, order, layout, memory_budget)
+        conditioner.inp, station, order, layout, memory_budget, prior)
     regression = computer.M * computer.N * len(station.zeta_D) * 8
     if sampler.nbytes + regression > memory_budget:
         raise ValueError('Insufficient memory for CE regression weights')
