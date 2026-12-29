@@ -534,6 +534,40 @@ class ClassicalDamageTestCase(unittest.TestCase):
 
 
 class LossesByEventTestCase(unittest.TestCase):
+    def test_sparse_loss_curve(self):
+        # A sparse table represents the same events as an explicit zero prefix.
+        periods = [1, 2, 10, 20, 24, 25, 30, 50, 100, 101]
+        for dtype in (numpy.float32, numpy.float64):
+            losses = numpy.array([8, 2, 4], dtype=dtype)
+            for sorting in (True, False):
+                dense = numpy.zeros(100, dtype=dtype)
+                dense[-3:] = losses
+                expected = scientific.losses_by_period(
+                    dense, periods, 100, 100., sorting)['curve']
+                actual = scientific.losses_by_period(
+                    losses, periods, 100, 100., sorting)['curve']
+                numpy.testing.assert_array_equal(actual, expected)
+                self.assertEqual(actual.dtype, expected.dtype)
+                # In particular, the interpolation between zero and the
+                # smallest loss must not be discarded.
+                self.assertEqual(actual[5], 0.)
+                self.assertGreater(actual[6], 0.)
+                self.assertTrue(numpy.isnan(actual[-1]))
+
+    def test_sparse_loss_curve_pla(self):
+        # The amplification function must still see every event period.
+        calls = []
+
+        def factor(periods):
+            calls.append(periods.copy())
+            return numpy.ones_like(periods)
+
+        result = scientific.losses_by_period(
+            [2., 4., 8.], [1, 25, 30, 100], 100, 100., pla_factor=factor)
+        numpy.testing.assert_array_equal(calls[0], 100 / numpy.arange(
+            100, 0., -1))
+        numpy.testing.assert_array_equal(result['curve'], result['pla_curve'])
+
     def test_convergency(self):
         # testing convergency of the mean curve
         periods = [10, 20, 50, 100, 150, 200, 250]
