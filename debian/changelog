@@ -1,6 +1,7 @@
   [Johnny Kao]
+  * Reduced peak memory usage when checksumming large input files
   * Reduced memory and computation for sparse loss curves by avoiding
-    unnecessary zero-loss padding when post-loss amplification is disabled.
+    unnecessary zero-loss padding when post-loss amplification is disabled
   * Compute classical benefit-cost ratios from one-year loss curves,
     independently of the risk investigation time.
 
