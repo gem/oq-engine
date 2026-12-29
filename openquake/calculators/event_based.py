@@ -458,6 +458,17 @@ def read_cmaker_rups(oq, rup_acc, dstore):
     return cmaker_rups
 
 
+def _ce_workers(num_gsims):
+    # Each streamed task releases its factors before starting the next
+    # GMM. Only the branches running concurrently need workspace.
+    distribute = parallel.oq_distribute()
+    if distribute == 'no':
+        return 1
+    if distribute == 'processpool':
+        return min(num_gsims, parallel.num_cores)
+    return num_gsims
+
+
 def _conditioned_memory(
         computer, num_stations, G, N, compute_covs, memory_limit):
     """Estimate peak arrays used by conditioned-GMF worker tasks."""
@@ -478,7 +489,7 @@ def _conditioned_memory(
         block = min(T * Q, max(elements_per_site, block))
         chunks = 6 * block * 8
         size = G * (weights + station + one_field + chunks)
-        detail = (f'{G=} * ({humansize(weights)} regression weights + '
+        detail = (f'{G} workers * ({humansize(weights)} regression weights + '
                   f'{humansize(station)} stations + '
                   f'{humansize(one_field)} minimum field workspace + '
                   f'{humansize(chunks)} chunks)')
@@ -577,8 +588,9 @@ def run_conditioned(oq, proxy, full_lt, calc, station_data, station_sites,
                 'supported by joint within-event correlation models')
         memory_limit = int(
             float(config.memory.conditioned_gmf_gb) * 1024**3)
+        workers = _ce_workers(G) if scalable else G
         size, detail, matrices, block = _conditioned_memory(
-            computer, len(station_sites), G, N, compute_covs,
+            computer, len(station_sites), workers, N, compute_covs,
             memory_limit)
         logging.info(
             'Requiring %s for %s [%s]',
@@ -601,7 +613,7 @@ def run_conditioned(oq, proxy, full_lt, calc, station_data, station_sites,
         ebr.rupture, cmaker, computer.inp,
         compute_covs=compute_covs and not scalable)
     if scalable:
-        worker_budget = memory_limit // G
+        worker_budget = memory_limit // workers
         for conditioner in pre.conditioners:
             smap.submit((computer, conditioner, worker_budget))
         for gmf_df in smap:

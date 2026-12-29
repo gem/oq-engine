@@ -64,6 +64,16 @@ def test_merge_dics_times():
     numpy.testing.assert_equal(out['times']['rup_id'], [1])
 
 
+def test_ce_workers(monkeypatch):
+    # The L'Aquila scenario has 15 branches, but only four local workers.
+    monkeypatch.setenv('OQ_DISTRIBUTE', 'processpool')
+    monkeypatch.setattr(event_based.parallel, 'num_cores', 4)
+    assert event_based._ce_workers(15) == 4
+    assert event_based._ce_workers(2) == 2
+    monkeypatch.setenv('OQ_DISTRIBUTE', 'no')
+    assert event_based._ce_workers(15) == 1
+
+
 def test_joint_memory_estimates():
     """Cover dense, chunked, and station-dominated memory estimates."""
     computer = SimpleNamespace(
