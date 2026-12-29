@@ -64,7 +64,6 @@ U8 = numpy.uint8
 U16 = numpy.uint16
 U32 = numpy.uint32
 F32 = numpy.float32
-TWO16 = 2 ** 16
 TWO32 = 2 ** 32
 stats_dt = numpy.dtype([('mean', F32), ('std', F32),
                         ('min', F32), ('max', F32),
@@ -1077,12 +1076,9 @@ class RiskCalculator(HazardCalculator):
         for sid, assets in asset_df.groupby(asset_df.index):
             getter = getterdict[sid]
             # hcurves, shape (R, N)
-            for slc in general.split_in_slices(
-                    len(assets), self.oqparam.assets_per_site_limit):
+            for slc in general.gen_slices(
+                    0, len(assets), self.oqparam.assets_per_site_limit):
                 out.append(riskinput.RiskInput(getter, assets[slc]))
-            if slc.stop - slc.start >= TWO16:
-                logging.error('There are %d assets on site #%d!',
-                              slc.stop - slc.start, sid)
         return out
 
     def execute(self):

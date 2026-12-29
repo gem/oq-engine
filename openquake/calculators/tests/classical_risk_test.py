@@ -46,6 +46,8 @@ class ClassicalRiskTestCase(CalculatorTestCase):
 
     def test_mixed_taxonomies(self):
         self.run_calc(case_2.__file__, 'job_mixed.ini')
+        # the assets on the same site are in the same risk input
+        self.assertEqual(len(self.calc.riskinputs), 1)
         dstore = self.calc.datastore
         curves = dstore['loss_curves-stats']['structural'][:, 0]
         ids = [aid.decode() for aid in dstore['assetcol']['id']]
