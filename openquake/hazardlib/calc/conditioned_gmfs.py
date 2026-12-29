@@ -94,9 +94,9 @@ The regular sampling field is generated with circulant embedding. A
 station coinciding with a grid point takes that same simulated value. An
 off-grid site is sampled conditionally on a fourth-order local grid
 neighborhood following Bailey et al. (2022), Stat, 11(1), e446,
-https://doi.org/10.1002/sta4.446. Stations within one grid box are sampled
-jointly across all IMTs. Irregular targets share the local sampling groups
-with stations. Conditional errors are independent between groups.
+https://doi.org/10.1002/sta4.446. Irregular targets and stations share
+local groups sampled jointly across all IMTs. Conditional errors are
+independent between groups.
 
 The target-to-station regression weights are constructed once in site
 chunks and retained in float64. Realizations are then generated, conditioned,
@@ -378,13 +378,13 @@ from openquake.hazardlib.const import StdDev
 from openquake.hazardlib.correlation_models.base import (
     ResidualComponent, SpatialCorrelationModel)
 from openquake.hazardlib.correlation_models.circulant_embedding import (
-    CirculantEmbeddingFactor, RegularGridLayout, _local_crs)
+    CirculantEmbeddingFactor, FLOAT64_BYTES, RegularGridLayout, _local_crs)
 from openquake.hazardlib.correlation_models.cross_imt.baker_jayaram_2008 \
     import BakerJayaram2008
 from openquake.hazardlib.correlation_models.cross_imt.goda_atkinson_2009 \
     import GodaAtkinson2009
 from openquake.hazardlib.correlation_models.local_kriging import (
-    covariance_root, LocalKrigingFactor)
+    covariance_root, DEFAULT_ORDER, LocalKrigingFactor)
 from openquake.hazardlib.correlation_models.spatial.jayaram_baker_2009 \
     import JayaramBaker2009
 from openquake.hazardlib.geo.geodetic import geodetic_distance
@@ -466,8 +466,8 @@ def get_precomputed(rupture, cmaker, inp, compute_covs=True):
 
 def grid_crs(complete, station_sids):
     """
-    :returns: the projection of the target grid, i.e. of the complete sites
-        without the stations, which the grid is regular in
+    Return the projection of the target sites before distance filtering.
+    Use the complete collection when every site is a station.
     """
     grid = complete.filter(~numpy.isin(complete.sids, station_sids))
     if grid is None:
@@ -800,8 +800,8 @@ class CirculantConditioningSampler:
                 self.station_factor.nbytes)
 
     @classmethod
-    def build(cls, inp, station, order=4, layout=None, memory_budget=None,
-              prior=None):
+    def build(cls, inp, station, order=DEFAULT_ORDER, layout=None,
+              memory_budget=None, prior=None):
         """Build the CE and local-kriging factors for one station system."""
         model = inp.within_event_model
         if not model.SUPPORTS_CIRCULANT_EMBEDDING:
@@ -1512,11 +1512,12 @@ def _conditioning_batch_size(computer, sampler, weights, memory_budget):
     T = computer.M * computer.N
     Q = len(weights.station.zeta_D)
     local = sampler.station_factor
+    # Local errors and the shared prior, plus four target arrays and
+    # three observation arrays for the conditioning update.
+    local_values = local.error_size + local.num_imts * local.num_stations
     per_event = (
         sampler.grid_factor.workspace_bytes_per_realization +
-        8 * sampler.station_factor.error_size +
-        8 * local.num_imts * local.num_stations +
-        32 * T + 24 * Q)
+        FLOAT64_BYTES * (local_values + 4 * T + 3 * Q))
     available = memory_budget - fixed
     if available < per_event:
         required = fixed + per_event
@@ -1531,7 +1532,7 @@ def _conditioning_batch_size(computer, sampler, weights, memory_budget):
 
 def conditioned_ce(computer, conditioner, memory_budget, monitor):
     """Yield scalable station-conditioned GMF tables in bounded batches."""
-    order = 4
+    order = DEFAULT_ORDER
     prior = _prior_sites(conditioner.inp)
     layout = _conditioning_layout(conditioner.inp, order, prior)
     DD = _layout_distances(
@@ -1541,7 +1542,7 @@ def conditioned_ce(computer, conditioner, memory_budget, monitor):
     log_event_posterior(conditioner, station)
     sampler = CirculantConditioningSampler.build(
         conditioner.inp, station, order, layout, memory_budget, prior)
-    regression = computer.M * computer.N * len(station.zeta_D) * 8
+    regression = FLOAT64_BYTES * computer.M * computer.N * len(station.zeta_D)
     if sampler.nbytes + regression > memory_budget:
         raise ValueError('Insufficient memory for CE regression weights')
     weights = build_ce_weights(
