@@ -45,6 +45,10 @@ def pending_site_classes(authenticated_page):
     errors = []
     pending = []
     page.on('pageerror', lambda error: errors.append(str(error)))
+    # with jQuery 3 and later the ready handlers run after the load event:
+    # let the first page receive its site classes before intercepting them
+    page.wait_for_function(
+        'Object.keys(window.AELO.site_classes).length > 0')
     page.route('**/v1/aelo_site_classes',
                lambda route: pending.append(route))
     # Firefox delays load until the intercepted request is released.
