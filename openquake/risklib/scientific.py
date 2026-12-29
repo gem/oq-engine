@@ -303,7 +303,7 @@ class VulnerabilityFunction(object):
         # returns 0
         if stddev == 0:
             return numpy.piecewise(
-                loss_ratio, [loss_ratio > mean or not mean], [0, 1])
+                loss_ratio, [(loss_ratio > mean) | (not mean)], [0, 1])
         if self.distribution_name == 'LN':
             variance = stddev ** 2.0
             sigma = numpy.sqrt(numpy.log((variance / mean ** 2.0) + 1.0))
@@ -440,13 +440,10 @@ class VulnerabilityFunction(object):
         """
         # LREM has number of rows equal to the number of loss ratios
         # and number of columns equal to the number of imls
-        lrem = numpy.empty((len(loss_ratios), len(self.imls)))
-        for row, loss_ratio in enumerate(loss_ratios):
-            for col, (mean_loss_ratio, stddev) in enumerate(
-                    zip(self.mean_loss_ratios, self._stddevs)):
-                lrem[row, col] = self.survival(
-                    loss_ratio, mean_loss_ratio, stddev)
-        return lrem
+        ratios = numpy.array(loss_ratios, float)
+        return numpy.array([
+            self.survival(ratios, mean, stddev)
+            for mean, stddev in zip(self.mean_loss_ratios, self._stddevs)]).T
 
     @lru_cache()
     def mean_imls(self):
