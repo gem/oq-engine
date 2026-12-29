@@ -303,7 +303,7 @@ class VulnerabilityFunction(object):
         # returns 0
         if stddev == 0:
             return numpy.piecewise(
-                loss_ratio, [loss_ratio > mean or not mean], [0, 1])
+                loss_ratio, [(loss_ratio > mean) | (not mean)], [0, 1])
         if self.distribution_name == 'LN':
             variance = stddev ** 2.0
             sigma = numpy.sqrt(numpy.log((variance / mean ** 2.0) + 1.0))
@@ -440,13 +440,10 @@ class VulnerabilityFunction(object):
         """
         # LREM has number of rows equal to the number of loss ratios
         # and number of columns equal to the number of imls
-        lrem = numpy.empty((len(loss_ratios), len(self.imls)))
-        for row, loss_ratio in enumerate(loss_ratios):
-            for col, (mean_loss_ratio, stddev) in enumerate(
-                    zip(self.mean_loss_ratios, self._stddevs)):
-                lrem[row, col] = self.survival(
-                    loss_ratio, mean_loss_ratio, stddev)
-        return lrem
+        ratios = numpy.array(loss_ratios, float)
+        return numpy.array([
+            self.survival(ratios, mean, stddev)
+            for mean, stddev in zip(self.mean_loss_ratios, self._stddevs)]).T
 
     @lru_cache()
     def mean_imls(self):
@@ -1066,13 +1063,10 @@ def classical(vulnerability_function, hazard_imls, hazard_poes, loss_ratios,
     assert len(hazard_imls) == len(hazard_poes), (
         len(hazard_imls), len(hazard_poes))
     vf = vulnerability_function
-    imls = vf.mean_imls()
     lrem = vf.loss_ratio_exceedance_matrix(loss_ratios)
 
     # saturate imls to hazard imls
-    min_val, max_val = hazard_imls[0], hazard_imls[-1]
-    imls[imls < min_val] = min_val
-    imls[imls > max_val] = max_val
+    imls = numpy.clip(vf.mean_imls(), hazard_imls[0], hazard_imls[-1])
 
     # interpolate the hazard curve
     poes = numpy.interp(imls, hazard_imls, hazard_poes)
@@ -1087,12 +1081,21 @@ def classical(vulnerability_function, hazard_imls, hazard_poes, loss_ratios,
 
     # compute the annual frequency of exceedance of the loss ratios
     # lrem = loss ratio exceedance matrix
-    lr_afoes = numpy.empty(lrem.shape)
-    for idx, afoo in enumerate(afoos):
-        lr_afoes[:, idx] = lrem[:, idx] * afoo  # column * afoo
-    lr_poes = probability_of_exceedance(
-        lr_afoes.sum(axis=1), risk_investigation_time)
+    lr_poes = probability_of_exceedance(lrem @ afoos, risk_investigation_time)
     return numpy.array([loss_ratios, lr_poes])
+
+
+# used in classical_risk only
+def value_col(loss_type):
+    """
+    :returns: the name of the column with the values of the assets
+
+    >>> value_col('structural'), value_col('occupants')
+    ('value-structural', 'occupants_avg')
+    """
+    if loss_type == 'occupants':
+        return 'occupants_avg'
+    return 'value-' + loss_type
 
 
 # used in classical_risk only
@@ -1314,7 +1317,8 @@ def pairwise_mean(values):
     """
     Averages between a value and the next value in a sequence
     """
-    return numpy.array([numpy.mean(pair) for pair in pairwise(values)])
+    values = numpy.asarray(values)
+    return (values[:-1] + values[1:]) / 2
 
 
 def pairwise_diff(values, addlast=False):
@@ -1435,29 +1439,18 @@ def normalize_curves_eb(curves):
     return loss_ratios, numpy.array(curves_poes)
 
 
-def build_loss_curve_dt(curve_resolution, insurance_losses=False):
+def build_loss_curve_dt(curve_resolution):
     """
     :param curve_resolution:
         dictionary loss_type -> curve_resolution
-    :param insurance_losses:
-        configuration parameter
     :returns:
        loss_curve_dt
     """
     lc_list = []
     for lt in sorted(curve_resolution):
         C = curve_resolution[lt]
-        pairs = [('losses', (F32, C)), ('poes', (F32, C))]
-        lc_dt = numpy.dtype(pairs)
-        lc_list.append((str(lt), lc_dt))
-    if insurance_losses:
-        for lt in sorted(curve_resolution):
-            C = curve_resolution[lt]
-            pairs = [('losses', (F32, C)), ('poes', (F32, C))]
-            lc_dt = numpy.dtype(pairs)
-            lc_list.append((str(lt) + '_ins', lc_dt))
-    loss_curve_dt = numpy.dtype(lc_list) if lc_list else None
-    return loss_curve_dt
+        lc_list.append((str(lt), [('losses', (F32, C)), ('poes', (F32, C))]))
+    return numpy.dtype(lc_list) if lc_list else None
 
 
 def return_periods(eff_time, num_losses):
