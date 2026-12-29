@@ -44,6 +44,13 @@
     tables now both have the custom_site_id column, so they can be
     matched site by site
 
+  [Yen-Shin Chen]
+  * Fixed the zero PFD hazard curves of non-parametric sources and of
+    multi-fault sources with infer_occur_rates = false (the default)
+  * Fixed PFD treating negative binomial sources as Poissonian
+  * PFD now rejects clusters and mutually exclusive sources or ruptures,
+    whose dependence was ignored
+
   [Christopher Brooks]
   * Fixed AtkinsonBoore2006 PGA on the NEHRP B/C boundary (Vs30 ~ 760
     m/s) that feeds the nonlinear site term: the inner PGA prediction
