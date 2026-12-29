@@ -818,7 +818,8 @@ risk_imtls:
 
 risk_investigation_time:
   Used in risk calculations. If not specified, the (hazard) investigation_time
-  is used instead.
+  is used instead. Classical benefit-cost ratio calculations always use
+  one-year loss curves, regardless of this parameter.
   Example: *risk_investigation_time = 50*.
   Default: None
 
@@ -1585,6 +1586,11 @@ class OqParam(valid.ParamSet):
         self.check_gsim_lt(given)
         self.set_loss_types()
         self.check_risk()
+        if (self.calculation_mode == 'classical_bcr' and
+                self.risk_investigation_time not in (None, 1.)):
+            logging.warning('Ignoring risk_investigation_time in '
+                            'classical_bcr calculations: annual losses '
+                            'require one year')
 
     def raise_invalid(self, msg):
         """

@@ -1,3 +1,7 @@
+  [Johnny Kao]
+  * Compute classical benefit-cost ratios from one-year loss curves,
+    independently of the risk investigation time.
+
   [Michele Simionato]
   * Fixed the impact jobs producing country reports, which were marked as
     complete before their outputs were available.

@@ -403,7 +403,7 @@ class RiskModel(object):
         vf = self.risk_functions[peril][loss_type]
         imls = self.hazard_imtls[vf.imt]
         poes = hazard[self.hazard_imtls(vf.imt)]
-        rtime = self.risk_investigation_time or self.investigation_time
+        rtime = 1.  # BCR discounts annual losses over the asset lifetime
         curves_orig = functools.partial(
             scientific.classical, vf, imls,
             loss_ratios=self.loss_ratios_orig[loss_type],
