@@ -325,6 +325,42 @@ def store_aggcurves(oq, agg_ids, rbe_df, builder, loss_cols,
                      units=units, ep_fields=ep_fields)
 
 
+def compute_quantiles(oq, quantiles, rbe_df, num_events, weights):
+    """
+    :param quantiles: dictionary agg_id, loss_id -> (losses, weights)
+    :returns: a DataFrame with columns agg_id, loss_id, qXX...
+    """
+    out = general.AccumDict(accum=[])
+    for (agg_id, loss_id), (losses, ws) in quantiles.items():
+        if oq.calculation_mode == 'scenario_risk':
+            # Missing tag/realization groups contribute zero losses.
+            rlzs = rbe_df.loc[(rbe_df.agg_id == agg_id) &
+                              (rbe_df.loss_id == loss_id), 'rlz_id']
+            missing = numpy.setdiff1d(numpy.flatnonzero(num_events), rlzs)
+            if len(missing):
+                losses.append([0.])
+                ws.append([weights[missing].sum()])
+            losses = numpy.concatenate(losses)
+            # Each GMF is one equally weighted simulation within its rlz.
+            order = numpy.argsort(losses)
+            losses = losses[order]
+            qweights = numpy.concatenate(ws)[order]
+            cweights = qweights.cumsum()
+            indices = numpy.searchsorted(
+                cweights, numpy.asarray(oq.quantiles) * cweights[-1])
+            qs = losses[numpy.minimum(indices, len(losses) - 1)]
+        else:
+            qs = weighted_quantiles(
+                oq.quantiles, numpy.concatenate(losses),
+                numpy.concatenate(ws))
+        out['agg_id'].append(agg_id)
+        out['loss_id'].append(loss_id)
+        for q, qvalue in zip(oq.quantiles, qs):
+            qstring = ('%.2f' % q).replace('0.', 'q')  # ie. 'q05' or 'q95'
+            out[qstring].append(qvalue)
+    return pandas.DataFrame(out)
+
+
 def compute_aggrisk(dstore, oq, rbe_df, num_events, agg_ids):
     """
     Compute the aggrisk DataFrame with columns agg_id, rlz_id, loss_id, loss
@@ -361,51 +397,32 @@ def compute_aggrisk(dstore, oq, rbe_df, num_events, agg_ids):
                 acc['dmg_0'].append(dmg0)
             for col in columns:
                 losses = df[col].sort_values().to_numpy()
-                sorted_losses, _, eperiods = scientific.fix_losses(
-                    losses, ne, builder.eff_time)
+                nonzero = len(losses)
+                assert nonzero <= ne, (nonzero, ne)
                 if oq.quantiles and not col.startswith('dmg_'):
                     ls, ws = quantiles[agg_id, loss_id]
-                    ls.extend(sorted_losses)
                     weight = weights[rlz_id]
                     if oq.calculation_mode == 'scenario_risk':
                         weight /= ne
-                    ws.extend([weight] * len(sorted_losses))
-                agg = sorted_losses.sum()
+                    if ne > nonzero:
+                        # consider the events without losses all together,
+                        # as a single zero with their total weight
+                        ls.append([0.])
+                        ws.append([weight * (ne - nonzero)])
+                    ls.append(losses)
+                    ws.append(numpy.full(nonzero, weight))
+                agg = losses.sum()
                 acc[col].append(
                     agg * tr if oq.investigation_time else agg/ne)
                 if builder.pla_factor:
-                    agg = sorted_losses @ builder.pla_factor(eperiods)
+                    eperiods = builder.eff_time / numpy.arange(nonzero, 0., -1)
+                    agg = losses @ builder.pla_factor(eperiods)
                     acc['pla_' + col].append(
                         agg * tr if oq.investigation_time else agg/ne)
     fix_dtypes(acc)
     aggrisk = pandas.DataFrame(acc)
-    out = general.AccumDict(accum=[])
-    if quantiles:
-        for (agg_id, loss_id), (losses, ws) in quantiles.items():
-            if oq.calculation_mode == 'scenario_risk':
-                # Missing tag/realization groups contribute zero losses.
-                rlzs = rbe_df.loc[(rbe_df.agg_id == agg_id) &
-                                  (rbe_df.loss_id == loss_id), 'rlz_id']
-                missing = numpy.setdiff1d(numpy.flatnonzero(num_events), rlzs)
-                if len(missing):
-                    losses.append(0.)
-                    ws.append(weights[missing].sum())
-                # Each GMF is one equally weighted simulation within its rlz.
-                order = numpy.argsort(losses)
-                losses = numpy.asarray(losses)[order]
-                qweights = numpy.asarray(ws)[order]
-                cweights = qweights.cumsum()
-                indices = numpy.searchsorted(
-                    cweights, numpy.asarray(oq.quantiles) * cweights[-1])
-                qs = losses[numpy.minimum(indices, len(losses) - 1)]
-            else:
-                qs = weighted_quantiles(oq.quantiles, losses, ws)
-            out['agg_id'].append(agg_id)
-            out['loss_id'].append(loss_id)
-            for q, qvalue in zip(oq.quantiles, qs):
-                qstring = ('%.2f' % q).replace('0.', 'q')  # ie. 'q05' or 'q95'
-                out[qstring].append(qvalue)
-    aggrisk_quantiles = pandas.DataFrame(out)
+    aggrisk_quantiles = compute_quantiles(
+        oq, quantiles, rbe_df, num_events, weights)
     return aggrisk, aggrisk_quantiles, columns, builder
 
 
