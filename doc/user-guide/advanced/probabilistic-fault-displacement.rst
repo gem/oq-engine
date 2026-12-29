@@ -75,8 +75,10 @@ sections, the top edge is the area-weighted mean of theirs).
 
 The faulting style (normal, reverse or strike-slip) of each
 rupture is derived from its rake: normal for -150 <= rake <= -30,
-reverse for 30 <= rake <= 150, strike-slip otherwise, and it is used
-to select the models that apply to the source.
+reverse for 30 <= rake <= 150, strike-slip otherwise, and it selects
+the branch sets with ``applyToStyle`` that apply to the rupture (the
+ruptures of a multi-fault source can have different styles); another
+value of ``applyToStyle`` is an error.
 
 The PFD models are epistemic-regression models ported from the
 `oq-pfdha <https://github.com/gem/oq-pfdha>`_ toolkit; the engine calls
@@ -162,7 +164,13 @@ The PFD logic tree is also *source-oriented*: a
 branch set can carry the attributes ``applyToSources`` (a
 space-separated list of source IDs) and ``applyToStyle`` (normal,
 reverse or strike-slip), so that different model combinations can be
-applied to different sources or faulting styles. The total number of
+applied to different sources or faulting styles. As in the source model
+logic tree, ``applyToSources`` names sources of the source models, and a
+source that does not exist is an error. By the colon convention of the
+engine, sources with IDs ``fault:17`` and ``fault:18`` are fragments of
+the source ``fault``, which is the name to use; the copies of a source
+repeated in several source models and the blocks of a split multi-fault
+source belong to the source as well. The total number of
 realizations of a displacement calculation is the product of the
 number of source model realizations and the number of paths of the
 PFD logic tree.
@@ -276,7 +284,10 @@ measure levels:
   each probability of exceedence; the export key is ``hmaps``
 - per-source rates: the mean annual rate contributed by each source,
   as ``mean_rates_by_src`` (the export key is ``mean_rates_by_src``),
-  useful to see which fault drives the hazard at a site
+  useful to see which fault drives the hazard at a site; as in the
+  classical calculator, the fragments of a source (``fault:17``,
+  ``fault:18``) and its copies in several source models are added
+  together under its name (``fault``)
 - source information: ``source_info`` and ``source_data`` tables with
   the number of contexts, ruptures and the computation time per
   source
