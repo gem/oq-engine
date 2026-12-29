@@ -1,8 +1,12 @@
   [Johnny Kao]
   * Reduced memory and computation for sparse loss curves by avoiding
     unnecessary zero-loss padding when post-loss amplification is disabled.
+  * Compute classical benefit-cost ratios from one-year loss curves,
+    independently of the risk investigation time.
 
   [Michele Simionato]
+  * Fixed an error in classical_bcr calculations when a taxonomy is mapped
+    to multiple risk models
   * Fixed the impact jobs producing country reports, which were marked as
     complete before their outputs were available.
   * Prevent event ID collisions when merging sparse HDF5 GMFs.
@@ -25,6 +29,15 @@
     per-site parameters that must be used for specified AELO site
     using a nearest neighbour approach.
 
+  [Yen-Shin Chen]
+  * Fixed PFD ignoring the uncertainties of the source model logic tree,
+    which changes the hazard curves of the models using them
+  * Fixed applyToSources and mean_rates_by_src in PFD, which could miss
+    the fragments and the copies of a source; applyToSources now also
+    matches the multi-fault sources split by fault
+  * Fixed applyToStyle in PFD, which took all multi-fault ruptures as
+    strike-slip; unknown sources or styles are now errors
+
   [Michele Simionato]
   * oq mosaic run_site accepts several vs30 values, comma-separated
     (e.g. 260,365,530), and the --vs30 option overrides the vs30
@@ -32,6 +45,13 @@
   * Added the site ID to the ASCE 7 output: the ASCE 7 and the ASCE 41
     tables now both have the custom_site_id column, so they can be
     matched site by site
+
+  [Yen-Shin Chen]
+  * Fixed the zero PFD hazard curves of non-parametric sources and of
+    multi-fault sources with infer_occur_rates = false (the default)
+  * Fixed PFD treating negative binomial sources as Poissonian
+  * PFD now rejects clusters and mutually exclusive sources or ruptures,
+    whose dependence was ignored
 
   [Christopher Brooks]
   * Fixed AtkinsonBoore2006 PGA on the NEHRP B/C boundary (Vs30 ~ 760
@@ -307,7 +327,6 @@
     same geometry but different MFDs and suggest a better way to write them
   * Changed `oq engine --param` to use space-separated name=value pairs instead
     of comma-separated pairs, for consistency with `oq run --param`
-  * Added a new experimental collapse_precision approximation
   * ps_grid_spacing can now be used with disagg_by_src when the calculation has
     few sites, since the rates are computed one source at the time
   * Fixed the rupture IDs of the global SES: they are now unique

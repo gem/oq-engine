@@ -86,8 +86,6 @@ with `disagg_by_src`; previously, it could not.
 
 A new command, `oq engine --calibrate job.ini`, automatically determines
 the best combination of `ps_grid_spacing` and `pointsource_distance`.
-We also introduced an experimental `collapse_precision` approximation to
-reduce the number of contexts evaluated for Poissonian sources.
 A new section in the documentation explains the
 [performance approximations](https://docs.openquake.org/oq-engine/master/manual/user-guide/advanced/performance-approximations.html).
 
@@ -96,7 +94,6 @@ We introduced a few job parameters useful for debugging and performance work:
 - `filter_sourcecodes` (keep only sources with the specified codes)
 - `keep_rupdata` (set it to false to avoid storing rupture data when there
   are few sites)
-- `collapse_precision` (for performance, see above)
 
 Reading large source models, building contexts, evaluating PoEs, and
 distributing tasks have been optimized. The area-source
@@ -112,8 +109,8 @@ significant difference. For instance, in the Tonga model, the
 
 The engine now records the number of contexts in the `nctxs` dataset and
 provides the `oq show context_reduction` view, which displays the
-reduction factors due to gridding, `pointsource_distance`,
-`collapse_precision` and the variant-sources optimization.
+reduction factors due to gridding, `pointsource_distance`
+and the variant-sources optimization.
 
 Other performance improvements include faster Joyner-Boore distances for
 2D meshes (about four times faster in the Alaska model), an improved

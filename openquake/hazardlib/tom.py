@@ -334,22 +334,7 @@ class NegativeBinomialTOM(BaseTOM):
             levels.
 
         """
-
-        # Gets dispersion from source object
-        alpha = self.alpha
-        # Recovers NB2 parametrization (tau/theta or n,p in literature)
-        tau = 1 / alpha
-        theta = tau / (tau + mean_rate*self.time_span)
-
-        # Defines tol for the max quantile value, up to which the infinite series is calculated.
-        tol = 1 - 1e-14
-
-        n_max = scipy.stats.nbinom.ppf(tol, tau, theta)
-        pdf = scipy.stats.nbinom.pmf(numpy.arange(0, n_max), tau, theta)
-        poes_1 = 1 - poes
-        prob_no_exceed = numpy.zeros(poes.shape)
-        for k, prob in enumerate(pdf):
-            prob_no_exceed += prob * numpy.power(poes_1, k)
-
-        return prob_no_exceed
-
+        # closed form of the series sum_k p(k) (1 - poes)^k, i.e. the
+        # probability generating function of the negative binomial
+        return (1. + self.alpha * mean_rate * self.time_span * poes) ** (
+            -1. / self.alpha)

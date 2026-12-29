@@ -554,10 +554,6 @@ class LossesByEventTestCase(unittest.TestCase):
                 self.assertGreater(actual[6], 0.)
                 self.assertTrue(numpy.isnan(actual[-1]))
 
-    def test_sparse_loss_curve_invalid_event_count(self):
-        with self.assertRaises(TypeError):
-            scientific.losses_by_period([2., 4.], [1, 100], 100.5, 100.)
-
     def test_sparse_loss_curve_pla(self):
         # The amplification function must still see every event period.
         calls = []

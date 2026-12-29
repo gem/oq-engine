@@ -1582,10 +1582,8 @@ def losses_by_period(losses, return_periods, num_events, eff_time=None,
         eff_time = return_periods[-1]
     # Only the last padded zero is needed for interpolation. Earlier
     # return periods already map to zero; PLA needs the full event grid.
-    if (pla_factor is None and num_events > len(losses) + 1
-            and isinstance(num_events, (int, numpy.integer))
-            and numpy.isfinite(eff_time) and eff_time > 0):
-        num_events = len(losses) + 1
+    if pla_factor is None:
+        num_events = min(num_events, len(losses) + 1)
     losses, _sorting_idxs, eperiods = fix_losses(
         losses, num_events, eff_time, sorting)
     num_left = sum(1 for rp in return_periods if rp < eperiods[0])
