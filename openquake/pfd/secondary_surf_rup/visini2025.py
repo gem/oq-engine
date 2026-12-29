@@ -41,6 +41,7 @@ along-strike probability depends only on those geometric parameters, and the
 per-site evaluation is vectorized.
 """
 
+import math
 import warnings
 import zlib
 from bisect import bisect_right
@@ -50,6 +51,22 @@ from scipy.stats import lognorm
 
 from openquake.pfd.params import check_choice, check_positive, check_style
 from openquake.pfd.secondary_surf_rup.base import BaseSecondarySurfRup
+
+
+def check_width(model, value):
+    """
+    The along-strike width (m) of the branch, which the Monte Carlo uses:
+    ``check_positive`` would turn ``true`` into 1 m and accept infinity and
+    NaN. ``None`` passes through.
+    """
+    if isinstance(value, (bool, np.bool_)):
+        raise ValueError(f"{model}: along_strike_width must be a number of "
+                         f"meters; got {value!r}")
+    width = check_positive(model, "along_strike_width", value)
+    if width is not None and not math.isfinite(width):
+        raise ValueError(f"{model}: along_strike_width must be finite; "
+                         f"got {value!r}")
+    return width
 
 
 class Visini2025SecondarySR(BaseSecondarySurfRup):
@@ -86,8 +103,8 @@ class Visini2025SecondarySR(BaseSecondarySurfRup):
         :param pixel_size: optional across-strike cell size in meters pinned
             by the logic-tree branch; ``None`` defers to the call.
         :param segment_sampling: optional Rank-2 along-strike sampling
-            variant (e.g. 'truncated', 'legacy'), consumed by the secondary
-            (Visini) calculation pipeline; stored as given.
+            variant, 'truncated' or 'legacy', consumed by the secondary
+            (Visini) calculation pipeline.
         :param rupture_traces: optional list of rank-1.5 trace names used by
             combination B, consumed by the secondary calculation pipeline;
             stored as given.
@@ -102,11 +119,12 @@ class Visini2025SecondarySR(BaseSecondarySurfRup):
                                  frozenset(["normal", "reverse"]))
         self.pixel_size = check_positive(type(self).__name__, "pixel_size",
                                          pixel_size)
-        self.segment_sampling = (None if segment_sampling is None
-                                 else str(segment_sampling))
+        self.segment_sampling = check_choice(
+            type(self).__name__, "segment_sampling", segment_sampling,
+            ("truncated", "legacy"))
         self.rupture_traces = rupture_traces
-        self.along_strike_width = check_positive(
-            type(self).__name__, "along_strike_width", along_strike_width)
+        self.along_strike_width = check_width(
+            type(self).__name__, along_strike_width)
         self.distribution_type = check_choice(
             type(self).__name__, "distribution_type", distribution_type,
             ("uniform", "exponential", "average"))
