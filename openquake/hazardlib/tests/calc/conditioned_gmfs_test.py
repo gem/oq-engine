@@ -1181,3 +1181,21 @@ def plot_test_results_multi(lons, means_list, stds_list, std_addon, target_imt,
     ax[1].grid()
     ax[1].set_ylim(bottom=0)
     plt.show()
+
+
+def test_conditioned_zero_truncation_repeats_mean():
+    means = numpy.array([[1.25], [2.5], [-0.5]])
+    cond = SimpleNamespace(
+        g=4, inp=SimpleNamespace(imts_Y=[PGA()]),
+        get_mu_tau_phi=lambda *args: (means, None, None, ''))
+    for events in (0, 1, 5):
+        computer = SimpleNamespace(
+            E=events, M=1, N=3, tlw=0., tlb=0.,
+            cmaker=SimpleNamespace(gsims=[1]))
+        with mock.patch(
+                'openquake.hazardlib.calc.conditioned_gmfs.'
+                'use_joint_conditioning', return_value=False):
+            actual = conditioned(computer, cond, None)[4]
+        expected = numpy.repeat(means, events + 1, axis=1)
+        numpy.testing.assert_array_equal(actual[0], expected)
+        assert actual.dtype == numpy.float32

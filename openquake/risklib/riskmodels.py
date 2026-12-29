@@ -233,7 +233,7 @@ def rescale(curves, values):
     A, _, C = curves.shape
     assert A == len(values), (A, len(values))
     array = numpy.zeros((A, C), loss_poe_dt)
-    array['loss'] = [c * v for c, v in zip(curves[:, 0], values)]
+    array['loss'] = curves[:, 0] * values[:, None]
     array['poe'] = curves[:, 1]
     return array
 
@@ -382,9 +382,9 @@ class RiskModel(object):
         else:
             values = assets['value-' + loss_type].to_numpy()
         rtime = self.risk_investigation_time or self.investigation_time
-        lrcurves = numpy.array(
-            [scientific.classical(
-                vf, imls, poes, lratios, self.investigation_time, rtime)] * n)
+        curve = scientific.classical(
+            vf, imls, poes, lratios, self.investigation_time, rtime)
+        lrcurves = numpy.broadcast_to(curve, (n,) + curve.shape)
         return rescale(lrcurves, values)
 
     def classical_bcr(self, peril, loss_type, assets, hazard, rng=None):
@@ -393,7 +393,8 @@ class RiskModel(object):
         :param assets: a list of N assets of the same taxonomy
         :param hazard: a dictionary col -> hazard curve
         :param _eps: dummy parameter, unused
-        :returns: a list of triples (eal_orig, eal_retro, bcr_result)
+        :returns: an array of shape (N, 3) with columns
+                  (eal_orig, eal_retro, bcr_result)
         """
         if loss_type != 'structural':
             raise NotImplementedError(
@@ -403,7 +404,7 @@ class RiskModel(object):
         vf = self.risk_functions[peril][loss_type]
         imls = self.hazard_imtls[vf.imt]
         poes = hazard[self.hazard_imtls(vf.imt)]
-        rtime = self.risk_investigation_time or self.investigation_time
+        rtime = 1.  # BCR discounts annual losses over the asset lifetime
         curves_orig = functools.partial(
             scientific.classical, vf, imls,
             loss_ratios=self.loss_ratios_orig[loss_type],
@@ -426,7 +427,9 @@ class RiskModel(object):
                 self.interest_rate, self.asset_life_expectancy,
                 asset['value-' + loss_type], asset['retrofitted'])
             for i, asset in enumerate(assets.to_records())]
-        return list(zip(eal_original, eal_retrofitted, bcr_results))
+        # NB: returning an array is needed to average on the risk models
+        return numpy.column_stack(
+            [eal_original, eal_retrofitted, bcr_results])
 
     def classical_damage(
             self, peril, loss_type, assets, hazard_curve, rng=None):

@@ -70,6 +70,26 @@ class OqParamTestCase(unittest.TestCase):
             w.call_args[0][0],
             "The parameter 'not_existing_param' is unknown, ignoring")
 
+    def test_bcr_risk_investigation_time(self):
+        message = ('Ignoring risk_investigation_time in classical_bcr '
+                   'calculations: annual losses require one year')
+        for mode in ('classical_bcr', 'classical_risk'):
+            for rtime in (None, '1', '50'):
+                with self.subTest(mode=mode, rtime=rtime):
+                    kw = {} if rtime is None else dict(
+                        risk_investigation_time=rtime)
+                    with mock.patch('logging.warning') as w:
+                        oq = OqParam(calculation_mode=mode,
+                                     inputs=fakeinputs_risk,
+                                     maximum_distance='10',
+                                     truncation_level='3', **kw)
+                    self.assertEqual(oq.risk_investigation_time,
+                                     None if rtime is None else float(rtime))
+                    if mode == 'classical_bcr' and rtime == '50':
+                        w.assert_any_call(message)
+                    else:
+                        self.assertNotIn(mock.call(message), w.call_args_list)
+
     def test_truncation_level_None(self):
         with self.assertRaises(ValueError):
             OqParam(calculation_mode='disaggregation',

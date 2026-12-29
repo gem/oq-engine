@@ -36,7 +36,7 @@ paths is ``count_paths(root_branchset.branches)``.  The
 from dataclasses import dataclass
 
 from openquake.baselib.node import context
-from openquake.hazardlib import lt, nrml
+from openquake.hazardlib import lt, nrml, valid
 from openquake.hazardlib.gsim_lt import bsnodes
 from openquake.hazardlib.logictree import check_branchset_weights
 
@@ -52,6 +52,8 @@ CALC_R_SIGMA_SLOT = "calc_r_sigma"
 R_SIGMA_KM_KEY = "r_sigma_km"
 PFD_UNCERTAINTY_TYPES = frozenset(PFD_SLOTS_BY_UTYPE) | frozenset(
     CALC_SLOTS_BY_UTYPE)
+# the values of applyToStyle, as given by pfd.adapter.style_from_rake
+FAULTING_STYLES = ('normal', 'reverse', 'strike-slip')
 
 
 def _noop(utype, source, value):
@@ -154,6 +156,17 @@ class PFDLogicTree(lt.ExtraLogicTree):
                         'unknown PFD uncertaintyType %r; expected one of %s'
                         % (utype, sorted(PFD_UNCERTAINTY_TYPES)))
                 filters = lt.parse_filters(branchset.attrib)
+                if filters.get('applyToSources') == []:
+                    raise lt.LogicTreeError(
+                        branchset, self.filename, 'empty applyToSources')
+                style = filters.get('applyToStyle')
+                if style is not None and style not in FAULTING_STYLES:
+                    # a misspelled style would match no rupture and leave
+                    # the ruptures of that style without these models
+                    raise lt.LogicTreeError(
+                        branchset, self.filename,
+                        'unknown applyToStyle %r; expected one of %s'
+                        % (style, ', '.join(FAULTING_STYLES)))
                 bset = lt.BranchSet(utype, filters, ordinal=len(branchsets))
                 bset.id = branchset.get('branchSetID', '')
                 # the attributes are stored in the datastore, see __toh5__
@@ -187,7 +200,10 @@ class PFDLogicTree(lt.ExtraLogicTree):
     def _applies(self, bs, source_id, style, chosen_ids):
         filters = bs.filters
         ats = filters.get('applyToSources')
-        if ats is not None and source_id not in ats:
+        # applyToSources names the source, not its fragments, copies or
+        # pieces: cut the ID at the first suffix (see valid.corename)
+        if ats is not None and valid.corename(
+                source_id, '!:;.@') not in ats:
             return False
         atb = filters.get('applyToBranches')
         if atb is not None and not (chosen_ids & set(atb)):

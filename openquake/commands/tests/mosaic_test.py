@@ -143,7 +143,8 @@ def test_impact_results_are_reset_between_calls(tmp_path, monkeypatch):
         if usgs_id == 'X1':
             callback(1, {}, Exception('boom'))
         else:
-            callback(2, {}, None)
+            # as the real main_cmd does when the job succeeds
+            callback(2, {}, exc=None, warnings=None)
     monkeypatch.setattr(mosaic, 'main_cmd', fake_main_cmd)
     exposure = str(tmp_path / 'exposure.hdf5')
     first = tmp_path / 'first.csv'

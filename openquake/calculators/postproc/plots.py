@@ -561,7 +561,7 @@ def _prepare_classified_data(df, admin_boundaries, column, classifier, colors):
     return df, colors
 
 
-def _build_legend_labels(classifier, legend_digits):
+def build_legend_labels(classifier, legend_digits):
     """
     Generates the range strings for the map classification legend.
     """
@@ -773,7 +773,7 @@ def plot_variable(df, admin_boundaries, column, classifier, colors, *,
     # Pre-process using the helper functions we built previously
     df, colors = _prepare_classified_data(
         df, admin_boundaries, column, classifier, colors)
-    labels = _build_legend_labels(classifier, style.legend_digits)
+    labels = build_legend_labels(classifier, style.legend_digits)
 
     fig, ax = plt.subplots(figsize=style.figsize)
 

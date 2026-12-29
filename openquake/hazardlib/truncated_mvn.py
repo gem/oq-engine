@@ -156,7 +156,7 @@ class TruncatedMVN:
         rv = rv[order, :]
 
         # retransfer to original mean
-        rv += np.tile(self.orig_mu.reshape(self.dim, 1), (1, rv.shape[-1]))
+        rv += self.orig_mu.reshape(self.dim, 1)
         # Z = X + mu
 
         return rv
@@ -172,8 +172,7 @@ class TruncatedMVN:
                   'covariance matrix is singular!')
 
         # rescale
-        scaled_L = self.unscaled_L / np.tile(
-            D.reshape(self.dim, 1), (1, self.dim))
+        scaled_L = self.unscaled_L / D.reshape(self.dim, 1)
         self.lb = self.lb / D
         self.ub = self.ub / D
 
@@ -399,7 +398,7 @@ class TruncatedMVN:
             ut[np.isinf(ut)] = 0
 
             dP = - P ** 2 + lt * pl - ut * pu
-            DL = np.tile(dP.reshape(d, 1), (1, d)) * L
+            DL = dP.reshape(d, 1) * L
             mx = DL - np.eye(d)
             xx = L.T @ DL
             mx = mx[:-1, :-1]

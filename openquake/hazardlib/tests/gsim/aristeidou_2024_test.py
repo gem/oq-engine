@@ -46,6 +46,23 @@ class AristeidouEtAl2024TestCase(BaseGSIMTestCase):
                    self.STD_TOTAL_FILE,
                    max_discrep_percentage=0.4)
 
+    def test_standard_deviations_across_sites(self):
+        import numpy
+        from openquake.hazardlib.imt import SA
+
+        gsim = self.GSIM_CLASS()
+        ctx = numpy.rec.fromrecords(
+            [(6., 10., 12., 5., 300., 90., 1., 5., 1.),
+             (6., 20., 22., 5., 760., 90., 2., 10., 1.),
+             (7., 30., 33., 8., 500., 0., 3., 15., 2.)],
+            names='mag,rjb,rrup,hypo_depth,vs30,rake,z2pt5,rx,ztor')
+        imts = [SA(0.2), SA(1.0)]
+        out = numpy.zeros((4, len(imts), len(ctx)))
+        gsim.compute(ctx, imts, *out)
+        for stddev in out[1:]:
+            numpy.testing.assert_array_equal(
+                stddev, numpy.broadcast_to(stddev[:, :1], stddev.shape))
+
 
 class AristeidouEtAl2024GeomeanTestCase(AristeidouEtAl2024TestCase):
     GSIM_CLASS = AristeidouEtAl2024Geomean

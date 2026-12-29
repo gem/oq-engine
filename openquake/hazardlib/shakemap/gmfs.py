@@ -155,8 +155,26 @@ calculate_gmfs = CallableDict()
 
 CORRELATION_MATRIX_TOO_LARGE = '''\
 You have a correlation matrix which is too large: %s > %d.
-To avoid that, set a proper `region_grid_spacing` so that your exposure
-involves less sites.'''
+To avoid that, %s
+so that your exposure involves fewer sites.'''
+
+
+# Raise an error suggesting a region_grid_spacing if M * N is too large for
+# a dense factorization; each cell of a grid with spacing s' covers (s'/s)^2
+# cells of a grid with spacing s, so the number of sites decreases at most
+# with the square of the spacing and the suggested spacing is a lower bound
+def _check_cholesky_limit(M, N, cholesky_limit, spacing=None):
+    if M * N <= cholesky_limit:
+        return
+    if spacing:
+        ratio = numpy.sqrt(M * N / cholesky_limit)
+        new = numpy.ceil(spacing * ratio * 10) / 10
+        hint = (f'increase `region_grid_spacing` from {spacing:g} km to at '
+                f'least {new:g} km')
+    else:
+        hint = 'set a proper `region_grid_spacing`'
+    raise ValueError(CORRELATION_MATRIX_TOO_LARGE % (
+        f'{M=} x {N=}', cholesky_limit, hint))
 
 
 def _build_imt_scaling_vector(imts, shakemap_std, pctg_value):
@@ -277,7 +295,8 @@ def _circulant_factor(sites, imts, spatial_model,
 # Apply the selected spatial factorization to sampled residuals.
 def _correlate_residuals(Z, imts, sites, spatial_model,
                          cross_imt_model, correlation_strategy, context,
-                         cholesky_limit, truncation_level, seed):
+                         cholesky_limit, truncation_level, seed,
+                         spacing=None):
     M, N = len(imts), len(sites.lons)
     if correlation_strategy == 'circulant_embedding':
         factor = _circulant_factor(
@@ -296,9 +315,7 @@ def _correlate_residuals(Z, imts, sites, spatial_model,
                 samples = _truncated_normals(shape, truncation_level, rng)
             residuals[:, start:stop] = factor.apply(samples)
         return residuals
-    if M * N > cholesky_limit:
-        raise ValueError(CORRELATION_MATRIX_TOO_LARGE % (
-            f'{M=} x {N=}', cholesky_limit))
+    _check_cholesky_limit(M, N, cholesky_limit, spacing)
     return _correlate_dense(
         Z, imts, sites, spatial_model, cross_imt_model, context)
 
@@ -319,15 +336,14 @@ def _spatial_correlation(dmatrix, imts, spatial_model, context):
 
 
 def _correlate_legacy(Z, imts, shakemap, spatial_model,
-                      cross_imt_model, cholesky_limit, context):
+                      cross_imt_model, cholesky_limit, context,
+                      spacing=None):
     # The dense calculation of the engine before shake_result.hdf, kept for
     # the ShakeMaps without tau sampled with separate spatial and cross-IMT
     # models: it factorizes the covariance, so it returns residuals in ln
     # units
     M, N = len(imts), len(shakemap)
-    if M * N > cholesky_limit:
-        raise ValueError(CORRELATION_MATRIX_TOO_LARGE % (
-            f'{M=} x {N=}', cholesky_limit))
+    _check_cholesky_limit(M, N, cholesky_limit, spacing)
     cross_corr = cross_correlation_matrix(imts, cross_imt_model)
     dmatrix = geo.geodetic.distance_matrix(
         shakemap['lon'], shakemap['lat'])
@@ -457,7 +473,8 @@ def calculate_gmfs_sh(kind, shakemap, imts, Z, mu, spatial_model,
                       cross_imt_model, cholesky_limit,
                       correlation_strategy='cholesky_decomposition',
                       sites=None, context=None, truncation_level=3,
-                      correlation_seed=0, between_event_model=None):
+                      correlation_seed=0, between_event_model=None,
+                      region_grid_spacing=None):
     """
     Implementation of paper by Silva and Horspool 2019
     https://onlinelibrary.wiley.com/doi/abs/10.1002/eqe.3154?af=R
@@ -485,6 +502,9 @@ def calculate_gmfs_sh(kind, shakemap, imts, Z, mu, spatial_model,
     :param correlation_seed: seed of the correlated samples
     :param between_event_model: cross-IMT model of the between-event
         terms, if any; otherwise they are independent across IMTs
+    :param region_grid_spacing: spacing in km of the grid of sites, if any,
+        used to suggest a larger one when the correlation matrix is too
+        large for a dense factorization
     :returns: gmfs of shape (M * N, E)
     """
     correlated = [i for i, im in enumerate(imts) if hasattr(im, 'period')]
@@ -514,7 +534,7 @@ def calculate_gmfs_sh(kind, shakemap, imts, Z, mu, spatial_model,
             not has_tau and not _is_joint_model(spatial_model)):
         residuals = _correlate_legacy(
             Z[rows], corr_imts, shakemap, spatial_model, cross_imt_model,
-            cholesky_limit, context)
+            cholesky_limit, context, region_grid_spacing)
         # mu contains the ShakeMap medians, residuals are in ln units
         result[rows] = mu[rows] * numpy.exp(residuals) / scale[rows]
         return result
@@ -534,7 +554,7 @@ def calculate_gmfs_sh(kind, shakemap, imts, Z, mu, spatial_model,
     residuals = _correlate_residuals(
         Z[rows], corr_imts, sites, spatial_model, cross_imt_model,
         correlation_strategy, context, cholesky_limit,
-        truncation_level, correlation_seed)
+        truncation_level, correlation_seed, region_grid_spacing)
     var_ratio = _between_variance_ratio(
         corr_imts, truncation_level, between_event_model) if has_tau else None
     within, tau = _within_between_stds(

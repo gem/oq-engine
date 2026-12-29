@@ -88,6 +88,15 @@ EXPOSED_VALUE_EXPLANATION = {
                  ' area included in the impact analysis'),
 }
 
+# meaning of the exposed values displayed in the country impact reports,
+# i.e. the population (residents) and the assets (number of buildings)
+REPORT_EXPOSED_VALUE_EXPLANATION = {
+    'Population': ('Number of people living within the area considered in'
+                   ' the impact analysis'),
+    'Assets': ('Number of buildings located within the area considered in'
+               ' the impact analysis'),
+}
+
 
 # meaning of the statistics reported for each impact metric
 REPORTED_VALUE_EXPLANATION = {
@@ -101,6 +110,29 @@ REPORTED_VALUE_EXPLANATION = {
             ' represents the lower end of the range of plausible impacts'),
     'q95': ('Value below which 95% of the estimated impact values fall. It'
             ' represents the upper end of the range of plausible impacts'),
+}
+
+
+# meaning of the damage states, used in the definitions of the impact
+# summary table (the final period is added by the table)
+DAMAGE_STATE_EXPLANATION = {
+    'Slight': ('Minor damage, predominantly non-structural, with little or'
+               ' no loss of structural capacity. Typical signs include cracks'
+               ' in plaster, partitions or walls, and falling pieces of'
+               ' plaster or finishes'),
+    'Moderate': ('Significant non-structural damage and noticeable'
+                 ' structural damage. This may include cracking in walls or'
+                 ' structural elements, as well as local failure of finishes,'
+                 ' cladding, chimneys or infill components, affecting the'
+                 ' main structural system'),
+    'Extensive': ('Severe structural damage, including large and widespread'
+                  ' cracks, substantial damage to walls or structural'
+                  ' elements, concrete spalling or reinforcement damage, and'
+                  ' possible local or partial failure of floors, roofs,'
+                  ' columns or walls'),
+    'Complete': ('Heavy structural damage or collapse, including partial or'
+                 ' total collapse of the building and substantial or'
+                 ' complete loss of its load-bearing capacity'),
 }
 
 

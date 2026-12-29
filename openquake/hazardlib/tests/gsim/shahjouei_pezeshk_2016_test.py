@@ -16,6 +16,7 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with OpenQuake. If not, see <http://www.gnu.org/licenses/>.
 
+from openquake.hazardlib.imt import PGA, PGV
 from openquake.hazardlib.gsim.shahjouei_pezeshk_2016 import (
     ShahjoueiPezeshk2016)
 from openquake.hazardlib.tests.gsim.utils import BaseGSIMTestCase
@@ -32,3 +33,10 @@ class ShahjoueiPezeshk2016TestCase(BaseGSIMTestCase):
         self.check('SHPZ16/SHPZ16_MEAN.csv',
                    'SHPZ16/SHPZ16_STD_TOTAL.csv',
                    max_discrep_percentage=0.5)
+
+    def test_std_continuity(self):
+        # the two branches of equation (4) meet at M 6.5
+        for imt, psi in ((PGA(), -6.898E-3), (PGV(), -3.054E-5)):
+            C = ShahjoueiPezeshk2016.COEFFS[imt]
+            self.assertAlmostEqual(C['c12'] * 6.5 + C['c13'],
+                                   psi * 6.5 + C['c14'], delta=0.02)
