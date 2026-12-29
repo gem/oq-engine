@@ -1314,7 +1314,8 @@ def pairwise_mean(values):
     """
     Averages between a value and the next value in a sequence
     """
-    return numpy.array([numpy.mean(pair) for pair in pairwise(values)])
+    values = numpy.asarray(values)
+    return (values[:-1] + values[1:]) / 2
 
 
 def pairwise_diff(values, addlast=False):
