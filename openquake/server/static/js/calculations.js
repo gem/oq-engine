@@ -397,8 +397,8 @@ var CalculationTable = Backbone.View.extend({
             this.$el.html(table_html);
             this.table_html = table_html;
         }
-        // the template always draws the Tags column, so re-apply the
-        // visibility after each render
+        // outside AELO mode the template draws the Tags column on every
+        // render, so re-apply its visibility
         this.$el.find('.tag-column-table').toggle(any_tagged_job);
         this.$el.find('.pagination').remove();
         this.render_pagination();
