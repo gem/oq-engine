@@ -28,11 +28,11 @@ tree is the ``extra_lt`` of the full logic tree, so the realizations are
 ``R = sm_rlzs * 1 * pfd_paths``.
 
 As in the classical calculator the rates over the investigation time
-(annual rate times ``investigation_time``) are stored sparsely in the
+(negative log probability of no exceedance) are stored sparsely in the
 ``_rates`` table (``sid, lid, gid, rate``), so that the hazard curves are
 probabilities of exceedance in the investigation time and the hazard maps
-refer to the ``poes`` in that time; ``mean_rates_by_src`` keeps the annual
-rates.  The hazard curves are recomputed from the table with
+refer to the ``poes`` in that time; ``mean_rates_by_src`` keeps the equivalent
+annual rates.  The hazard curves are recomputed from the table with
 :class:`openquake.calculators.getters.MapGetter`; here the ``gid`` is the
 full realization ordinal (``trt_rlzs = [[r] for r in range(R)]``), since
 the varying dimension is the extra (PFD) realization, not a GSIM one.
@@ -42,7 +42,6 @@ import itertools
 import logging
 import operator
 import time
-from xml.etree import ElementTree
 import numpy
 import pandas
 
@@ -53,6 +52,7 @@ from openquake.hazardlib.calc.displacement import (
     calc_rates, get_lower_depth, explicit_ruptures, DEFAULT_RED_CFG,
     FLOATING_CODES, SurfaceRuptures)
 from openquake.hazardlib.calc.mean_rates import to_probs
+from openquake.hazardlib.tom import NegativeBinomialTOM, get_pnes
 from openquake.hazardlib.codes import NON_PARAMETRIC
 from openquake.hazardlib.map_array import (
     MapArray, compute_hazard_maps, rates_dt)
@@ -116,10 +116,16 @@ def get_adapters(selections, r_sigma, near_far_threshold_km=0.2):
     if sr is not None and fd is not None and pipeline == 'visini':
         case = (fd.model_params.get('case')
                 or sr.model_params.get('case') or 'case1')
+        # the Monte Carlo settings of the branch, which the SR model only
+        # stores; those not set keep the defaults of the pipeline, as do
+        # all of them when a Visini FD model comes with another SR model
+        settings = {name: getattr(sr.model, name, None) for name in (
+            'along_strike_width', 'segment_sampling', 'distribution_type')}
         adapters['secondary_combined'] = VisiniSecondaryCalculator(
             sr.model, fd.model, case_label=case,
             pixel_size=sr.model_params.get('pixel_size', 100),
-            near_far_threshold_km=near_far_threshold_km)
+            near_far_threshold_km=near_far_threshold_km,
+            **{k: v for k, v in settings.items() if v is not None})
     return adapters, r_sigma
 
 
@@ -196,24 +202,6 @@ def set_pfd_methods(cmakers, methods):
             cmaker.defaultdict[name] = F64(0.)
 
 
-def source_ids(fnames):
-    """
-    :param fnames: paths of source model files
-    :returns: the IDs of their sources as the logic trees see them, i.e.
-        without the suffix ":<n>" of the fragments (see
-        :func:`openquake.hazardlib.valid.corename`), read from the source
-        elements, whatever the order of their attributes, and not from the
-        comments
-    """
-    ids = set()
-    for fname in fnames:
-        for _event, elem in ElementTree.iterparse(fname):
-            if elem.tag.endswith('Source') and 'id' in elem.attrib:
-                ids.add(valid.corename(elem.attrib['id']))
-                elem.clear()  # save memory
-    return ids
-
-
 def check_apply_to_sources(pfd_lt, source_model_lt, oq):
     """
     Check that the applyToSources filters of the PFD logic tree name sources
@@ -228,10 +216,7 @@ def check_apply_to_sources(pfd_lt, source_model_lt, oq):
         # the source model logic tree has been reduced to the selected
         # sources, while the filters can name the others
         source_model_lt = get_smlt(vars(oq))
-    info = getattr(source_model_lt, 'info', None)
-    known = source_ids(info.smpaths) if info else set()
-    if not known:  # no information on the sources
-        return
+    known = set(source_model_lt.source_data['source'])
     for src_id in filters:
         if src_id in known:
             continue
@@ -243,6 +228,19 @@ def check_apply_to_sources(pfd_lt, source_model_lt, oq):
                     'source "%s", which the logic trees refer to' % (
                         src_id, core))
         raise InvalidFile(msg)
+
+
+def check_independent(csm):
+    """
+    Raise an error for clusters and for mutually exclusive sources or
+    ruptures, since the calculator adds the rates as if independent
+    """
+    for grp in csm.src_groups:
+        if grp.cluster or 'mutex' in (grp.src_interdep, grp.rup_interdep):
+            raise InvalidFile(
+                'The source group %s is a cluster or contains mutually '
+                'exclusive sources or ruptures: not supported by the '
+                'displacement calculator' % grp.name)
 
 
 def _mags(mags):
@@ -296,6 +294,44 @@ def _surface_ctxs(src, cmaker, sitecol, tolerance):
                 ctx.zbot[:] = depth
         out.extend(ctxs)
     return out
+
+
+def get_rates(ctxs, n_sites, adapters, levels, oq, r_sigma, tom):
+    """
+    :param ctxs: contexts of the ruptures of one source at the surface
+    :param levels: displacement levels of one IMT
+    :param tom: the temporal occurrence model of the source, or None
+    :returns: the rates of exceedance over the investigation time, i.e.
+        -log P(no exceedance), with shape (n_sites, len(levels))
+    """
+    def calc(ctxs):
+        return calc_rates(ctxs, n_sites, adapters, levels, oq.r_threshold_km,
+                          r_sigma, DEFAULT_RED_CFG)[0]
+    itime = oq.investigation_time
+    # the ruptures with probs_occur are not Poissonian, as in tom.get_pnes
+    rates = calc([c for c in ctxs if c.probs_occur.shape[1] == 0]) * itime
+    for ctx in ctxs:
+        if ctx.probs_occur.shape[1] == 0:
+            continue
+        # with a unit rate one gets the probabilities that one occurrence
+        # of the rupture exceeds the levels
+        unit = ctx.copy()
+        unit.occurrence_rate[:] = 1.
+        poes = calc([unit]).clip(0., 1.)
+        if isinstance(tom, NegativeBinomialTOM):
+            # probs_occur is the distribution truncated at 10 occurrences
+            pnes = tom.get_probability_no_exceedance(
+                ctx.occurrence_rate[0], poes)
+        else:
+            probs = F64(ctx.probs_occur[0])
+            if not numpy.isfinite(probs).all():
+                raise InvalidFile('Non-finite occurrence probabilities')
+            # normalizing, since they can be stored in single precision
+            pnes = get_pnes(0., probs / probs.sum(), poes.ravel(),
+                            itime).reshape(poes.shape)
+        # with the same minimum as in mean_rates.to_rates
+        rates -= numpy.log(numpy.maximum(pnes, 1E-45))
+    return rates
 
 
 def displacement(srcs, cmaker, sitecol, pfd_lt, rlzs_by_ts, bset_values,
@@ -360,16 +396,16 @@ def displacement(srcs, cmaker, sitecol, pfd_lt, rlzs_by_ts, bset_values,
                 adapters, r_sigma = get_adapters(
                     selections, oq.r_sigma_km, oq.near_far_threshold_km)
                 for m, levels in enumerate(imls):
-                    rate, _principal, _distributed = calc_rates(
-                        sctxs, N, adapters, levels, oq.r_threshold_km,
-                        r_sigma, DEFAULT_RED_CFG)
                     # as in the classical calculator the _rates table
                     # holds the rates over the investigation time, so
                     # that the curves are probabilities of exceedance
                     # in that time; mean_rates_by_src stays annual
+                    rate = get_rates(sctxs, N, adapters, levels, oq, r_sigma,
+                                     getattr(src, 'temporal_occurrence_model',
+                                             None))
                     k = col[rlz.ordinal]
-                    rmap.array[:, m*L1:(m+1)*L1, k] += rate * itime
-                    src_rate[:, m, :] += rlz.weight[-1] * rate
+                    rmap.array[:, m*L1:(m+1)*L1, k] += rate
+                    src_rate[:, m, :] += rlz.weight[-1] * rate / itime
             source_data['src_id'].append(valid.basename(src))
             source_data['grp_id'].append(src.grp_id)
             source_data['nctxs'].append(sum(len(ctx) for ctx in ctxs))
@@ -413,6 +449,7 @@ class DisplacementCalculator(base.HazardCalculator):
         rlzs = self.full_lt.get_realizations()
         pfd_lt = self.full_lt.extra_lt
         check_apply_to_sources(pfd_lt, self.full_lt.source_model_lt, oq)
+        check_independent(self.csm)
         cmakers = self.csm.get_cmakers()
         # only the reference-line methods the PFD models actually declare
         set_pfd_methods(cmakers, pfd_methods(pfd_lt))
@@ -492,8 +529,11 @@ class DisplacementCalculator(base.HazardCalculator):
         # and fine for the current use cases; for very large N x R it would
         # materialize the full (N, L, R) array in memory.
         getter = MapGetter([self.datastore.filename], 0, trt_rlzs, sids, R, oq)
+        # in double precision, as in the classical calculator: the float32
+        # copy in the datastore moves the knots of the quantiles
         wget = self.full_lt.gsim_lt.wget
-        wget.weights = self.datastore['weights'][:].reshape(-1, 1)
+        wget.weights = numpy.array(
+            [rlz.weight[-1:] for rlz in self.full_lt.get_realizations()])
         hstats = oq.hazard_stats()
         if store_rlzs:
             hcurves_rlzs = numpy.zeros((N, R, M, L1), F32)
