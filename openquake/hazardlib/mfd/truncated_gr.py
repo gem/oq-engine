@@ -172,7 +172,7 @@ class TruncatedGRMFD(BaseMFD):
         where ``ai = a + log10(b) + 9.05`` and ``bi = 1.5 - b``.
         In case of ``bi == 0`` the following formula is applied::
 
-            TMR = (10 ** ai) * (max_mag - min_mag)
+            TMR = (10 ** ai) * ln(10) * (max_mag - min_mag)
 
         :returns:
             Float, calculated TMR value in ``N * m / year``
@@ -181,7 +181,7 @@ class TruncatedGRMFD(BaseMFD):
         ai = 9.05 + self.a_val + math.log10(self.b_val)
         bi = 1.5 - self.b_val
         if bi == 0.0:
-            return (10 ** ai) * (self.max_mag - self.min_mag)
+            return (10 ** ai) * math.log(10) * (self.max_mag - self.min_mag)
         else:
             return (((10 ** ai) / bi) *
                     (10 ** (bi * self.max_mag) - 10 ** (bi * self.min_mag)))
@@ -195,11 +195,12 @@ class TruncatedGRMFD(BaseMFD):
 
         where ``bi = 1.5 - b``. If ``bi == 0`` the following formula is used:
 
-            a = log10(tmr / (max_mag - min_mag)) - 9.05 - log10(b)
+            a = log10(tmr / (ln(10) * (max_mag - min_mag))) - 9.05 - log10(b)
         """
         bi = 1.5 - self.b_val
         if bi == 0.0:
-            self.a_val = (math.log10(tmr / (self.max_mag - self.min_mag))
+            self.a_val = (math.log10(tmr / math.log(10) /
+                                     (self.max_mag - self.min_mag))
                           - 9.05
                           - math.log10(self.b_val))
         else:
