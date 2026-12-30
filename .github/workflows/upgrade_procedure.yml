@@ -11,6 +11,7 @@ on:
     - cron: "33 12 * * *"
   push:
     branches: [ ae-upgrade ]
+    pull_request:
 
 jobs:
 
