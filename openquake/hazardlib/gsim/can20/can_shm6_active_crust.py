@@ -359,7 +359,7 @@ def _get_shallow_site_response_term_cb14(C, vs30, pga_rock, imt):
     return cb14_vs
 
 
-def get_mean_values_cb14(C, ctx, imt, a1100=None):
+def get_mean_values_cb14(C, ctx, params, imt, a1100=None):
     """()
     Returns the mean values for a specific IMT
     """
@@ -372,11 +372,11 @@ def get_mean_values_cb14(C, ctx, imt, a1100=None):
 
     return (CB14._get_magnitude_term(C, ctx.mag) +
             CB14._get_geometric_attenuation_term(C, ctx.mag, ctx.rrup) +
-            CB14._get_style_of_faulting_term(C, ctx) +
-            CB14._get_hanging_wall_term(C, ctx) +
+            CB14._get_style_of_faulting_term(C, params) +
+            CB14._get_hanging_wall_term(C, ctx, params) +
             _get_shallow_site_response_term_cb14(C, temp_vs30, a1100, imt) +
-            CB14._get_hypocentral_depth_term(C, ctx) +
-            CB14._get_fault_dip_term(C, ctx) +
+            CB14._get_hypocentral_depth_term(C, params) +
+            C["c19"] * params.fdip +
             CB14._get_anelastic_attenuation_term(C, ctx.rrup))
 
 
@@ -403,20 +403,22 @@ class CanadaSHM6_ActiveCrust_CampbellBozorgnia2014(CampbellBozorgnia2014):
 
         # Updating context
         CB14._update_ctx(self, ctx)
+        params = CB14.get_params(ctx)
 
         # Get mean and standard deviation of PGA on rock (Vs30 1100 m/s^2)
         C_PGA = self.COEFFS[PGA()]
-        pga1100 = np.exp(get_mean_values_cb14(C_PGA, ctx, PGA()))
+        pga1100 = np.exp(get_mean_values_cb14(C_PGA, ctx, params, PGA()))
 
         for m, imt in enumerate(imts):
             C = self.COEFFS[imt]
             # Get mean and standard deviations for IMT
-            mean[m] = get_mean_values_cb14(C, ctx, imt, pga1100)
+            mean[m] = get_mean_values_cb14(C, ctx, params, imt, pga1100)
             if imt.string[:2] == "SA" and imt.period < 0.25:
                 # According to Campbell & Bozorgnia (2013) [NGA West 2 Report]
                 # If Sa (T) < PGA for T < 0.25 then set mean Sa(T) to mean PGA
                 # Get PGA on soil
-                pga = get_mean_values_cb14(C_PGA, ctx, PGA(), pga1100)
+                pga = get_mean_values_cb14(
+                    C_PGA, ctx, params, PGA(), pga1100)
                 idx = mean[m] <= pga
                 mean[m, idx] = pga[idx]
 

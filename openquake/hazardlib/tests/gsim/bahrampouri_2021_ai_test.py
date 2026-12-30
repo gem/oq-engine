@@ -27,7 +27,7 @@ from openquake.hazardlib.gsim.bahrampouri_2021 import (
     BahrampouriEtAl2021SInter,
     BahrampouriEtAl2021SSlab,
     _compute_volcanic_distances,
-    _ray_backarc_fraction,
+    _get_backarc_fractions,
 )
 
 # Discrepancy percentages to be applied to all tests
@@ -161,20 +161,22 @@ class VolcanicPathsTestCase(unittest.TestCase):
     def test_ray_symmetric_single_crossing(self):
         # Ray split in half by the arc -> 0.5.
         ray = LineString([(-5.0, 0.0), (5.0, 0.0)])
-        self.assertAlmostEqual(_ray_backarc_fraction(ray, self.ARC), 0.5)
+        [frac] = _get_backarc_fractions([ray], self.ARC)
+        self.assertAlmostEqual(frac, 0.5)
 
     def test_ray_asymmetric_single_crossing(self):
         # 2 of 8 units lie west of the arc -> 0.25.
         ray = LineString([(-2.0, 0.0), (6.0, 0.0)])
-        self.assertAlmostEqual(_ray_backarc_fraction(ray, self.ARC), 0.25)
+        [frac] = _get_backarc_fractions([ray], self.ARC)
+        self.assertAlmostEqual(frac, 0.25)
 
     def test_ray_reversed_preserves_fraction(self):
         # Reversing the ray must not change the backarc portion.
         ray = LineString([(-2.0, 0.0), (6.0, 0.0)])
         reversed_ray = LineString(list(ray.coords)[::-1])
         self.assertAlmostEqual(
-            _ray_backarc_fraction(ray, self.ARC),
-            _ray_backarc_fraction(reversed_ray, self.ARC))
+            _get_backarc_fractions([ray], self.ARC)[0],
+            _get_backarc_fractions([reversed_ray], self.ARC)[0])
 
     def test_ray_multi_crossing_V_arc(self):
         # V-arc crossed twice; asymmetric ray so a backarc/forearc label
@@ -183,4 +185,5 @@ class VolcanicPathsTestCase(unittest.TestCase):
         # where a near-N-S ray threads the polyline's east-west wobbles.
         arc = LineString([(0.0, 10.0), (3.0, -10.0), (6.0, 10.0)])
         ray = LineString([(0.0, 0.0), (5.0, 0.0)])
-        self.assertAlmostEqual(_ray_backarc_fraction(ray, arc), 0.4)
+        [frac] = _get_backarc_fractions([ray], arc)
+        self.assertAlmostEqual(frac, 0.4)

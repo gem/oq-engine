@@ -87,13 +87,14 @@ def _get_clusters(cluster, regions, ctx):
     if cluster == 0:
         return clusters
     if cluster == '':
-        mesh = Mesh(np.asarray(ctx.hypo_lon), np.asarray(ctx.hypo_lat))
-        # midp = ctx.surface.get_middle_point()
-        # mesh = Mesh(np.array([midp.longitude]),np.array([midp.latitude]))
-
+        # there are few unique hypocenters
+        hypos, inv = np.unique(
+            ctx.hypo_lon + 1j * ctx.hypo_lat, return_inverse=True)
+        mesh = Mesh(hypos.real, hypos.imag)
+        found = np.zeros(len(hypos), dtype=int)
         for key, poly in regions.items():
-            within = poly.intersects(mesh) & (clusters == 0)
-            clusters[within] = key
+            found[poly.intersects(mesh) & (found == 0)] = key
+        clusters = found[inv]
     else:
         clusters[:] = cluster
     return clusters
@@ -276,13 +277,15 @@ class SgobbaEtAl2020(GMPE):
         """
         Eq.1 - page 2
         """
-        # the sites do not depend on the IMT, so the lookup in the kdtree
-        # is done once for all the IMTs
-        points = np.array([ctx.lon, ctx.lat]).T  # shape (N, 2)
-        _dsts, idxs = self.kdt.query(points)
-        dat = Data(idxs, self.PERIODS)
         # the cluster of each site does not depend on the IMT
         clusters = _get_clusters(self.cluster, self.regions, ctx)
+        # the lookup in the kdtree is done once for all the IMTs and only
+        # if there is a site correction or a cluster correction
+        idxs = None
+        if self.Smodel is not None or clusters.any():
+            points = np.array([ctx.lon, ctx.lat]).T  # shape (N, 2)
+            _dsts, idxs = self.kdt.query(points)
+        dat = Data(idxs, self.PERIODS)
         for m, imt in enumerate(imts):
             # Ergodic coeffs
             C = self.COEFFS[imt]
