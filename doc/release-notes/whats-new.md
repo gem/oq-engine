@@ -1,7 +1,7 @@
 Release notes v3.27
 ===================
 
-With more than 470 pull requests, version 3.27 is our largest release to
+With about 600 pull requests, version 3.27 is our largest release to
 date in terms of new capabilities, performance improvements, and bug fixes.
 
 The complete set of changes is listed in the changelog:
@@ -131,6 +131,10 @@ existing SES.hdf5 files must be regenerated).
 The `gmf_data` exporter now handles filtered events and writes
 the correct event IDs.
 
+Importing ground-motion fields from several HDF5 files now keeps the event
+IDs distinct. Previously, different earthquakes could get the same ID when
+the files contained only some of the events.
+
 Exports and inspection commands now correctly handle each model's
 realizations and logic-tree views.
 
@@ -209,6 +213,9 @@ aspect-ratio function.
 Kite fault surface geometry calculations have been corrected and made
 more robust. The regression cases showed minor changes in Türkiye.
 
+The GC2 distances have been corrected for bent fault traces that have to be
+reversed: the lengths of the segments were not reversed with the vertices.
+
 Simple fault rupture floating now preserves the intended weights of the
 hypocentral depth distribution.
 
@@ -220,6 +227,75 @@ explaining which arguments have to be swapped.
 `TaperedGRMFD` now uses the moment–magnitude constant `c_val` consistently
 when tapering occurrence rates and constructing a distribution from a
 moment rate. Thanks to [Chen-Yang Su](https://github.com/chenyangsu).
+
+The total moment rate of `TruncatedGRMFD` was wrong by a factor of 2.3 for a
+b-value of exactly 1.5. This affected the source logic-tree uncertainty
+`bGRRelative` for sources with b-value starting from 1.5 or arriving at 1.5.
+Thanks to Xiang Li for reporting it.
+
+A systematic review of the ground-motion models found several bugs, most of
+them fixed by [Christopher Brooks](https://github.com/CB-quakemodel). The
+results change as follows.
+
+Mean values:
+
+- `ParkerEtAl2020`: the basin term mixed metres and kilometres for `z2pt5`.
+  In the 2023 US model the long-period motion was underestimated in deep
+  basins, such as the Seattle basin. Moreover, `sigma_mu_epsilon` no longer
+  changes PGV, for which the adjustment is not defined
+- `YenierAtkinson2015BSSA` and `YenierAtkinson2015ACME2019`: the nonlinear
+  site term used a PGA on rock computed with the wrong coefficients
+- `AtkinsonBoore2006Modified2011`: same issue, with small differences (up to
+  about 10%) for Vs30 below 760 m/s
+- `EasternCan15Low`, `EasternCan15Mid` and `EasternCan15Upp`: the depth used
+  for the small magnitudes was also applied to the large ones
+- `ChaoEtAl2020SSlab`: the finite-fault term ignored the magnitude scaling
+  above magnitude 7.1
+- `HassaniAtkinson2018`: the site term mixed base-10 and natural logarithms
+- `BaylessSomerville2024`: the basin term mixed metres and kilometres for
+  `z1pt0`
+- `YoungsEtAl1997` and `AtkinsonBoore2003`: SA(4.0) on rock was far too low;
+  `ToroEtAl2002`: SA(3.0) and SA(4.0) were scaled incorrectly
+- `ArtetaEtAl2023_Vs30`: now uses `rrup` instead of `rhypo`
+- `Bradley2013bChchMaps`: wrong site terms in the Christchurch business
+  district
+- `TusaLanger2016RepiBA08DE`: typo in a coefficient for SA(0.2) on soil
+  class D
+- `SabettaPugliese1996`: PGV was about 1000 times too small
+- NSHMP 2008 variants of `AtkinsonBoore2006`: PGV was capped at 1.5 cm/s
+- `MegawatiEtAl2003`, `DowrickRhoades2005`, `Zhang_Zhao2005Crust` and
+  `SgobbaEtAl2020`: the value of one site or rupture could be used for all
+  the others computed together
+- `TromansEtAl2019`: with several IMTs, the adjustments of each IMT were
+  applied to all of them
+- `AbrahamsonSilva1997`: PGA depended on the order of the IMTs. Engine
+  calculations were not affected, since there the IMTs are sorted
+
+Standard deviations:
+
+- `WangEtAl2025`: the total sigma for small and large magnitudes was about 8
+  or 9 instead of 1.2
+- `BindiEtAl2011Rhypo`: the total sigma is now 0.710, as published, instead
+  of 0.437
+- `McVerry2006ChchAdditionalSigma`: the additional sigma was ignored
+- `ShahjoueiPezeshk2016`: the coefficients of PGA and PGV were swapped (by
+  [Mikhail Nezhinsky](https://github.com/Nezhinskiy))
+- `GridAdjustedGMPE`: replacing the sigma set it to zero outside the grid
+- `MacedoEtAl2019`: tau and phi are no longer invented when the underlying
+  model provides only the total sigma
+- `WongEtAl2022`: the sigma for PGV was zero, causing an error
+
+`GmpeIndirectAvgSA` could return random values, since it was using
+uninitialized memory, and `AkkarCorrelationModel` interpolated the
+correlations incorrectly between the tabulated periods.
+
+`NGAEastUSGSGMPE` now applies the sediment-depth scaling only where
+`z_sed_scaling` is set, even if other branches of the logic tree set it.
+
+Some models are now stricter: `TusaLanger2016` rejects sites of the
+unsupported class C at Vs30 = 180 m/s, and the ESHM20 subduction models
+reject invalid parameters for the backarc taper instead of ignoring them or
+returning NaNs.
 
 ## Bug fixes
 
@@ -262,6 +338,10 @@ The deterministic MCE sigmas are now combined in quadrature, and GSIM
 weights are matched to the actual source groups. Together, these
 corrections change AELO MCE results, including a 34% increase in PGA for
 PAC and a 0.8% increase in KOR in the regression cases.
+
+AELO calculations setting `reference_vs30_value` together with a
+`site_model_file` now raise an error. Previously, the parameters in the site
+model were silently ignored.
 
 Site-model association respects a job-file `z1pt4` override when using
 `sites_csv` and reports missing required site parameters instead of
@@ -404,12 +484,39 @@ and loss type.
 Classical risk handles assets of different taxonomies at the same site
 without misplacing their loss curves or average losses.
 
+Classical risk now combines the loss curves correctly when a taxonomy is
+mapped to several vulnerability functions with different loss ratios.
+Previously, probabilities referring to different losses were averaged
+together. Contributed by [Johnny Kao](https://github.com/Johnny-Kao).
+
+The benefit-cost ratios computed by `classical_bcr` no longer depend on the
+investigation time: the losses over the whole investigation time were treated
+as annual losses. **The ratios can change a lot**: in a test with an
+investigation time of 50 years a ratio goes from 2.94 to 0.068. Contributed by
+[Johnny Kao](https://github.com/Johnny-Kao). Moreover, `classical_bcr` no
+longer fails when a taxonomy is mapped to several risk models.
+
+In reinsurance calculations, the deductible and the limit of a treaty (or its
+`max_cession_event`) are now applied once per event. Previously, when the
+policies under a treaty were also covered by different CatXL treaties, they
+were applied several times and the limit could be exceeded. Contributed by
+[Carroll Guertin](https://github.com/carrollco).
+
+The average connectivity losses of event-based calculations with full
+enumeration are no longer infinite or NaN. Contributed by
+[Mayar Ariss](https://github.com/mayar-ariss).
+
 ShakeMap `grid.xml` values are now treated as medians. Previously they
 were treated as arithmetic means, causing an inappropriate mean-to-median
 conversion before generating ground-motion fields.
 
 Extracting `losses_by_site` no longer fails in rupture-based calculations,
 such as OQImpact runs, where some of the grid sites have no assets.
+
+Computing the loss curves is faster and needs much less memory when only a
+few events cause losses. Classical risk calculations and conditioned
+ground-motion fields also need less memory. Contributed by
+[Johnny Kao](https://github.com/Johnny-Kao).
 
 # IT
 
@@ -433,6 +540,11 @@ such as OQImpact runs, where some of the grid sites have no assets.
 - `oq sample` can now manage ESRI `.asc` files and reduce SES HDF5 files.
 - `oq compare workflow` compares the mean hazard maps of a workflow
   with exported CSV files
+- `oq mosaic run_site` accepts several vs30 values, for instance
+  `--vs30 260,365,530`. The option now overrides the `vs30` column of the
+  CSV file
+- The ASCE 7 and ASCE 41 outputs both contain the `custom_site_id`, so they
+  can be matched site by site
 
 ## WebUI
 
@@ -451,6 +563,26 @@ The WebUI now uses Django 5.2 LTS and django-cookie-consent 1.0.
 On Red Hat Enterprise Linux 8 and its derivatives, this Django version
 requires SQLite 3.31 or newer.
 
+The security of the WebUI has been improved by
+[Paolo Tormene](https://github.com/ptormene). **Some server installations
+must be reconfigured when upgrading**:
+
+- if authentication is enabled, the WebUI does not start unless
+  `ALLOWED_HOSTS` lists the host names of the server. It can be set in
+  `local_settings.py` or with the environment variable `OQ_ALLOWED_HOSTS`
+- the internal API is closed unless an `authkey` is set in the `[webapi]`
+  section of `openquake.cfg`; the old default `changeme` is no longer valid.
+  Server installations do not start without a key. `install.py` generates
+  it; otherwise, set it by hand or with `OQ_API_KEY`
+
+Moreover:
+
+- the jobs submitted via the WebUI can read only the uploaded files
+- the log, the outputs and the datastore of a job are accessible only to the
+  users allowed to see that job
+- level-0 users cannot submit AELO calculations
+- running jobs must be aborted before being removed
+
 ## Other IT
 
 We upgraded numpy to version 2.4.6, SciPy to version 1.17.1, Numba to
@@ -460,6 +592,15 @@ security fixes.
 
 If a large ZeroMQ packet is lost under high throughput, the calculation
 now fails with a clear error instead of hanging indefinitely.
+
+In zmq and slurm clusters the messages between the nodes are now signed, with
+a key derived from the `authkey` in `openquake.cfg` (zmq) or stored in
+`$OQ_DATADIR/zmq.key` (slurm). On a single machine, the port receiving the
+results of the tasks is no longer reachable from the network.
+
+Computing the checksum of large input files no longer requires reading them
+entirely in memory. Contributed by
+[Johnny Kao](https://github.com/Johnny-Kao).
 
 The repository now includes an AI contribution policy in `AI_POLICY.md`.
 This is the first release of the engine to make heavy usage of AI tools
