@@ -37,7 +37,7 @@ from openquake.hazardlib.correlation_models.base import (
     CorrelationContext, CrossIMTCorrelationModel, ResidualComponent,
     SpatialCorrelationModel)
 from openquake.hazardlib.correlation_models.circulant_embedding import (
-    CirculantEmbeddingFactor, FLOAT64_BYTES, RegularGridLayout)
+    CE_FAILURES, CirculantEmbeddingFactor, FLOAT64_BYTES, RegularGridLayout)
 from openquake.hazardlib.correlation_models.local_kriging import (
     IrregularGridFactor, LocalKrigingFactor)
 from openquake.hazardlib.contexts import ContextMaker
@@ -696,18 +696,34 @@ class GmfComputer(object):
         self._ce_checked = True
         return self._ce_factor
 
-    def _dense_fallback(self, budget, exc):
+    def _sampling_factor(self, budget):
+        # Decide before drawing any fields. Leave the exception handler
+        # first so its traceback cannot retain FFT or kriging work arrays.
+        try:
+            factor = self._build_ce_factor(budget)
+            if factor is not None:
+                factor.batch_size(budget)
+                return factor
+        except CE_FAILURES as exc:
+            reason = str(exc)
+        else:
+            return _DenseSubset(self, budget)
+        factor = None  # batch_size may have failed with a live factor
+        return self._dense_fallback(budget, reason)
+
+    def _dense_fallback(self, budget, reason):
         # The speed threshold does not apply when the embedding fails.
         required = dense_factor_bytes(self.within_event_model, self.N, self.M)
         if required > budget:
             raise ValueError(
-                f'Cannot build the embedding ({exc}). Dense sampling '
+                f'Cannot build the embedding ({reason}). Dense sampling '
                 f'requires {required:,} bytes but the correlation budget '
-                f'is {budget:,} bytes') from exc
-        logging.warning('Falling back to dense correlation: %s', exc)
+                f'is {budget:,} bytes')
+        logging.warning('Falling back to dense correlation: %s', reason)
         return _DenseSubset(self, budget)
 
-    def _sampling_factor(self, budget):
+    def _build_ce_factor(self, budget):
+        # Return None to select dense sampling for a small subset.
         # Preserve direct sampling of an existing lattice, including holes.
         model = self.within_event_model
         component = ResidualComponent.WITHIN_EVENT
@@ -718,7 +734,7 @@ class GmfComputer(object):
             dimension = self.N * self.M
             if (dimension <= DENSE_DIMENSION and
                     dense_factor_bytes(model, self.N, self.M) <= budget):
-                return _DenseSubset(self, budget)
+                return None
             layout, points = RegularGridLayout.covering(self.sites, margin=4)
             local = LocalKrigingFactor.from_points(
                 model, self.imts, layout, points, component=component,
@@ -731,12 +747,9 @@ class GmfComputer(object):
 
         positions = _site_positions(complete, self.sites)
         site_indices = layout.site_indices[positions]
-        try:
-            factor = CirculantEmbeddingFactor.build(
-                model, self.imts, layout.grid_shape, layout.spacing,
-                component, context, site_indices, memory_budget=budget)
-        except ValueError as exc:
-            return self._dense_fallback(budget, exc)
+        factor = CirculantEmbeddingFactor.build(
+            model, self.imts, layout.grid_shape, layout.spacing,
+            component, context, site_indices, memory_budget=budget)
         logging.info(
             'Using circulant embedding for %s: grid=%sx%s, '
             'occupancy=%.1f%%, embedding=%sx%s, factor=%s',

@@ -47,7 +47,8 @@ import numpy
 from scipy.spatial import cKDTree
 
 from openquake.hazardlib.correlation_models.circulant_embedding import (
-    CirculantEmbeddingFactor, FLOAT64_BYTES, GRID_TOLERANCE, RegularGridLayout)
+    CirculantEmbeddingFactor, EmbeddingError, FLOAT64_BYTES, GRID_TOLERANCE,
+    RegularGridLayout)
 
 
 DEFAULT_ORDER = 4
@@ -94,7 +95,7 @@ def _neighborhood(box, order, shape):
     columns = numpy.arange(column - order + 1, column + order + 1)
     if (rows.min() < 0 or columns.min() < 0 or
             rows.max() >= shape[0] or columns.max() >= shape[1]):
-        raise ValueError(
+        raise EmbeddingError(
             'The correlation grid does not contain the local-kriging '
             'neighborhood; expand it around the stations first')
     rr, cc = numpy.meshgrid(rows, columns, indexing='ij')
@@ -162,7 +163,10 @@ def _build_group(model, imts, layout, station_points, station_indices,
         component=component, context=context)
     weights = cross_covariance @ grid_inverse
     conditional = station_covariance - weights @ cross_covariance.T
-    root = covariance_root(conditional)
+    try:
+        root = covariance_root(conditional)
+    except ValueError as exc:
+        raise EmbeddingError(str(exc)) from exc
     error_stop = error_start + len(conditional)
     return LocalKrigingGroup(
         station_indices, grid_indices, weights, root,
@@ -247,7 +251,7 @@ class LocalKrigingFactor:
             required = (len(off_grid) * per_site +
                         INVERSE_WORK_ARRAYS * matrix_bytes)
             if required > memory_budget:
-                raise ValueError(
+                raise EmbeddingError(
                     f'Local kriging requires about {required} bytes, '
                     'exceeding the correlation budget')
         groups = []
@@ -327,7 +331,8 @@ class IrregularGridFactor:
         extra = FLOAT64_BYTES * (self.local.error_size + self.output_size)
         per_field = self.grid.workspace_bytes_per_realization + extra
         if fixed + per_field > memory_budget:
-            raise ValueError('Insufficient memory for one irregular field')
+            raise EmbeddingError(
+                'Insufficient memory for one irregular field')
         return (memory_budget - fixed) // per_field
 
     def apply(self, samples):

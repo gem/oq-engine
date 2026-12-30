@@ -52,6 +52,14 @@ FFT_BYTES_PER_INPUT = 32
 FLOAT64_BYTES = numpy.dtype(numpy.float64).itemsize
 
 
+class EmbeddingError(ValueError):
+    """The requested grid or workspace cannot support this embedding."""
+
+
+# Invalid model parameters and inputs must still reach the caller.
+CE_FAILURES = (EmbeddingError, MemoryError, numpy.linalg.LinAlgError)
+
+
 def _pair(value, name, cast):
     """Return a validated pair of grid parameters."""
     if numpy.isscalar(value):
@@ -66,10 +74,12 @@ def _pair(value, name, cast):
 
 def _local_crs(lons, lats):
     """Return a transverse Mercator projection centred on the sites."""
+    if not numpy.isfinite(lons).all() or not numpy.isfinite(lats).all():
+        raise ValueError('Correlation grid coordinates must be finite')
     latitude = float(numpy.median(lats))
     if not -80 <= latitude <= 84:
-        raise ValueError('Circulant embedding requires sites within the '
-                         'latitude range [-80, 84]')
+        raise EmbeddingError('Circulant embedding requires sites within '
+                             'the latitude range [-80, 84]')
     # No zone boundaries: the central meridian is the middle of the extent.
     # The scale error is about 0.07% at 400 km from the central meridian.
     central = (float(numpy.min(lons)) + float(numpy.max(lons))) / 2
@@ -141,6 +151,8 @@ class RegularGridLayout:
         transformer = pyproj.Transformer.from_crs(
             4326, crs, always_xy=True)
         x, y = transformer.transform(lons, lats)
+        if not numpy.isfinite(x).all() or not numpy.isfinite(y).all():
+            raise EmbeddingError('Non-finite projected grid coordinates')
         initial_spacing = _grid_spacing(x, y)
 
         # Fit the lattice origin after assigning preliminary integer cells.
@@ -219,7 +231,7 @@ class RegularGridLayout:
     def window(self, points, margin, step=1):
         """Return a padded subgrid and fractional coordinates within it."""
         if not numpy.isfinite(points).all():
-            raise ValueError('Non-finite projected correlation coordinates')
+            raise EmbeddingError('Non-finite projected grid coordinates')
         lower = numpy.floor(points.min(axis=0)).astype(int) - margin
         upper = numpy.ceil(points.max(axis=0)).astype(int) + margin
         shape = (upper - lower + step) // step * step
@@ -384,7 +396,7 @@ class CirculantEmbeddingFactor:
             block_bytes = BUILD_BYTES_PER_IMT_PAIR_PER_CELL * len(imts) ** 2
             required = cells * max(MIN_BUILD_BYTES_PER_CELL, block_bytes)
             if memory_budget is not None and required > memory_budget:
-                raise ValueError(
+                raise EmbeddingError(
                     f'Building CE for {embedded_shape} requires about '
                     f'{required} bytes, exceeding the correlation budget')
             if indices is None:
@@ -397,7 +409,7 @@ class CirculantEmbeddingFactor:
                 return cls(
                     root, grid_shape, embedded_shape, len(imts), indices,
                     multiplier, minimum)
-        raise ValueError(
+        raise EmbeddingError(
             'The circulant embedding is not positive semidefinite through '
             f'multiplier {max_multiplier}; minimum eigenvalue is '
             f'{minimum:g}')
@@ -441,7 +453,7 @@ class CirculantEmbeddingFactor:
         available = memory_budget - self.spectral_root.nbytes
         required = self.workspace_bytes_per_realization
         if available < required:
-            raise ValueError(
+            raise EmbeddingError(
                 'The circulant embedding requires at least '
                 f'{self.spectral_root.nbytes + required} workspace bytes')
         return max(1, available // required)

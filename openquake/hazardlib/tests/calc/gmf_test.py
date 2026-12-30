@@ -30,7 +30,7 @@ from openquake.hazardlib.calc.gmf import (
 from openquake.hazardlib.const import StdDev
 from openquake.hazardlib.correlation_models.base import CorrelationContext
 from openquake.hazardlib.correlation_models.circulant_embedding import (
-    CirculantEmbeddingFactor)
+    CirculantEmbeddingFactor, EmbeddingError)
 from openquake.hazardlib.correlation_models.local_kriging import (
     IrregularGridFactor)
 from openquake.hazardlib.correlation_models.cross_imt.baker_jayaram_2008 \
@@ -311,6 +311,80 @@ def test_cross_im_memory():
     # of the site count, instead of a dense joint field matrix.
     model = BakerJayaram2008()
     assert _dense_correlation_bytes(model, range(50_000), 4) == 3 * 4 ** 2 * 8
+
+
+def irregular_computer(rows=5, columns=41):
+    y, x = numpy.indices((rows, columns))
+    lon = .01 * x.ravel()
+    lon[0] += .0003
+    sites = SiteCollection.from_points(lon, .01 * y.ravel())
+    computer = build_computer(sites)
+    computer.imts = [PGA(), SA(.3), SA(.5), SA(1.), SA(2.)]
+    computer.M = len(computer.imts)
+    return computer
+
+
+@pytest.mark.parametrize('kriging', [False, True])
+def test_irregular_fallback(kriging):
+    # Both cases exceed the speed threshold, but dense Cholesky fits.
+    if kriging:
+        computer = irregular_computer(5, 16)
+        computer.within_event_model = JayaramBaker2009(False)
+        computer.imts = [PGA()] + [SA(i / 10) for i in range(1, 13)]
+        computer.M = len(computer.imts)
+        budget = 36 * 1024 ** 2
+        reason = 'Local kriging'
+    else:
+        computer = irregular_computer()
+        budget = 64 * 1024 ** 2
+        reason = 'Building CE'
+    with pytest.raises(EmbeddingError, match=reason):
+        computer._build_ce_factor(budget)
+    factor = computer._sampling_factor(budget)
+    assert factor.input_size == computer.M * computer.N
+    samples = factor.apply(numpy.ones((factor.input_size, 1)))
+    assert numpy.isfinite(samples).all()
+    with pytest.raises(ValueError, match='Dense sampling requires'):
+        computer._sampling_factor(1024 ** 2)
+
+
+def test_disallow_oversized_dense(monkeypatch):
+    # Below the speed threshold but seven PC blocks won't fit for PGA.
+    computer = irregular_computer(5, 200)
+    computer.imts = [PGA()]
+    computer.M = 1
+    monkeypatch.setattr(computer.within_event_model, 'factor',
+                        lambda *a, **kw: pytest.fail('oversized factor'))
+    with pytest.raises(ValueError, match='Dense sampling requires'):
+        computer._sampling_factor(64 * 1024 ** 2)
+
+
+def test_one_field_fallback(monkeypatch):
+    computer = irregular_computer()
+    # A successful setup may still leave too little room for a single draw.
+    def no_room(budget):
+        raise EmbeddingError('one field')
+
+    monkeypatch.setattr(computer, '_build_ce_factor',
+                        lambda budget: SimpleNamespace(batch_size=no_room))
+    assert computer._sampling_factor(64 * 1024 ** 2).input_size == 1025
+    with pytest.raises(ValueError, match='one field.*Dense sampling'):
+        computer._sampling_factor(1)
+
+
+def test_irregular_lattice_fallback():
+    computer = irregular_computer()
+    computer.sites.array['lat'] += 85
+    with pytest.raises(EmbeddingError, match='latitude'):
+        computer._build_ce_factor(64 * 1024 ** 2)
+    assert computer._sampling_factor(64 * 1024 ** 2).input_size == 1025
+
+
+def test_invalid_model_no_fallback():
+    computer = irregular_computer()
+    computer.imts[-1] = SA(.6)
+    with pytest.raises(ValueError, match='only published'):
+        computer._sampling_factor(64 * 1024 ** 2)
 
 
 def test_strip_zeros_explicit_event_indices():
