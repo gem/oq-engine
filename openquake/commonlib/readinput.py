@@ -18,6 +18,15 @@
 
 """
 Utilities to read the input files recognized by the OpenQuake engine.
+The functions here need only the parameters and the files and return an
+object; what depends on the datastore or on the parent calculation is
+in openquake.calculators.input_reader. There are five sections:
+
+1. Job parameters
+2. Sites and ground motion
+3. Logic trees, ruptures and sources
+4. Exposure and risk
+5. Geography and utilities
 """
 
 import io
@@ -80,6 +89,10 @@ F32 = numpy.float32
 U32 = numpy.uint32
 
 
+# --------------------------------------------------------------------------- #
+# 1. Job parameters: job.ini -> OqParam, input files and checksum             #
+# --------------------------------------------------------------------------- #
+
 # True if word occurs in path not surrounded by letters or digits; NB: \b
 # cannot be used, since the underscore is a word character and job_NAF.ini
 # or job_Cabo_Verde.ini would not match
@@ -94,6 +107,17 @@ def model_in(word, path):
     """
     assert len(word) == 3, word
     return _word_in(word, path)
+
+
+def get_model(job_ini):
+    """
+    If the path to job_ini contains a recognized mosaic model, returns the
+    model, else the empty string
+    """
+    for mod in MODELS:
+        if model_in(mod, job_ini):
+            return mod
+    return ''
 
 
 def get_country_or_model(job_ini):
@@ -125,68 +149,6 @@ def oqdict(params={}, **kw):
     if not params.get('mosaic_model', ''):
         params['mosaic_model'] = get_country_or_model(inputs['job_ini'])
     return params
-
-
-def get_close_mosaic_models(lon, lat, buffer_radius):
-    """
-    :param lon: longitude
-    :param lat: latitude
-    :param buffer_radius: radius of the buffer around the point.
-        This distance is in the same units as the point's
-        coordinates (i.e. degrees), and it defines how far from
-        the point the buffer should extend in all directions,
-        creating a circular buffer region around the point.
-    :returns: list of mosaic models intersecting the circle,
-        centered on the given coordinates having the specified radius.
-        Models are ordered by ascending distance.
-    """
-    mosaic_df = read_mosaic_df()
-    close_mosaic_models = geo.utils.geolocate_within_buffer(
-        lon, lat, buffer_radius, mosaic_df)
-    if not close_mosaic_models:
-        raise ValueError(
-            f'({lon}, {lat}) is farther than {buffer_radius} deg'
-            f' from any mosaic model!')
-    elif len(close_mosaic_models) > 1:
-        logging.info('(%s, %s) is close to the following mosaic models: %s',
-                     lon, lat, close_mosaic_models)
-    return close_mosaic_models
-
-
-def get_close_countries(lon, lat, buffer_radius):
-    """
-    :param lon: longitude
-    :param lat: latitude
-    :param buffer_radius: radius of the buffer around the point.
-        This distance is in the same units as the point's
-        coordinates (i.e. degrees), and it defines how far from
-        the point the buffer should extend in all directions,
-        creating a circular buffer region around the point.
-    :returns: the iso3 codes of the close countries, ordered by
-        ascending distance.
-    """
-    countries_df = read_countries_df()
-    close_countries = geo.utils.geolocate_within_buffer(
-        lon, lat, buffer_radius, countries_df)
-    return close_countries
-
-
-def get_closest_country(lon, lat, buffer_radius):
-    """
-    :param lon: longitude
-    :param lat: latitude
-    :param buffer_radius: radius of the buffer around the point.
-        This distance is in the same units as the point's
-        coordinates (i.e. degrees), and it defines how far from
-        the point the buffer should extend in all directions,
-        creating a circular buffer region around the point
-    :returns: the iso3 code of the closest country or '???'
-    """
-    close_countries = get_close_countries(lon, lat, buffer_radius)
-    if not close_countries:
-        return '???'
-    # close_countries are ordered by ascending distance
-    return close_countries[0]
 
 
 def extract_from_zip(path, ext='.ini', targetdir=None):
@@ -395,17 +357,6 @@ def check_params(cp, fname):
                 ' in multiple sections')
 
 
-def get_model(job_ini):
-    """
-    If the path to job_ini contains a recognized mosaic model, returns the
-    model, else the empty string
-    """
-    for mod in MODELS:
-        if model_in(mod, job_ini):
-            return mod
-    return ''
-
-
 # NB: this function must NOT log, since it is called when the logging
 # is not configured yet
 def get_params(job_ini, kw={}, allowed_dir=None):
@@ -506,6 +457,78 @@ def to_dict(oqparam, **inputs):
     return _params_from_cp(cp, base_path, '<in-memory>')
 
 
+def get_shapefiles(dirname):
+    """
+    :param dirname: directory containing the shapefiles
+    :returns: list of shapefiles
+    """
+    return [os.path.join(dirname, fname) for fname in os.listdir(dirname)
+            if fname.endswith(('.shp', '.dbf', '.prj', '.shx'))]
+
+
+def get_input_files(oqparam):
+    """
+    :param oqparam: an OqParam instance
+    :returns: input path names in a specific order
+    """
+    fnames = set()  # files entering in the checksum
+    uri = oqparam.shakemap_uri
+    if isinstance(uri, dict) and uri:
+        # local files, like .npy arrays
+        for key, val in uri.items():
+            if key == 'fname' or key.endswith('_url'):
+                val = val.replace('file://', '')
+                fname = os.path.join(oqparam.base_path, val)
+                if os.path.exists(fname):
+                    uri[key] = fname
+                    fnames.add(fname)
+
+        # additional separate shapefiles
+        if uri['kind'] == 'shapefile' and not uri['fname'].endswith('.zip'):
+            fnames.update(get_shapefiles(os.path.dirname(fname)))
+
+    for key, fname in oqparam.inputs.items():
+        # collect .hdf5 tables for the GSIMs, if any
+        if key == 'gsim_logic_tree':
+            fnames.update(gsim_lt.collect_files(fname))
+            fnames.add(fname)
+        elif key == 'ampl_logic_tree':
+            fnames.add(fname)
+            tree = _read_amp_lt(oqparam)
+            if tree is not None:
+                fnames.update(tree.filenames)
+        elif key == 'exposure':  # fname is a list
+            fnames.update(fname)
+            if any(f.endswith(('.xml', '.nrml')) for f in fnames):
+                for exp in asset.Exposure.read_headers(fname):
+                    fnames.update(exp.datafiles)
+        elif key == 'reinsurance':
+            [xml] = fname.values()
+            node = nrml.read(xml)
+            csv = ~node.reinsuranceModel.policies
+            fnames.add(xml)
+            fnames.add(os.path.join(os.path.dirname(xml), csv))
+        elif isinstance(fname, dict):
+            for val in fname.values():
+                if isinstance(val, list):  # list of files
+                    fnames.update(val)
+                else:
+                    fnames.add(val)
+        elif isinstance(fname, list):
+            if oqparam.input_dir in fname:
+                raise InvalidFile('%s there is an empty path in %s' %
+                                  (oqparam.inputs['job_ini'], key))
+            fnames.update(fname)
+        elif key == 'source_model_logic_tree':
+            info = logictree.collect_info(fname)
+            fnames.update(info.smpaths)
+            fnames.update(info.h5paths)
+            fnames.add(fname)
+        else:
+            fnames.add(fname)
+    return sorted(fnames)
+
+
 def is_fraction(string):
     """
     :returns: True if the string can be converted to a probability
@@ -588,6 +611,60 @@ def get_oqparam(job_ini, pkg=None, kw={}, validate=True, allowed_dir=None):
         oqparam.validate()
     return oqparam
 
+
+def _checksum(fnames, checksum=0):
+    """
+    :returns: the 32 bit checksum of a list of files
+    """
+    for fname in (f for f in fnames if f != '<in-memory>'):
+        if not os.path.exists(fname):
+            zpath = os.path.splitext(fname)[0] + '.zip'
+            if not os.path.exists(zpath):
+                raise OSError('No such file: %s or %s' % (fname, zpath))
+            fname = zpath
+        with open(fname, 'rb') as f:
+            while data := f.read(64 * 1024):
+                checksum = zlib.adler32(data, checksum)
+    return checksum
+
+
+def get_checksum32(oqparam, h5=None):
+    """
+    Build an unsigned 32 bit integer from oqparam and the input files
+
+    :param oqparam: an OqParam instance
+    """
+    ini = oqparam.to_ini().encode('utf8')
+    ifiles = list(oqparam._input_files)
+    gpkg = os.path.join(config.directory.mosaic_dir, 'mosaic.gpkg')
+    if os.path.exists(gpkg):
+        ifiles.append(gpkg)
+    checksum = zlib.adler32(ini, _checksum(ifiles))
+    if h5:
+        h5.attrs['checksum32'] = checksum
+    return checksum
+
+
+# tested in commands_test
+def jobs_from_inis(inis):
+    """
+    :param inis: list of pathnames
+    :returns:
+        {'success': jids or [], 'error': '' or traceback string}
+    """
+    jids = []
+    try:
+        for ini in inis:
+            checksum = get_checksum32(get_oqparam(ini))
+            jids.append(dbcmd('get_job_id_from_checksum', checksum))
+    except Exception:
+        return {'success': [], 'error': traceback.format_exc()}
+    return {'success': jids, 'error': ''}
+
+
+# --------------------------------------------------------------------------- #
+# 2. Sites and ground motion: site model, stations, ShakeMaps, curves         #
+# --------------------------------------------------------------------------- #
 
 def get_mesh_exp(oqparam, h5=None):
     """
@@ -677,6 +754,24 @@ def get_site_model_around(site_model_hdf5, rup, dist):
     return RuptureFilter(rup, dist)(sm)
 
 
+def check_site_param(oqparam, name):
+    """
+    Extract the value of the given parameter
+    """
+    longname = site.param[name]  # vs30 -> reference_vs30_value
+    value = getattr(oqparam, longname, None)
+    if value is None:
+        raise InvalidFile('Missing site_model_file specifying the parameter %s'
+                          % name)
+    if isinstance(value, float) and numpy.isnan(value):
+        raise InvalidFile(
+            f"{oqparam.inputs['job_ini']}: "
+            f"{site.param[name]} not specified")
+    elif name == 'vs30measured':  # special case
+        value = value == 'measured'
+    return value
+
+
 def _smparse(fname, oqparam, arrays, sm_fieldsets):
     # check if the file is a list of lon,lat without header
     with open(fname, encoding='utf-8-sig') as f:
@@ -731,24 +826,6 @@ def _smparse(fname, oqparam, arrays, sm_fieldsets):
                 z[name] = check_site_param(oqparam, name)
 
     arrays.append(z)
-
-
-def check_site_param(oqparam, name):
-    """
-    Extract the value of the given parameter
-    """
-    longname = site.param[name]  # vs30 -> reference_vs30_value
-    value = getattr(oqparam, longname, None)
-    if value is None:
-        raise InvalidFile('Missing site_model_file specifying the parameter %s'
-                          % name)
-    if isinstance(value, float) and numpy.isnan(value):
-        raise InvalidFile(
-            f"{oqparam.inputs['job_ini']}: "
-            f"{site.param[name]} not specified")
-    elif name == 'vs30measured':  # special case
-        value = value == 'measured'
-    return value
 
 
 # values used when the parameters are missing in the site_model.xml file
@@ -949,476 +1026,6 @@ def _get_sitecol(sitecol, exp, oqparam, h5):
     return sitecol
 
 
-# remove the vs30 range constraint on Allen 2022, by rebuilding the GSIMs with
-# vs30_strict=False; setting the attribute on the instance is not enough,
-# since it is lost when the logic tree is stored (via the TOML repr) and
-# read back, for instance by the risk calculations using a SES file
-def _relax_vs30(gsim_lt):
-    new = {}
-    for gsims in gsim_lt.values.values():
-        for i, gsim in enumerate(gsims):
-            if hasattr(gsim, 'VS30_RANGE') and gsim.vs30_strict:
-                kw = dict(gsim.kwargs, vs30_strict=False)
-                new[id(gsim)] = gsims[i] = gsim.__class__(**kw)
-    for br in gsim_lt.branches:
-        br.gsim = new.get(id(br.gsim), br.gsim)
-
-
-def get_gsim_lt(oqparam, trts=()):
-    """
-    :param oqparam:
-        an :class:`openquake.commonlib.oqvalidation.OqParam` instance
-    :param trts:
-        a sequence of tectonic region types as strings; trts=['*']
-        means that there is no filtering
-    :returns:
-        a GsimLogicTree instance obtained by filtering on the provided
-        tectonic region types.
-    """
-    if oqparam.calculation_mode == 'displacement':
-        # PFD has no GSIMs: the GSIM logic tree is a trivial one-branch
-        # PFDGMPE tree, used only to drive ContextMaker (see
-        # openquake/pfd/gsim.py); the PFD logic tree is read separately
-        # by get_pfd_lt
-        return get_pfd_gsim_lt(trts or ['*'])
-    if 'gsim_logic_tree' not in oqparam.inputs:
-        return logictree.GsimLogicTree.from_(
-            oqparam.gsim, oqparam.inputs['job_ini'])
-    gsim_file = os.path.join(
-        oqparam.base_path, oqparam.inputs['gsim_logic_tree'])
-    if len(oqparam.site_labels) > 1:
-        logictree.GsimLogicTree.check_multiple(gsim_file, trts)
-    gsim_lt = logictree.GsimLogicTree(gsim_file, trts or oqparam._trts)
-    if not oqparam.strict:
-        _relax_vs30(gsim_lt)
-    spatial_model = oqparam.get_within_event_correlation_model()
-    for trt, gsims in gsim_lt.values.items():
-        for gsim in gsims:
-            # NB: gsim.DEFINED_FOR_TECTONIC_REGION_TYPE can be != trt,
-            # but it is not an error, it is actually the most common case!
-            if spatial_model and (gsim.DEFINED_FOR_STANDARD_DEVIATION_TYPES ==
-                            {StdDev.TOTAL}) and not oqparam.with_betw_ratio:
-                raise CorrelationButNoInterIntraStdDevs(spatial_model, gsim)
-    imt_dep_w = any(len(branch.weight.dic) > 1 for branch in gsim_lt.branches)
-    if oqparam.number_of_logic_tree_samples and imt_dep_w:
-        logging.warning(
-            'IMT-dependent weights in the logic tree are ignored '
-            'when sampling; using the default weights')
-        for branch in gsim_lt.branches:
-            for k, w in sorted(branch.weight.dic.items()):
-                if k != 'weight':
-                    logging.debug(
-                        'Using weight=%s instead of %s for %s %s',
-                        branch.weight.dic['weight'], w, branch.gsim, k)
-                    del branch.weight.dic[k]
-    if oqparam.collapse_gsim_logic_tree:
-        logging.info('Collapsing the gsim logic tree')
-        gsim_lt = gsim_lt.collapse(oqparam.collapse_gsim_logic_tree)
-    return gsim_lt
-
-
-def get_pfd_lt(oqparam):
-    """
-    :param oqparam:
-        an :class:`openquake.commonlib.oqvalidation.OqParam` instance
-    :returns:
-        a :class:`openquake.hazardlib.pfd_lt.PFDLogicTree` instance
-        built from the ``pfd_logic_tree_file`` input
-    """
-    if 'pfd_logic_tree' not in oqparam.inputs:
-        raise InvalidFile('%s: missing pfd_logic_tree_file'
-                          % oqparam.inputs['job_ini'])
-    fname = os.path.join(
-        oqparam.base_path, oqparam.inputs['pfd_logic_tree'])
-    tree = pfd_lt.PFDLogicTree(
-        fname, seed=oqparam.random_seed,
-        num_samples=oqparam.number_of_logic_tree_samples,
-        sampling_method=oqparam.sampling_method)
-    # r_sigma_km is in vars(oqparam) only if set in the job.ini
-    tree.check_r_sigma_conflict(vars(oqparam).get('r_sigma_km'))
-    return tree
-
-
-def get_rupture(oqparam):
-    """
-    Read the `rupture_model` XML file or the `rupture_dict` dictionary
-
-    :param oqparam:
-        an :class:`openquake.commonlib.oqvalidation.OqParam` instance
-    :returns:
-        an hazardlib rupture
-    """
-    rupture_model = oqparam.inputs.get('rupture_model')
-    rup = None
-    if rupture_model and rupture_model.endswith('.json'):
-        # Convert to a temporary XML file without changing the input JSON.
-        rupture_xml = gettemp(prefix='rup_', suffix='.xml')
-        rupture_model = convert_to_oq_xml(rupture_model, rupture_xml)
-        # NB: this is tested in aristotle_run
-    if rupture_model and rupture_model.endswith('.xml'):
-        [rup_node] = nrml.read(rupture_model)
-        conv = sourceconverter.RuptureConverter(
-            oqparam.rupture_mesh_spacing, dip_spacing=oqparam.dip_spacing)
-        rup = conv.convert_node(rup_node)
-        rup.tectonic_region_type = '*'  # there is no TRT for scenario ruptures
-    elif rupture_model and rupture_model.endswith('.csv'):
-        fname = oqparam.inputs['rupture_model']
-        rups = get_ruptures(fname)
-        if len(rups) == 1:
-            # ScenarioDamageTestCase::test_case_12
-            rup = rups[0]
-    elif rupture_model and rupture_model.endswith('.hdf5'):
-        trts = list(get_gsim_lt(oqparam).values)
-        with hdf5.File(rupture_model) as ses:
-            rup = get_ebrupture(ses, oqparam.rupture_id, trts).rupture
-    elif oqparam.rupture_dict:
-        rup = build_planar_rupture_from_dict(oqparam.rupture_dict)
-    return rup
-
-
-def get_source_model_lt(oqparam):
-    """
-    :param oqparam:
-        an :class:`openquake.commonlib.oqvalidation.OqParam` instance
-    :returns:
-        a :class:`openquake.hazardlib.logictree.SourceModelLogicTree`
-        instance
-    """
-    if oqparam.calculation_mode.startswith('scenario'):
-        return logictree.SourceModelLogicTree.fake()
-    smlt = get_smlt(vars(oqparam))
-    for bset in smlt.branchsets:
-        bset.check_duplicates(smlt.filename)
-    srcids = set(smlt.source_data['source'])
-    for src in oqparam.reqv_ignore_sources:
-        if src not in srcids:
-            raise NameError('The source %r in reqv_ignore_sources does '
-                            'not exist in the source model(s)' % src)
-    if len(oqparam.source_id) == 1:  # reduce to a single source
-        return smlt.reduce(oqparam.source_id[0])
-    return smlt
-
-
-AMP_LT_SUPPORTED_MODES = ('classical', 'disaggregation')
-
-
-def _read_amp_lt(oqparam):
-    """
-    If oqparam.inputs['ampl_logic_tree'] is set, read the amp-LT XML
-    (without amplifiers), cache the tree on oqparam._amp_lt, and return
-    it. Otherwise return None.
-    """
-    if getattr(oqparam, '_amp_lt', None) is not None:
-        # Guard for if already parsed on a previous call
-        return oqparam._amp_lt
-    fname = oqparam.inputs.get('ampl_logic_tree')
-    if not fname:
-        return None  # No amplification logic tree
-    if oqparam.calculation_mode not in AMP_LT_SUPPORTED_MODES:
-        raise InvalidFile(
-            '%s: amplification logic tree is only supported for %s'
-            ' calculations, got calculation_mode=%r'
-            % (fname, ' and '.join(
-                AMP_LT_SUPPORTED_MODES), oqparam.calculation_mode))
-    if oqparam.amplification_method != 'convolution':
-        raise InvalidFile(
-            '%s: amplification logic tree is only supported with'
-            ' amplification_method="convolution", got %r'
-            % (fname, oqparam.amplification_method))
-    tree = amp_lt.AmplificationLogicTree.from_xml(fname)
-    oqparam._amp_lt = tree
-    return tree
-
-
-def get_amp_lt(oqparam):
-    """
-    :returns: an :class:`AmplificationLogicTree` with Amplifier instances
-        built from the ``ampl_logic_tree_file`` branch CSVs, or None if
-        the input is not set
-    """
-    tree = _read_amp_lt(oqparam)
-    if tree is None:
-        return None
-    dframes = [AmplificationFunction.read_df(f) for f in tree.filenames]
-    amplifiers = [Amplifier(oqparam.imtls, df, oqparam.soil_intensities)
-                  for df in dframes]
-    return amp_lt.AmplificationLogicTree(
-        tree.names, tree.weights, dframes=dframes, amplifiers=amplifiers,
-        filenames=tree.filenames, tree_filename=tree.filename,
-        branchset_id=tree.branchset_id)
-
-
-def get_full_lt(oqparam):
-    """
-    :param oqparam:
-        an :class:`openquake.commonlib.oqvalidation.OqParam` instance
-    :returns:
-        a :class:`openquake.hazardlib.logictree.FullLogicTree`
-        instance
-    """
-    source_model_lt = get_source_model_lt(oqparam)
-    trts = source_model_lt.tectonic_region_types
-    trts_lower = {trt.lower() for trt in trts}
-    reqv = oqparam.inputs.get('reqv', {})
-    for trt in reqv:
-        if trt in oqparam.discard_trts.split(','):
-            continue
-        elif trt.lower() not in trts_lower:
-            logging.warning('Unknown TRT=%s in [reqv] section' % trt)
-    gsim_lt = get_gsim_lt(oqparam, trts or ['*'])
-    oversampling = oqparam.oversampling
-    if oqparam.calculation_mode == 'displacement':
-        # amp_lt and pfd_lt are mutually exclusive
-        extra_lt = get_pfd_lt(oqparam)
-    else:
-        extra_lt = get_amp_lt(oqparam)
-    p = source_model_lt.num_paths * gsim_lt.get_num_paths()
-
-    # Check the limits before FullLogicTree can enumerate the population.
-    if oqparam.number_of_logic_tree_samples:
-        if (oqparam.oversampling == 'forbid' and
-                oqparam.number_of_logic_tree_samples >= p
-                and 'event' not in oqparam.calculation_mode):
-            raise ValueError('Use full enumeration since there are only '
-                             '{:_d} realizations'.format(p))
-    elif ('classical' in oqparam.calculation_mode
-          and oqparam.calculation_mode != 'displacement'):  # full enum
-        if not oqparam.fastmean and p > oqparam.max_potential_paths:
-            # use_rates helps only when computing the mean, i.e. without
-            # quantiles, individual realizations or site labels
-            if oqparam.use_rates:
-                rates = ('use_rates=true is not enough: it works only when '
-                         'computing the mean, i.e. without quantiles, '
-                         'individual realizations or site labels')
-            else:
-                rates = 'or set use_rates=true (only when computing the mean)'
-            raise ValueError(
-                'There are too many potential logic tree paths (%d): '
-                'raise `max_potential_paths`, use sampling instead of '
-                'full enumeration, %s' % (p, rates))
-    full_lt = logictree.FullLogicTree(
-        source_model_lt, gsim_lt, oversampling, extra_lt=extra_lt)
-    if oqparam.number_of_logic_tree_samples:
-        unique = numpy.unique(full_lt.rlzs['branch_path'])
-        logging.info('Considering {:_d} logic tree paths out of {:_d}, unique'
-                     ' {:_d}'.format(oqparam.number_of_logic_tree_samples, p,
-                                     len(unique)))
-    if source_model_lt.is_source_specific:
-        logging.info('There is a source specific logic tree')
-    return full_lt
-
-
-def get_logic_tree(oqparam):
-    """
-    :returns: a BranchSetLogicTree instance
-    """
-    flt = get_full_lt(oqparam)
-    return logictree.compose(flt.source_model_lt, flt.gsim_lt)
-
-
-def check_min_mag(sources, minimum_magnitude):
-    """
-    Raise an error if all sources are below the minimum_magnitude
-    """
-    assert sources
-    if not any(getdefault(minimum_magnitude, src.tectonic_region_type) <=
-               src.get_min_max_mag()[1] for src in sources):
-        raise RuntimeError('All sources were discarded by minimum_magnitude')
-
-
-def _check_csm(csm, oqparam, h5):
-    # checks
-    csm.gsim_lt.check_imts(oqparam.imtls)
-
-    srcs = csm.get_sources()
-    if oqparam.filter_sourcecodes and not srcs:
-        raise RuntimeError(
-            'No sources left after filtering by filter_sourcecodes=%s'
-            % oqparam.filter_sourcecodes)
-    check_min_mag(srcs, oqparam.minimum_magnitude)
-
-    csm.sitecol = get_site_collection(oqparam, h5)
-    if csm.sitecol is None:  # missing sites.csv (test_case_1_ruptures)
-        return
-
-    if os.environ.get('OQ_CHECK_INPUT'):
-        # slow checks
-        source.check_complex_faults(srcs)
-
-
-def get_composite_source_model(oqparam, dstore=None):
-    """
-    Parse the XML and build a complete composite source model in memory.
-
-    NB: the uncertainties are not applied, since they are applied in the
-    workers, one set of realizations at a time, see modified_groups
-
-    :param oqparam:
-        an :class:`openquake.commonlib.oqvalidation.OqParam` instance
-    :param dstore:
-         an open datastore where to save the source info
-    """
-    if 'source_model_logic_tree' in oqparam.inputs:
-        logging.info('Reading %s', oqparam.inputs['source_model_logic_tree'])
-    elif 'source_model' in oqparam.inputs:
-        logging.info('Reading %s', oqparam.inputs['source_model'])
-    full_lt = get_full_lt(oqparam)
-    # the garbage collector is disabled while building and checking the
-    # composite source model, since it would traverse many times the
-    # millions of objects created by _merge_strides, add_bangs,
-    # build_groups, etc. (the unpickling is managed in
-    # parallel.Result.get): in AUS this reduces the time from ~135 to ~90
-    # seconds without increasing the memory
-    with gc_disabled():
-        csm = source_reader.get_csm(oqparam, full_lt, dstore)
-        _check_csm(csm, oqparam, dstore)
-    return csm
-
-
-def get_crmodel(oqparam):
-    """
-    Return a :class:`openquake.risklib.riskinput.CompositeRiskModel` instance
-
-   :param oqparam:
-        an :class:`openquake.commonlib.oqvalidation.OqParam` instance
-    """
-    if oqparam.impact:
-        hypo = get_rupture(oqparam).hypocenter
-        country = get_closest_country(hypo.x, hypo.y, 5)
-        with hdf5.File(oqparam.inputs['exposure'][0], 'r') as exp:
-            return riskmodels.CompositeRiskModel.read(exp, oqparam, country)
-
-    risklist = get_risk_functions(oqparam)
-    limit_states = risklist.limit_states
-    perils = numpy.array(sorted(set(rf.peril for rf in risklist)))
-    if not oqparam.limit_states and limit_states:
-        oqparam.limit_states = limit_states
-    elif 'damage' in oqparam.calculation_mode and limit_states:
-        assert oqparam.limit_states == limit_states
-
-    if 'consequence' in oqparam.inputs or (
-            riskmodels.get_xml_consequence_files(oqparam.inputs)):
-        consdict = read_consdict(oqparam, limit_states, perils)
-    else:
-        consdict = {}
-    crm = riskmodels.CompositeRiskModel(oqparam, risklist, consdict)
-    return crm
-
-
-def read_consdict(oqparam, limit_states, perils):
-    """
-    :returns: consequence dictionary csq_by_losses -> by_tag
-
-    For instance consdict['collapsed_by_taxonomy'] => dframe
-    """
-    if not limit_states:
-        raise InvalidFile('Missing fragility functions in %s' %
-                          oqparam.inputs['job_ini'])
-    # collect (by, fname, dframe) triples, one per consequence source
-    sources = []
-    for by, fnames in oqparam.inputs.get('consequence', {}).items():
-        if isinstance(fnames, str):  # single file
-            fnames = [fnames]
-        # i.e. files collapsed.csv, fatalities.csv, ... with headers like
-        # taxonomy,consequence,slight,moderate,extensive
-        for fname in fnames:
-            if os.path.exists(fname):
-                sources.append((by, fname, pandas.read_csv(fname)))
-    # NRML consequence models, i.e. structural_consequence_file = x.xml
-    for fname in riskmodels.get_xml_consequence_files(oqparam.inputs):
-        sources.append(('taxonomy', fname,
-                        _read_xml_consequence(fname, limit_states)))
-    # build consdict of the form consequence_by_tagname -> tag -> array
-    consdict = {}
-    for by, fname, df in sources:
-        if by == 'taxonomy':  # obsolete name
-            by = 'risk_id'
-        # NB: consequence files depend on loss_type, unlike fragility files
-        if 'taxonomy' in df.columns:  # obsolete name
-            df['risk_id'] = df['taxonomy']
-            del df['taxonomy']
-        if 'loss_type' not in df.columns:
-            df['loss_type'] = 'structural'
-        if 'peril' not in df.columns:
-            df['peril'] = 'groundshaking'
-        for consequence in df.consequence.unique():
-            if consequence not in scientific.KNOWN_CONSEQUENCES:
-                raise InvalidFile('Unknown consequence %s in %s' %
-                                  (consequence, fname))
-            if by == 'risk_id':  # by is risk_id or taxonomy
-                key = f'{consequence}_by_{by}'
-            else:
-                key = by
-            sub = df[df.consequence == consequence]
-            if key in consdict:  # same consequence from several sources
-                sub = pandas.concat([consdict[key], sub])
-            consdict[key] = sub
-    return consdict
-
-
-def _read_xml_consequence(fname, limit_states):
-    """
-    :returns: a DataFrame with columns risk_id, consequence, loss_type,
-        peril and the limit states, read from a NRML consequenceModel
-    """
-    cmodel = nrml.to_python(fname)
-    if list(cmodel.limitStates) != list(limit_states):
-        raise InvalidFile('%s: the limit states %s do not match the '
-                          'fragility ones %s' % (
-                              fname, cmodel.limitStates, limit_states))
-    rows = [[risk_id, 'losses', cmodel.lossCategory, 'groundshaking',
-             *coeffs] for risk_id, coeffs in cmodel.items()]
-    columns = ['risk_id', 'consequence', 'loss_type', 'peril']
-    return pandas.DataFrame(rows, columns=columns + list(limit_states))
-
-
-def get_exposure(oqparam, h5=None):
-    """
-    Read the full exposure in memory and build a list of
-    :class:`openquake.risklib.asset.Asset` instances.
-
-    :param oqparam:
-        an :class:`openquake.commonlib.oqvalidation.OqParam` instance
-    :returns:
-        an :class:`Exposure` instance or a compatible AssetCollection
-    """
-    oq = oqparam
-    if 'exposure' not in oq.inputs:
-        return
-    fnames = oq.inputs['exposure']
-    if (oqparam.rupture_xml or oqparam.rupture_csv or oqparam.rupture_dict
-            or oqparam.rupture_id):
-        rup = get_rupture(oqparam)
-        dist = oqparam.maximum_distance('*')(rup.mag)
-        # tested in scenario_damage/case_12
-        rupfilter = RuptureFilter(rup, dist)
-    else:
-        rupfilter = None
-    mon = Monitor('reading exposure', measuremem=True, h5=h5)
-    if oqparam.impact:
-        with mon:
-            sm = get_site_model(oq, h5)  # the site model around the rupture
-            hexes = sorted(set(hex6(sm['lon'], sm['lat'])))
-            hexes = [h.encode('ascii') for h in hexes]
-            exposure = asset.Exposure.read_around(fnames[0], hexes, rupfilter)
-            with hdf5.File(fnames[0]) as f:
-                # NB: the loss_types are the same for all regions in the world
-                # Africa is the first region and is present in the short file
-                # used in the tests
-                loss_types = f['crmAfrica'].attrs['loss_types']
-                oq.all_cost_types = loss_types
-                # use oq.loss_types to include the occupants_<time_event>
-                oq.minimum_asset_loss = {lt: 0 for lt in oq.loss_types}
-    else:
-        exposure = asset.Exposure.read_all(
-            oq.inputs['exposure'], oq.calculation_mode,
-            oq.ignore_missing_costs,
-            errors='ignore' if oq.ignore_encoding_errors else None,
-            infr_conn_analysis=oq.infrastructure_connectivity_analysis,
-            aggregate_by=oq.aggregate_by, rupfilter=rupfilter, monitor=mon)
-    return exposure
-
-
 def concat_if_different(values):
     unique_values = values.dropna().unique().astype(str)
     # If all values are identical, return the single unique value,
@@ -1542,152 +1149,6 @@ def assoc_to_shakemap(oq, haz_sitecol):
     return sitecol, shakemap
 
 
-def assoc_exposure(exp, haz_sitecol, oqparam, h5):
-    """
-    Associate the assets to the hazard sites
-    """
-    # this is absurdely fast: 10 million assets can be associated in <10s
-    A = len(exp.assets)
-    N = len(haz_sitecol)
-    with Monitor('associating exposure', measuremem=True, h5=h5):
-        region = wkt.loads(oqparam.region) if oqparam.region else None
-        sitecol, discarded = exp.associate(
-            haz_sitecol, oqparam.get_haz_distance(), region)
-        logging.info(
-            'Associated {:_d} assets (of {:_d}) to {:_d} sites'
-            ' (of {:_d})'.format(len(exp.assets), A, len(sitecol), N))
-    return sitecol, discarded
-
-
-def get_sitecol_assetcol(oqparam, haz_sitecol=None, inp_types=(), h5=None):
-    """
-    :param oqparam: calculation parameters
-    :param haz_sitecol: the hazard site collection
-    :param inp_types: the input loss types
-    :returns: (site collection, asset collection, discarded, exposure)
-    """
-    if haz_sitecol is None:
-        # read the sites from the sites/site_model/region
-        haz_sitecol = get_site_collection(oqparam, h5)
-    try:
-        exp = haz_sitecol.exposure
-    except AttributeError:
-        # in scenario_risk test_case_6a
-        exp = get_exposure(oqparam, h5)
-    sitecol, discarded = assoc_exposure(exp, haz_sitecol, oqparam, h5)
-    assetcol = asset.AssetCollection(
-        exp, sitecol, oqparam.time_event, oqparam.aggregate_by)
-    if oqparam.aggregate_exposure:
-        A = len(assetcol)
-        assetcol = assetcol.agg_by_site()
-        logging.info(f'Aggregated {A:_d} assets -> {len(assetcol):_d} assets')
-
-    u, c = numpy.unique(assetcol['taxonomy'], return_counts=True)
-    idx = c.argmax()  # index of the most common taxonomy
-    tax = assetcol.tagcol.taxonomy[u[idx]]
-    logging.info('Found %d taxonomies with ~%.1f assets each',
-                 len(u), len(assetcol) / len(u))
-    logging.info('The most common taxonomy is %s with %d assets', tax, c[idx])
-
-    # check on missing fields in the exposure
-    if 'risk' in oqparam.calculation_mode:
-        for exp_type in inp_types:
-            if not any(exp_type in name
-                       for name in assetcol.array.dtype.names):
-                raise InvalidFile('The exposure %s is missing %s' %
-                                  (oqparam.inputs['exposure'], exp_type))
-
-    if (not oqparam.hazard_calculation_id and 'gmfs' not in oqparam.inputs
-            and 'hazard_curves' not in oqparam.inputs
-            and 'station_data' not in oqparam.inputs
-            and not oqparam.rupture_dict  # and not oqparam.rupture_xml
-            and sitecol is not sitecol.complete):
-        # for predefined hazard you cannot reduce the site collection; instead
-        # you can in other cases, typically with a grid which is mostly empty
-        # (i.e. there are many hazard sites with no assets)
-        assetcol.remap_sites(sitecol)
-        sitecol = sitecol.reindexed()
-    return sitecol, assetcol, discarded, exp
-
-
-def impact_tmap(oqparam, taxidx):
-    """
-    :returns: a taxonomy mapping dframe
-    """
-    acc = AccumDict(accum=[])  # loss_type, taxi, risk_id, weight
-    with hdf5.File(oqparam.inputs['exposure'][0], 'r') as exp:
-        for key in exp['tmap']:
-            # tmap has fields conversion, taxonomy, weight
-            df = exp.read_df('tmap/' + key)
-            for taxo, risk_id, weight in zip(
-                    df.taxonomy, df.conversion, df.weight):
-                if taxo in taxidx:
-                    acc['country'].append(key)
-                    acc['peril'].append('groundshaking')
-                    acc['taxi'].append(taxidx[taxo])
-                    acc['risk_id'].append(risk_id)
-                    acc['weight'].append(weight)
-    if not acc:
-        raise InvalidFile(
-            'There are no assets matching the taxonomy mapping in %s' %
-            oqparam.inputs['exposure'][0])
-    return pandas.DataFrame(acc)
-
-
-# tested in TaxonomyMappingTestCase
-def taxonomy_mapping(oqparam, taxidx):
-    """
-    :param oqparam: OqParam instance
-    :param taxidx: dictionary taxo:str -> taxi:int
-    :returns: a dictionary loss_type -> [[(riskid, weight), ...], ...]
-    """
-    if oqparam.impact:
-        return impact_tmap(oqparam, taxidx)
-    elif 'taxonomy_mapping' not in oqparam.inputs:  # trivial mapping
-        nt = len(taxidx)  # number of taxonomies
-        return pandas.DataFrame(dict(weight=numpy.ones(nt),
-                                     taxi=taxidx.values(),
-                                     risk_id=list(taxidx),
-                                     peril=['*']*nt,
-                                     country=['?']*nt))
-    return _taxonomy_mapping(oqparam.inputs['taxonomy_mapping'], taxidx)
-
-
-def _taxonomy_mapping(filename, taxidx):
-    try:
-        tmap_df = pandas.read_csv(filename, converters=dict(weight=float))
-    except Exception as e:
-        raise e.__class__('%s while reading %s' % (e, filename))
-    if 'weight' not in tmap_df:
-        tmap_df['weight'] = 1.
-    if 'peril' not in tmap_df:
-        tmap_df['peril'] = '*'
-    if 'country' not in tmap_df:
-        tmap_df['country'] = '?'
-    if 'conversion' in tmap_df.columns:
-        # conversion was the old name in the header for engine <= 3.12
-        tmap_df = tmap_df.rename(columns={'conversion': 'risk_id'})
-    assert set(tmap_df) == {'country', 'peril', 'taxonomy',
-                            'risk_id', 'weight'}, set(tmap_df)
-    taxos = set()
-    for (taxo, country, per), df in tmap_df.groupby(
-            ['taxonomy', 'country', 'peril']):
-        taxos.add(taxo)
-        if abs(df.weight.sum() - 1.) > pmf.PRECISION:
-            raise InvalidFile('%s: the weights do not sum up to 1 for %s' %
-                              (filename, taxo))
-    missing = set(taxidx) - taxos
-    if missing:
-        raise InvalidFile(
-            'The taxonomy strings %s are in the exposure but not in '
-            'the taxonomy mapping file %s' % (missing, filename))
-    tmap_df['taxi'] = [taxidx.get(taxo, -1) for taxo in tmap_df.taxonomy]
-    del tmap_df['taxonomy']
-    # NB: we are ignoring the taxonomies in the mapping but not in the exposure
-    # for instance in EventBasedRiskTestCase::test_case_5
-    return tmap_df[tmap_df.taxi != -1]
-
-
 def assert_probabilities(array, fname):
     """
     Check that the array contains valid probabilities
@@ -1739,6 +1200,401 @@ def get_pmap_from_csv(oqparam, fnames):
     pmap = MapArray(numpy.arange(N, dtype=U32), len(data), 1)
     pmap.array = data.reshape(N, L, 1)
     return mesh, pmap
+
+
+# --------------------------------------------------------------------------- #
+# 3. Logic trees, ruptures and sources                                        #
+# --------------------------------------------------------------------------- #
+
+# remove the vs30 range constraint on Allen 2022, by rebuilding the GSIMs with
+# vs30_strict=False; setting the attribute on the instance is not enough,
+# since it is lost when the logic tree is stored (via the TOML repr) and
+# read back, for instance by the risk calculations using a SES file
+def _relax_vs30(gsim_lt):
+    new = {}
+    for gsims in gsim_lt.values.values():
+        for i, gsim in enumerate(gsims):
+            if hasattr(gsim, 'VS30_RANGE') and gsim.vs30_strict:
+                kw = dict(gsim.kwargs, vs30_strict=False)
+                new[id(gsim)] = gsims[i] = gsim.__class__(**kw)
+    for br in gsim_lt.branches:
+        br.gsim = new.get(id(br.gsim), br.gsim)
+
+
+def get_gsim_lt(oqparam, trts=()):
+    """
+    :param oqparam:
+        an :class:`openquake.commonlib.oqvalidation.OqParam` instance
+    :param trts:
+        a sequence of tectonic region types as strings; trts=['*']
+        means that there is no filtering
+    :returns:
+        a GsimLogicTree instance obtained by filtering on the provided
+        tectonic region types.
+    """
+    if oqparam.calculation_mode == 'displacement':
+        # PFD has no GSIMs: the GSIM logic tree is a trivial one-branch
+        # PFDGMPE tree, used only to drive ContextMaker (see
+        # openquake/pfd/gsim.py); the PFD logic tree is read separately
+        # by get_pfd_lt
+        return get_pfd_gsim_lt(trts or ['*'])
+    if 'gsim_logic_tree' not in oqparam.inputs:
+        return logictree.GsimLogicTree.from_(
+            oqparam.gsim, oqparam.inputs['job_ini'])
+    gsim_file = os.path.join(
+        oqparam.base_path, oqparam.inputs['gsim_logic_tree'])
+    if len(oqparam.site_labels) > 1:
+        logictree.GsimLogicTree.check_multiple(gsim_file, trts)
+    gsim_lt = logictree.GsimLogicTree(gsim_file, trts or oqparam._trts)
+    if not oqparam.strict:
+        _relax_vs30(gsim_lt)
+    spatial_model = oqparam.get_within_event_correlation_model()
+    for trt, gsims in gsim_lt.values.items():
+        for gsim in gsims:
+            # NB: gsim.DEFINED_FOR_TECTONIC_REGION_TYPE can be != trt,
+            # but it is not an error, it is actually the most common case!
+            if spatial_model and (gsim.DEFINED_FOR_STANDARD_DEVIATION_TYPES ==
+                            {StdDev.TOTAL}) and not oqparam.with_betw_ratio:
+                raise CorrelationButNoInterIntraStdDevs(spatial_model, gsim)
+    imt_dep_w = any(len(branch.weight.dic) > 1 for branch in gsim_lt.branches)
+    if oqparam.number_of_logic_tree_samples and imt_dep_w:
+        logging.warning(
+            'IMT-dependent weights in the logic tree are ignored '
+            'when sampling; using the default weights')
+        for branch in gsim_lt.branches:
+            for k, w in sorted(branch.weight.dic.items()):
+                if k != 'weight':
+                    logging.debug(
+                        'Using weight=%s instead of %s for %s %s',
+                        branch.weight.dic['weight'], w, branch.gsim, k)
+                    del branch.weight.dic[k]
+    if oqparam.collapse_gsim_logic_tree:
+        logging.info('Collapsing the gsim logic tree')
+        gsim_lt = gsim_lt.collapse(oqparam.collapse_gsim_logic_tree)
+    return gsim_lt
+
+
+def get_pfd_lt(oqparam):
+    """
+    :param oqparam:
+        an :class:`openquake.commonlib.oqvalidation.OqParam` instance
+    :returns:
+        a :class:`openquake.hazardlib.pfd_lt.PFDLogicTree` instance
+        built from the ``pfd_logic_tree_file`` input
+    """
+    if 'pfd_logic_tree' not in oqparam.inputs:
+        raise InvalidFile('%s: missing pfd_logic_tree_file'
+                          % oqparam.inputs['job_ini'])
+    fname = os.path.join(
+        oqparam.base_path, oqparam.inputs['pfd_logic_tree'])
+    tree = pfd_lt.PFDLogicTree(
+        fname, seed=oqparam.random_seed,
+        num_samples=oqparam.number_of_logic_tree_samples,
+        sampling_method=oqparam.sampling_method)
+    # r_sigma_km is in vars(oqparam) only if set in the job.ini
+    tree.check_r_sigma_conflict(vars(oqparam).get('r_sigma_km'))
+    return tree
+
+
+AMP_LT_SUPPORTED_MODES = ('classical', 'disaggregation')
+
+
+def _read_amp_lt(oqparam):
+    """
+    If oqparam.inputs['ampl_logic_tree'] is set, read the amp-LT XML
+    (without amplifiers), cache the tree on oqparam._amp_lt, and return
+    it. Otherwise return None.
+    """
+    if getattr(oqparam, '_amp_lt', None) is not None:
+        # Guard for if already parsed on a previous call
+        return oqparam._amp_lt
+    fname = oqparam.inputs.get('ampl_logic_tree')
+    if not fname:
+        return None  # No amplification logic tree
+    if oqparam.calculation_mode not in AMP_LT_SUPPORTED_MODES:
+        raise InvalidFile(
+            '%s: amplification logic tree is only supported for %s'
+            ' calculations, got calculation_mode=%r'
+            % (fname, ' and '.join(
+                AMP_LT_SUPPORTED_MODES), oqparam.calculation_mode))
+    if oqparam.amplification_method != 'convolution':
+        raise InvalidFile(
+            '%s: amplification logic tree is only supported with'
+            ' amplification_method="convolution", got %r'
+            % (fname, oqparam.amplification_method))
+    tree = amp_lt.AmplificationLogicTree.from_xml(fname)
+    oqparam._amp_lt = tree
+    return tree
+
+
+def get_amp_lt(oqparam):
+    """
+    :returns: an :class:`AmplificationLogicTree` with Amplifier instances
+        built from the ``ampl_logic_tree_file`` branch CSVs, or None if
+        the input is not set
+    """
+    tree = _read_amp_lt(oqparam)
+    if tree is None:
+        return None
+    dframes = [AmplificationFunction.read_df(f) for f in tree.filenames]
+    amplifiers = [Amplifier(oqparam.imtls, df, oqparam.soil_intensities)
+                  for df in dframes]
+    return amp_lt.AmplificationLogicTree(
+        tree.names, tree.weights, dframes=dframes, amplifiers=amplifiers,
+        filenames=tree.filenames, tree_filename=tree.filename,
+        branchset_id=tree.branchset_id)
+
+
+def get_source_model_lt(oqparam):
+    """
+    :param oqparam:
+        an :class:`openquake.commonlib.oqvalidation.OqParam` instance
+    :returns:
+        a :class:`openquake.hazardlib.logictree.SourceModelLogicTree`
+        instance
+    """
+    if oqparam.calculation_mode.startswith('scenario'):
+        return logictree.SourceModelLogicTree.fake()
+    smlt = get_smlt(vars(oqparam))
+    for bset in smlt.branchsets:
+        bset.check_duplicates(smlt.filename)
+    srcids = set(smlt.source_data['source'])
+    for src in oqparam.reqv_ignore_sources:
+        if src not in srcids:
+            raise NameError('The source %r in reqv_ignore_sources does '
+                            'not exist in the source model(s)' % src)
+    if len(oqparam.source_id) == 1:  # reduce to a single source
+        return smlt.reduce(oqparam.source_id[0])
+    return smlt
+
+
+def get_full_lt(oqparam):
+    """
+    :param oqparam:
+        an :class:`openquake.commonlib.oqvalidation.OqParam` instance
+    :returns:
+        a :class:`openquake.hazardlib.logictree.FullLogicTree`
+        instance
+    """
+    source_model_lt = get_source_model_lt(oqparam)
+    trts = source_model_lt.tectonic_region_types
+    trts_lower = {trt.lower() for trt in trts}
+    reqv = oqparam.inputs.get('reqv', {})
+    for trt in reqv:
+        if trt in oqparam.discard_trts.split(','):
+            continue
+        elif trt.lower() not in trts_lower:
+            logging.warning('Unknown TRT=%s in [reqv] section' % trt)
+    gsim_lt = get_gsim_lt(oqparam, trts or ['*'])
+    oversampling = oqparam.oversampling
+    if oqparam.calculation_mode == 'displacement':
+        # amp_lt and pfd_lt are mutually exclusive
+        extra_lt = get_pfd_lt(oqparam)
+    else:
+        extra_lt = get_amp_lt(oqparam)
+    p = source_model_lt.num_paths * gsim_lt.get_num_paths()
+
+    # Check the limits before FullLogicTree can enumerate the population.
+    if oqparam.number_of_logic_tree_samples:
+        if (oqparam.oversampling == 'forbid' and
+                oqparam.number_of_logic_tree_samples >= p
+                and 'event' not in oqparam.calculation_mode):
+            raise ValueError('Use full enumeration since there are only '
+                             '{:_d} realizations'.format(p))
+    elif ('classical' in oqparam.calculation_mode
+          and oqparam.calculation_mode != 'displacement'):  # full enum
+        if not oqparam.fastmean and p > oqparam.max_potential_paths:
+            # use_rates helps only when computing the mean, i.e. without
+            # quantiles, individual realizations or site labels
+            if oqparam.use_rates:
+                rates = ('use_rates=true is not enough: it works only when '
+                         'computing the mean, i.e. without quantiles, '
+                         'individual realizations or site labels')
+            else:
+                rates = 'or set use_rates=true (only when computing the mean)'
+            raise ValueError(
+                'There are too many potential logic tree paths (%d): '
+                'raise `max_potential_paths`, use sampling instead of '
+                'full enumeration, %s' % (p, rates))
+    full_lt = logictree.FullLogicTree(
+        source_model_lt, gsim_lt, oversampling, extra_lt=extra_lt)
+    if oqparam.number_of_logic_tree_samples:
+        unique = numpy.unique(full_lt.rlzs['branch_path'])
+        logging.info('Considering {:_d} logic tree paths out of {:_d}, unique'
+                     ' {:_d}'.format(oqparam.number_of_logic_tree_samples, p,
+                                     len(unique)))
+    if source_model_lt.is_source_specific:
+        logging.info('There is a source specific logic tree')
+    return full_lt
+
+
+def get_logic_tree(oqparam):
+    """
+    :returns: a BranchSetLogicTree instance
+    """
+    flt = get_full_lt(oqparam)
+    return logictree.compose(flt.source_model_lt, flt.gsim_lt)
+
+
+def get_rupture(oqparam):
+    """
+    Read the `rupture_model` XML file or the `rupture_dict` dictionary
+
+    :param oqparam:
+        an :class:`openquake.commonlib.oqvalidation.OqParam` instance
+    :returns:
+        an hazardlib rupture
+    """
+    rupture_model = oqparam.inputs.get('rupture_model')
+    rup = None
+    if rupture_model and rupture_model.endswith('.json'):
+        # Convert to a temporary XML file without changing the input JSON.
+        rupture_xml = gettemp(prefix='rup_', suffix='.xml')
+        rupture_model = convert_to_oq_xml(rupture_model, rupture_xml)
+        # NB: this is tested in aristotle_run
+    if rupture_model and rupture_model.endswith('.xml'):
+        [rup_node] = nrml.read(rupture_model)
+        conv = sourceconverter.RuptureConverter(
+            oqparam.rupture_mesh_spacing, dip_spacing=oqparam.dip_spacing)
+        rup = conv.convert_node(rup_node)
+        rup.tectonic_region_type = '*'  # there is no TRT for scenario ruptures
+    elif rupture_model and rupture_model.endswith('.csv'):
+        fname = oqparam.inputs['rupture_model']
+        rups = get_ruptures(fname)
+        if len(rups) == 1:
+            # ScenarioDamageTestCase::test_case_12
+            rup = rups[0]
+    elif rupture_model and rupture_model.endswith('.hdf5'):
+        trts = list(get_gsim_lt(oqparam).values)
+        with hdf5.File(rupture_model) as ses:
+            rup = get_ebrupture(ses, oqparam.rupture_id, trts).rupture
+    elif oqparam.rupture_dict:
+        rup = build_planar_rupture_from_dict(oqparam.rupture_dict)
+    return rup
+
+
+def check_min_mag(sources, minimum_magnitude):
+    """
+    Raise an error if all sources are below the minimum_magnitude
+    """
+    assert sources
+    if not any(getdefault(minimum_magnitude, src.tectonic_region_type) <=
+               src.get_min_max_mag()[1] for src in sources):
+        raise RuntimeError('All sources were discarded by minimum_magnitude')
+
+
+def _check_csm(csm, oqparam, h5):
+    # checks
+    csm.gsim_lt.check_imts(oqparam.imtls)
+
+    srcs = csm.get_sources()
+    if oqparam.filter_sourcecodes and not srcs:
+        raise RuntimeError(
+            'No sources left after filtering by filter_sourcecodes=%s'
+            % oqparam.filter_sourcecodes)
+    check_min_mag(srcs, oqparam.minimum_magnitude)
+
+    csm.sitecol = get_site_collection(oqparam, h5)
+    if csm.sitecol is None:  # missing sites.csv (test_case_1_ruptures)
+        return
+
+    if os.environ.get('OQ_CHECK_INPUT'):
+        # slow checks
+        source.check_complex_faults(srcs)
+
+
+def get_composite_source_model(oqparam, dstore=None):
+    """
+    Parse the XML and build a complete composite source model in memory.
+
+    NB: the uncertainties are not applied, since they are applied in the
+    workers, one set of realizations at a time, see modified_groups
+
+    :param oqparam:
+        an :class:`openquake.commonlib.oqvalidation.OqParam` instance
+    :param dstore:
+         an open datastore where to save the source info
+    """
+    if 'source_model_logic_tree' in oqparam.inputs:
+        logging.info('Reading %s', oqparam.inputs['source_model_logic_tree'])
+    elif 'source_model' in oqparam.inputs:
+        logging.info('Reading %s', oqparam.inputs['source_model'])
+    full_lt = get_full_lt(oqparam)
+    # the garbage collector is disabled while building and checking the
+    # composite source model, since it would traverse many times the
+    # millions of objects created by _merge_strides, add_bangs,
+    # build_groups, etc. (the unpickling is managed in
+    # parallel.Result.get): in AUS this reduces the time from ~135 to ~90
+    # seconds without increasing the memory
+    with gc_disabled():
+        csm = source_reader.get_csm(oqparam, full_lt, dstore)
+        _check_csm(csm, oqparam, dstore)
+    return csm
+
+
+def read_source_models(fnames, hdf5path='', **converterparams):
+    """
+    :param fnames: a list of source model files
+    :param hdf5path: auxiliary .hdf5 file used to store the multifault sources
+    :param converterparams:
+        a dictionary of parameters like rupture_mesh_spacing
+    :returns: a list of SourceModel instances
+    """
+    converter = sourceconverter.SourceConverter()
+    vars(converter).update(converterparams)
+    smodels = list(nrml.read_source_models(fnames, converter))
+    smdict = dict(zip(fnames, smodels))
+    src_groups = [sg for sm in smdict.values() for sg in sm.src_groups]
+    secparams = source_reader.fix_geometry_sections(
+        smdict, src_groups, hdf5path)
+    for smodel in smodels:
+        for sg in smodel.src_groups:
+            for src in sg:
+                if src.code == b'F':  # multifault
+                    src.set_msparams(secparams)
+    return smodels
+
+
+delta_dt = numpy.dtype([('delta', numpy.float64),
+                        ('crjb', numpy.float64)])
+
+
+def read_delta_rates(fname, idx_nr):
+    """
+    :param fname:
+        path to a CSV file with fields (source_id, rup_id, delta) and an
+        optional crjb column (centroid Joyner-Boore distance in km, used
+        by aftershock GMMs such as ASK14)
+    :param idx_nr:
+        dictionary source_id -> (src_id, num_ruptures) with Ns sources
+    :returns:
+        list of Ns structured arrays with dtype [('delta', f8), ('crjb', f8)]
+    """
+    converters = dict(source_id=str, rup_id=int, delta=float, crjb=float)
+    delta_df = pandas.read_csv(fname, converters=converters)
+    required = {'source_id', 'rup_id', 'delta'}
+    missing = required - set(delta_df.columns)
+    if missing:
+        # Only check the essential columns - if Crjb is required but it
+        # is missing the GMM will raise an error when trying to retrieve
+        # from the ctx (cannot determine within readinput if GMMs req. it)
+        raise InvalidFile(
+            '%s: missing required column(s) %s' % (fname, sorted(missing)))
+    has_crjb = 'crjb' in delta_df.columns
+    delta_df = delta_df.set_index('source_id')
+    delta = [numpy.zeros(0, delta_dt) for _ in idx_nr]
+    for src, df in delta_df.groupby(delta_df.index):
+        idx, nr = idx_nr[src]
+        rupids = df.rup_id.to_numpy()
+        if len(numpy.unique(rupids)) < len(rupids):
+            raise InvalidFile('%s: duplicated rup_id for %s' % (fname, src))
+        arr = numpy.zeros(nr, delta_dt)
+        arr['crjb'] = numpy.nan
+        arr['delta'][rupids] = df.delta.to_numpy()
+        if has_crjb:
+            arr['crjb'][rupids] = df.crjb.to_numpy()
+        delta[idx] = arr
+    return delta
 
 
 tag2code = {'multiFaultSource': b'F',
@@ -1842,55 +1698,298 @@ def reduce_source_model(smlt_file, source_ids, remove=True):
     return good, total
 
 
-delta_dt = numpy.dtype([('delta', numpy.float64),
-                        ('crjb', numpy.float64)])
+# --------------------------------------------------------------------------- #
+# 4. Exposure and risk: assets, risk functions, taxonomies, reinsurance       #
+# --------------------------------------------------------------------------- #
 
-
-def read_delta_rates(fname, idx_nr):
+def get_exposure(oqparam, h5=None):
     """
-    :param fname:
-        path to a CSV file with fields (source_id, rup_id, delta) and an
-        optional crjb column (centroid Joyner-Boore distance in km, used
-        by aftershock GMMs such as ASK14)
-    :param idx_nr:
-        dictionary source_id -> (src_id, num_ruptures) with Ns sources
+    Read the full exposure in memory and build a list of
+    :class:`openquake.risklib.asset.Asset` instances.
+
+    :param oqparam:
+        an :class:`openquake.commonlib.oqvalidation.OqParam` instance
     :returns:
-        list of Ns structured arrays with dtype [('delta', f8), ('crjb', f8)]
+        an :class:`Exposure` instance or a compatible AssetCollection
     """
-    converters = dict(source_id=str, rup_id=int, delta=float, crjb=float)
-    delta_df = pandas.read_csv(fname, converters=converters)
-    required = {'source_id', 'rup_id', 'delta'}
-    missing = required - set(delta_df.columns)
-    if missing:
-        # Only check the essential columns - if Crjb is required but it
-        # is missing the GMM will raise an error when trying to retrieve
-        # from the ctx (cannot determine within readinput if GMMs req. it)
+    oq = oqparam
+    if 'exposure' not in oq.inputs:
+        return
+    fnames = oq.inputs['exposure']
+    if (oqparam.rupture_xml or oqparam.rupture_csv or oqparam.rupture_dict
+            or oqparam.rupture_id):
+        rup = get_rupture(oqparam)
+        dist = oqparam.maximum_distance('*')(rup.mag)
+        # tested in scenario_damage/case_12
+        rupfilter = RuptureFilter(rup, dist)
+    else:
+        rupfilter = None
+    mon = Monitor('reading exposure', measuremem=True, h5=h5)
+    if oqparam.impact:
+        with mon:
+            sm = get_site_model(oq, h5)  # the site model around the rupture
+            hexes = sorted(set(hex6(sm['lon'], sm['lat'])))
+            hexes = [h.encode('ascii') for h in hexes]
+            exposure = asset.Exposure.read_around(fnames[0], hexes, rupfilter)
+            with hdf5.File(fnames[0]) as f:
+                # NB: the loss_types are the same for all regions in the world
+                # Africa is the first region and is present in the short file
+                # used in the tests
+                loss_types = f['crmAfrica'].attrs['loss_types']
+                oq.all_cost_types = loss_types
+                # use oq.loss_types to include the occupants_<time_event>
+                oq.minimum_asset_loss = {lt: 0 for lt in oq.loss_types}
+    else:
+        exposure = asset.Exposure.read_all(
+            oq.inputs['exposure'], oq.calculation_mode,
+            oq.ignore_missing_costs,
+            errors='ignore' if oq.ignore_encoding_errors else None,
+            infr_conn_analysis=oq.infrastructure_connectivity_analysis,
+            aggregate_by=oq.aggregate_by, rupfilter=rupfilter, monitor=mon)
+    return exposure
+
+
+def assoc_exposure(exp, haz_sitecol, oqparam, h5):
+    """
+    Associate the assets to the hazard sites
+    """
+    # this is absurdely fast: 10 million assets can be associated in <10s
+    A = len(exp.assets)
+    N = len(haz_sitecol)
+    with Monitor('associating exposure', measuremem=True, h5=h5):
+        region = wkt.loads(oqparam.region) if oqparam.region else None
+        sitecol, discarded = exp.associate(
+            haz_sitecol, oqparam.get_haz_distance(), region)
+        logging.info(
+            'Associated {:_d} assets (of {:_d}) to {:_d} sites'
+            ' (of {:_d})'.format(len(exp.assets), A, len(sitecol), N))
+    return sitecol, discarded
+
+
+def get_sitecol_assetcol(oqparam, haz_sitecol=None, inp_types=(), h5=None):
+    """
+    :param oqparam: calculation parameters
+    :param haz_sitecol: the hazard site collection
+    :param inp_types: the input loss types
+    :returns: (site collection, asset collection, discarded, exposure)
+    """
+    if haz_sitecol is None:
+        # read the sites from the sites/site_model/region
+        haz_sitecol = get_site_collection(oqparam, h5)
+    try:
+        exp = haz_sitecol.exposure
+    except AttributeError:
+        # in scenario_risk test_case_6a
+        exp = get_exposure(oqparam, h5)
+    sitecol, discarded = assoc_exposure(exp, haz_sitecol, oqparam, h5)
+    assetcol = asset.AssetCollection(
+        exp, sitecol, oqparam.time_event, oqparam.aggregate_by)
+    if oqparam.aggregate_exposure:
+        A = len(assetcol)
+        assetcol = assetcol.agg_by_site()
+        logging.info(f'Aggregated {A:_d} assets -> {len(assetcol):_d} assets')
+
+    u, c = numpy.unique(assetcol['taxonomy'], return_counts=True)
+    idx = c.argmax()  # index of the most common taxonomy
+    tax = assetcol.tagcol.taxonomy[u[idx]]
+    logging.info('Found %d taxonomies with ~%.1f assets each',
+                 len(u), len(assetcol) / len(u))
+    logging.info('The most common taxonomy is %s with %d assets', tax, c[idx])
+
+    # check on missing fields in the exposure
+    if 'risk' in oqparam.calculation_mode:
+        for exp_type in inp_types:
+            if not any(exp_type in name
+                       for name in assetcol.array.dtype.names):
+                raise InvalidFile('The exposure %s is missing %s' %
+                                  (oqparam.inputs['exposure'], exp_type))
+
+    if (not oqparam.hazard_calculation_id and 'gmfs' not in oqparam.inputs
+            and 'hazard_curves' not in oqparam.inputs
+            and 'station_data' not in oqparam.inputs
+            and not oqparam.rupture_dict  # and not oqparam.rupture_xml
+            and sitecol is not sitecol.complete):
+        # for predefined hazard you cannot reduce the site collection; instead
+        # you can in other cases, typically with a grid which is mostly empty
+        # (i.e. there are many hazard sites with no assets)
+        assetcol.remap_sites(sitecol)
+        sitecol = sitecol.reindexed()
+    return sitecol, assetcol, discarded, exp
+
+
+def _read_xml_consequence(fname, limit_states):
+    """
+    :returns: a DataFrame with columns risk_id, consequence, loss_type,
+        peril and the limit states, read from a NRML consequenceModel
+    """
+    cmodel = nrml.to_python(fname)
+    if list(cmodel.limitStates) != list(limit_states):
+        raise InvalidFile('%s: the limit states %s do not match the '
+                          'fragility ones %s' % (
+                              fname, cmodel.limitStates, limit_states))
+    rows = [[risk_id, 'losses', cmodel.lossCategory, 'groundshaking',
+             *coeffs] for risk_id, coeffs in cmodel.items()]
+    columns = ['risk_id', 'consequence', 'loss_type', 'peril']
+    return pandas.DataFrame(rows, columns=columns + list(limit_states))
+
+
+def read_consdict(oqparam, limit_states, perils):
+    """
+    :returns: consequence dictionary csq_by_losses -> by_tag
+
+    For instance consdict['collapsed_by_taxonomy'] => dframe
+    """
+    if not limit_states:
+        raise InvalidFile('Missing fragility functions in %s' %
+                          oqparam.inputs['job_ini'])
+    # collect (by, fname, dframe) triples, one per consequence source
+    sources = []
+    for by, fnames in oqparam.inputs.get('consequence', {}).items():
+        if isinstance(fnames, str):  # single file
+            fnames = [fnames]
+        # i.e. files collapsed.csv, fatalities.csv, ... with headers like
+        # taxonomy,consequence,slight,moderate,extensive
+        for fname in fnames:
+            if os.path.exists(fname):
+                sources.append((by, fname, pandas.read_csv(fname)))
+    # NRML consequence models, i.e. structural_consequence_file = x.xml
+    for fname in riskmodels.get_xml_consequence_files(oqparam.inputs):
+        sources.append(('taxonomy', fname,
+                        _read_xml_consequence(fname, limit_states)))
+    # build consdict of the form consequence_by_tagname -> tag -> array
+    consdict = {}
+    for by, fname, df in sources:
+        if by == 'taxonomy':  # obsolete name
+            by = 'risk_id'
+        # NB: consequence files depend on loss_type, unlike fragility files
+        if 'taxonomy' in df.columns:  # obsolete name
+            df['risk_id'] = df['taxonomy']
+            del df['taxonomy']
+        if 'loss_type' not in df.columns:
+            df['loss_type'] = 'structural'
+        if 'peril' not in df.columns:
+            df['peril'] = 'groundshaking'
+        for consequence in df.consequence.unique():
+            if consequence not in scientific.KNOWN_CONSEQUENCES:
+                raise InvalidFile('Unknown consequence %s in %s' %
+                                  (consequence, fname))
+            if by == 'risk_id':  # by is risk_id or taxonomy
+                key = f'{consequence}_by_{by}'
+            else:
+                key = by
+            sub = df[df.consequence == consequence]
+            if key in consdict:  # same consequence from several sources
+                sub = pandas.concat([consdict[key], sub])
+            consdict[key] = sub
+    return consdict
+
+
+def get_crmodel(oqparam):
+    """
+    Return a :class:`openquake.risklib.riskinput.CompositeRiskModel` instance
+
+   :param oqparam:
+        an :class:`openquake.commonlib.oqvalidation.OqParam` instance
+    """
+    if oqparam.impact:
+        hypo = get_rupture(oqparam).hypocenter
+        country = get_closest_country(hypo.x, hypo.y, 5)
+        with hdf5.File(oqparam.inputs['exposure'][0], 'r') as exp:
+            return riskmodels.CompositeRiskModel.read(exp, oqparam, country)
+
+    risklist = get_risk_functions(oqparam)
+    limit_states = risklist.limit_states
+    perils = numpy.array(sorted(set(rf.peril for rf in risklist)))
+    if not oqparam.limit_states and limit_states:
+        oqparam.limit_states = limit_states
+    elif 'damage' in oqparam.calculation_mode and limit_states:
+        assert oqparam.limit_states == limit_states
+
+    if 'consequence' in oqparam.inputs or (
+            riskmodels.get_xml_consequence_files(oqparam.inputs)):
+        consdict = read_consdict(oqparam, limit_states, perils)
+    else:
+        consdict = {}
+    crm = riskmodels.CompositeRiskModel(oqparam, risklist, consdict)
+    return crm
+
+
+def impact_tmap(oqparam, taxidx):
+    """
+    :returns: a taxonomy mapping dframe
+    """
+    acc = AccumDict(accum=[])  # loss_type, taxi, risk_id, weight
+    with hdf5.File(oqparam.inputs['exposure'][0], 'r') as exp:
+        for key in exp['tmap']:
+            # tmap has fields conversion, taxonomy, weight
+            df = exp.read_df('tmap/' + key)
+            for taxo, risk_id, weight in zip(
+                    df.taxonomy, df.conversion, df.weight):
+                if taxo in taxidx:
+                    acc['country'].append(key)
+                    acc['peril'].append('groundshaking')
+                    acc['taxi'].append(taxidx[taxo])
+                    acc['risk_id'].append(risk_id)
+                    acc['weight'].append(weight)
+    if not acc:
         raise InvalidFile(
-            '%s: missing required column(s) %s' % (fname, sorted(missing)))
-    has_crjb = 'crjb' in delta_df.columns
-    delta_df = delta_df.set_index('source_id')
-    delta = [numpy.zeros(0, delta_dt) for _ in idx_nr]
-    for src, df in delta_df.groupby(delta_df.index):
-        idx, nr = idx_nr[src]
-        rupids = df.rup_id.to_numpy()
-        if len(numpy.unique(rupids)) < len(rupids):
-            raise InvalidFile('%s: duplicated rup_id for %s' % (fname, src))
-        arr = numpy.zeros(nr, delta_dt)
-        arr['crjb'] = numpy.nan
-        arr['delta'][rupids] = df.delta.to_numpy()
-        if has_crjb:
-            arr['crjb'][rupids] = df.crjb.to_numpy()
-        delta[idx] = arr
-    return delta
+            'There are no assets matching the taxonomy mapping in %s' %
+            oqparam.inputs['exposure'][0])
+    return pandas.DataFrame(acc)
 
 
-def get_shapefiles(dirname):
+def _taxonomy_mapping(filename, taxidx):
+    try:
+        tmap_df = pandas.read_csv(filename, converters=dict(weight=float))
+    except Exception as e:
+        raise e.__class__('%s while reading %s' % (e, filename))
+    if 'weight' not in tmap_df:
+        tmap_df['weight'] = 1.
+    if 'peril' not in tmap_df:
+        tmap_df['peril'] = '*'
+    if 'country' not in tmap_df:
+        tmap_df['country'] = '?'
+    if 'conversion' in tmap_df.columns:
+        # conversion was the old name in the header for engine <= 3.12
+        tmap_df = tmap_df.rename(columns={'conversion': 'risk_id'})
+    assert set(tmap_df) == {'country', 'peril', 'taxonomy',
+                            'risk_id', 'weight'}, set(tmap_df)
+    taxos = set()
+    for (taxo, country, per), df in tmap_df.groupby(
+            ['taxonomy', 'country', 'peril']):
+        taxos.add(taxo)
+        if abs(df.weight.sum() - 1.) > pmf.PRECISION:
+            raise InvalidFile('%s: the weights do not sum up to 1 for %s' %
+                              (filename, taxo))
+    missing = set(taxidx) - taxos
+    if missing:
+        raise InvalidFile(
+            'The taxonomy strings %s are in the exposure but not in '
+            'the taxonomy mapping file %s' % (missing, filename))
+    tmap_df['taxi'] = [taxidx.get(taxo, -1) for taxo in tmap_df.taxonomy]
+    del tmap_df['taxonomy']
+    # NB: we are ignoring the taxonomies in the mapping but not in the exposure
+    # for instance in EventBasedRiskTestCase::test_case_5
+    return tmap_df[tmap_df.taxi != -1]
+
+
+# tested in TaxonomyMappingTestCase
+def taxonomy_mapping(oqparam, taxidx):
     """
-    :param dirname: directory containing the shapefiles
-    :returns: list of shapefiles
+    :param oqparam: OqParam instance
+    :param taxidx: dictionary taxo:str -> taxi:int
+    :returns: a dictionary loss_type -> [[(riskid, weight), ...], ...]
     """
-    return [os.path.join(dirname, fname) for fname in os.listdir(dirname)
-            if fname.endswith(('.shp', '.dbf', '.prj', '.shx'))]
+    if oqparam.impact:
+        return impact_tmap(oqparam, taxidx)
+    elif 'taxonomy_mapping' not in oqparam.inputs:  # trivial mapping
+        nt = len(taxidx)  # number of taxonomies
+        return pandas.DataFrame(dict(weight=numpy.ones(nt),
+                                     taxi=taxidx.values(),
+                                     risk_id=list(taxidx),
+                                     peril=['*']*nt,
+                                     country=['?']*nt))
+    return _taxonomy_mapping(oqparam.inputs['taxonomy_mapping'], taxidx)
 
 
 def get_reinsurance(oqparam, assetcol=None):
@@ -1918,124 +2017,9 @@ def get_reinsurance(oqparam, assetcol=None):
     return p, t, f
 
 
-def get_input_files(oqparam):
-    """
-    :param oqparam: an OqParam instance
-    :returns: input path names in a specific order
-    """
-    fnames = set()  # files entering in the checksum
-    uri = oqparam.shakemap_uri
-    if isinstance(uri, dict) and uri:
-        # local files, like .npy arrays
-        for key, val in uri.items():
-            if key == 'fname' or key.endswith('_url'):
-                val = val.replace('file://', '')
-                fname = os.path.join(oqparam.base_path, val)
-                if os.path.exists(fname):
-                    uri[key] = fname
-                    fnames.add(fname)
-
-        # additional separate shapefiles
-        if uri['kind'] == 'shapefile' and not uri['fname'].endswith('.zip'):
-            fnames.update(get_shapefiles(os.path.dirname(fname)))
-
-    for key, fname in oqparam.inputs.items():
-        # collect .hdf5 tables for the GSIMs, if any
-        if key == 'gsim_logic_tree':
-            fnames.update(gsim_lt.collect_files(fname))
-            fnames.add(fname)
-        elif key == 'ampl_logic_tree':
-            fnames.add(fname)
-            tree = _read_amp_lt(oqparam)
-            if tree is not None:
-                fnames.update(tree.filenames)
-        elif key == 'exposure':  # fname is a list
-            fnames.update(fname)
-            if any(f.endswith(('.xml', '.nrml')) for f in fnames):
-                for exp in asset.Exposure.read_headers(fname):
-                    fnames.update(exp.datafiles)
-        elif key == 'reinsurance':
-            [xml] = fname.values()
-            node = nrml.read(xml)
-            csv = ~node.reinsuranceModel.policies
-            fnames.add(xml)
-            fnames.add(os.path.join(os.path.dirname(xml), csv))
-        elif isinstance(fname, dict):
-            for val in fname.values():
-                if isinstance(val, list):  # list of files
-                    fnames.update(val)
-                else:
-                    fnames.add(val)
-        elif isinstance(fname, list):
-            if oqparam.input_dir in fname:
-                raise InvalidFile('%s there is an empty path in %s' %
-                                  (oqparam.inputs['job_ini'], key))
-            fnames.update(fname)
-        elif key == 'source_model_logic_tree':
-            info = logictree.collect_info(fname)
-            fnames.update(info.smpaths)
-            fnames.update(info.h5paths)
-            fnames.add(fname)
-        else:
-            fnames.add(fname)
-    return sorted(fnames)
-
-
-def _checksum(fnames, checksum=0):
-    """
-    :returns: the 32 bit checksum of a list of files
-    """
-    for fname in (f for f in fnames if f != '<in-memory>'):
-        if not os.path.exists(fname):
-            zpath = os.path.splitext(fname)[0] + '.zip'
-            if not os.path.exists(zpath):
-                raise OSError('No such file: %s or %s' % (fname, zpath))
-            fname = zpath
-        with open(fname, 'rb') as f:
-            while data := f.read(64 * 1024):
-                checksum = zlib.adler32(data, checksum)
-    return checksum
-
-
-def get_checksum32(oqparam, h5=None):
-    """
-    Build an unsigned 32 bit integer from oqparam and the input files
-
-    :param oqparam: an OqParam instance
-    """
-    ini = oqparam.to_ini().encode('utf8')
-    ifiles = list(oqparam._input_files)
-    gpkg = os.path.join(config.directory.mosaic_dir, 'mosaic.gpkg')
-    if os.path.exists(gpkg):
-        ifiles.append(gpkg)
-    checksum = zlib.adler32(ini, _checksum(ifiles))
-    if h5:
-        h5.attrs['checksum32'] = checksum
-    return checksum
-
-
-def get_custom_site_id(descr):
-    """
-    Convert a string into a base64 custom_site_id string (8 chars)
-    """
-    digest = hashlib.sha256(descr.encode('utf8')).digest()
-    return base64.urlsafe_b64encode(digest[:6]).decode('ascii')
-
-
-@functools.lru_cache()
-def read_cities(fname, lon_name, lat_name, label_name):
-    """
-    Reading coordinates and names of populated places from a CSV file
-
-    :returns: a Pandas DataFrame
-    """
-    data = pandas.read_csv(fname)
-    expected_colnames_set = {lon_name, lat_name, label_name}
-    if not expected_colnames_set.issubset(data.columns):
-        raise ValueError(
-            f"CSV file must contain {expected_colnames_set} columns.")
-    return data
-
+# --------------------------------------------------------------------------- #
+# 5. Geography and utilities: mosaic models, countries, cities                #
+# --------------------------------------------------------------------------- #
 
 def read_mosaic_df(mosaic_dir=''):
     """
@@ -2062,6 +2046,83 @@ def read_mosaic_df(mosaic_dir=''):
     return df
 
 
+def get_close_mosaic_models(lon, lat, buffer_radius):
+    """
+    :param lon: longitude
+    :param lat: latitude
+    :param buffer_radius: radius of the buffer around the point.
+        This distance is in the same units as the point's
+        coordinates (i.e. degrees), and it defines how far from
+        the point the buffer should extend in all directions,
+        creating a circular buffer region around the point.
+    :returns: list of mosaic models intersecting the circle,
+        centered on the given coordinates having the specified radius.
+        Models are ordered by ascending distance.
+    """
+    mosaic_df = read_mosaic_df()
+    close_mosaic_models = geo.utils.geolocate_within_buffer(
+        lon, lat, buffer_radius, mosaic_df)
+    if not close_mosaic_models:
+        raise ValueError(
+            f'({lon}, {lat}) is farther than {buffer_radius} deg'
+            f' from any mosaic model!')
+    elif len(close_mosaic_models) > 1:
+        logging.info('(%s, %s) is close to the following mosaic models: %s',
+                     lon, lat, close_mosaic_models)
+    return close_mosaic_models
+
+
+def get_close_countries(lon, lat, buffer_radius):
+    """
+    :param lon: longitude
+    :param lat: latitude
+    :param buffer_radius: radius of the buffer around the point.
+        This distance is in the same units as the point's
+        coordinates (i.e. degrees), and it defines how far from
+        the point the buffer should extend in all directions,
+        creating a circular buffer region around the point.
+    :returns: the iso3 codes of the close countries, ordered by
+        ascending distance.
+    """
+    countries_df = read_countries_df()
+    close_countries = geo.utils.geolocate_within_buffer(
+        lon, lat, buffer_radius, countries_df)
+    return close_countries
+
+
+def get_closest_country(lon, lat, buffer_radius):
+    """
+    :param lon: longitude
+    :param lat: latitude
+    :param buffer_radius: radius of the buffer around the point.
+        This distance is in the same units as the point's
+        coordinates (i.e. degrees), and it defines how far from
+        the point the buffer should extend in all directions,
+        creating a circular buffer region around the point
+    :returns: the iso3 code of the closest country or '???'
+    """
+    close_countries = get_close_countries(lon, lat, buffer_radius)
+    if not close_countries:
+        return '???'
+    # close_countries are ordered by ascending distance
+    return close_countries[0]
+
+
+@functools.lru_cache()
+def read_cities(fname, lon_name, lat_name, label_name):
+    """
+    Reading coordinates and names of populated places from a CSV file
+
+    :returns: a Pandas DataFrame
+    """
+    data = pandas.read_csv(fname)
+    expected_colnames_set = {lon_name, lat_name, label_name}
+    if not expected_colnames_set.issubset(data.columns):
+        raise ValueError(
+            f"CSV file must contain {expected_colnames_set} columns.")
+    return data
+
+
 def read_cities_df(lon_field='longitude', lat_field='latitude',
                              label_field='name'):
     """
@@ -2074,27 +2135,12 @@ def read_cities_df(lon_field='longitude', lat_field='latitude',
     return read_cities(fname, lon_field, lat_field, label_field)
 
 
-def read_source_models(fnames, hdf5path='', **converterparams):
+def get_custom_site_id(descr):
     """
-    :param fnames: a list of source model files
-    :param hdf5path: auxiliary .hdf5 file used to store the multifault sources
-    :param converterparams:
-        a dictionary of parameters like rupture_mesh_spacing
-    :returns: a list of SourceModel instances
+    Convert a string into a base64 custom_site_id string (8 chars)
     """
-    converter = sourceconverter.SourceConverter()
-    vars(converter).update(converterparams)
-    smodels = list(nrml.read_source_models(fnames, converter))
-    smdict = dict(zip(fnames, smodels))
-    src_groups = [sg for sm in smdict.values() for sg in sm.src_groups]
-    secparams = source_reader.fix_geometry_sections(
-        smdict, src_groups, hdf5path)
-    for smodel in smodels:
-        for sg in smodel.src_groups:
-            for src in sg:
-                if src.code == b'F':  # multifault
-                    src.set_msparams(secparams)
-    return smodels
+    digest = hashlib.sha256(descr.encode('utf8')).digest()
+    return base64.urlsafe_b64encode(digest[:6]).decode('ascii')
 
 
 def loadnpz(resp):
@@ -2106,20 +2152,3 @@ def loadnpz(resp):
         raise RuntimeError(resp.content.decode('utf-8'))
     bio = io.BytesIO(b''.join(ln for ln in resp))
     return numpy.load(bio)
-
-
-# tested in commands_test
-def jobs_from_inis(inis):
-    """
-    :param inis: list of pathnames
-    :returns:
-        {'success': jids or [], 'error': '' or traceback string}
-    """
-    jids = []
-    try:
-        for ini in inis:
-            checksum = get_checksum32(get_oqparam(ini))
-            jids.append(dbcmd('get_job_id_from_checksum', checksum))
-    except Exception:
-        return {'success': [], 'error': traceback.format_exc()}
-    return {'success': jids, 'error': ''}
