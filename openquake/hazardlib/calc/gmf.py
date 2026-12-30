@@ -111,17 +111,20 @@ class EventSamplingGrid:
     def _project(self):
         # Only coordinates and cell indices span the complete site model.
         try:
-            self.layout = RegularGridLayout.from_sites(self.sites)
+            layout = RegularGridLayout.from_sites(self.sites)
         except ValueError:
-            self.layout, self.points = RegularGridLayout.covering(
+            layout, points = RegularGridLayout.covering(
                 self.sites, margin=DEFAULT_ORDER)
-            self.regular = False
+            regular = False
         else:
-            self.points = np.column_stack(np.divmod(
-                self.layout.site_indices, self.layout.grid_shape[1]))
-            self.regular = True
-        self.order = np.argsort(self.sites.sids)
-        self.sids = self.sites.sids[self.order]
+            points = np.column_stack(np.divmod(
+                layout.site_indices, layout.grid_shape[1]))
+            regular = True
+        order = np.argsort(self.sites.sids)
+        sids = self.sites.sids[order]
+        # Publish only a complete projection. A later rupture may retry.
+        self.order, self.sids = order, sids
+        self.layout, self.points, self.regular = layout, points, regular
 
     def _configure(self, computer):
         model = computer.within_event_model
@@ -131,10 +134,10 @@ class EventSamplingGrid:
             context = None
         key = (type(model), repr(params), tuple(computer.imts), context)
         if self.key != key:
-            self.key = key
             self.grids.clear()
             self.remaining = self.budget // 2
             self.kriging = KrigingCache(self.budget // 2)
+            self.key = key
 
     def factor(self, computer, budget):
         """Restrict the common lattice to the current rupture's sites."""
@@ -152,10 +155,7 @@ class EventSamplingGrid:
                       zip(layout.grid_shape, layout.min_embedding))
         layout = replace(layout, grid_shape=shape)
         if self.regular:
-            try:
-                grid = self._grid(computer, layout, budget)
-            except ValueError as exc:
-                return computer._dense_fallback(budget, exc)
+            grid = self._grid(computer, layout, budget)
             cells = np.ravel_multi_index(points.T, layout.grid_shape)
             return replace(grid, site_indices=cells)
 

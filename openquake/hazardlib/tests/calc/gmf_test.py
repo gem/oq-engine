@@ -452,6 +452,43 @@ def test_coarse_event_window():
     assert factor.output_size == len(sites) * len(IMTS)
 
 
+def test_event_fallback_budget(monkeypatch):
+    # With a 40 MiB limit, the 32 MiB solve exceeds the 30 MiB left
+    # after reserving the cache. With 64 MiB the same rupture fits.
+    computer = irregular_computer()
+    computer.cmaker.oq.within_event_correlation_params = {}
+    for limit in (40, 64):
+        monkeypatch.setattr('openquake.hazardlib.calc.gmf._correlation_budget',
+                            lambda: limit * 1024 ** 2)
+        computer.event_grid = EventSamplingGrid(computer.sites)
+        if limit == 40:
+            with pytest.raises(ValueError, match='budget is 31,457,280'):
+                computer._get_ce_factor()
+        else:
+            assert computer._get_ce_factor().input_size == 1025
+
+
+def test_event_fallback_per_rupture(monkeypatch):
+    # Same task, model and budget. Only the first window is too wide.
+    monkeypatch.setattr('openquake.hazardlib.calc.gmf._correlation_budget',
+                        lambda: 256 * 1024 ** 2)
+    sites = irregular_computer(5, 105).sites
+    sites.extend([12., 13.], [12., 13.])
+    grid = EventSamplingGrid(sites)
+
+    def factor(sids):
+        computer = build_computer(sites.filtered(sids))
+        computer.cmaker.oq.within_event_correlation_params = {}
+        computer.event_grid = grid
+        return computer._get_ce_factor()
+
+    wide = factor(numpy.arange(1, 526))
+    assert wide.input_size == wide.output_size == 1050
+    local = factor(numpy.arange(525))
+    assert isinstance(local, IrregularGridFactor)
+    assert local.output_size == 1050
+
+
 def test_event_windows(monkeypatch):
     # Reuse the common lattice, but not the site mask or sampled fields.
     complete = regular_sites((40, 40))
