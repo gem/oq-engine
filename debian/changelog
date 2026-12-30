@@ -10,6 +10,9 @@
     models in a taxonomy mapping.
 
   [Michele Simionato]
+  * Fixed the total moment rate of the truncated Gutenberg-Richter MFD for b
+    exactly equal to 1.5, affecting the uncertainty bGRRelative (reported by
+    Xiang Li)
   * Fixed an error in classical_bcr calculations when a taxonomy is mapped
     to multiple risk models
   * Fixed the impact jobs producing country reports, which were marked as

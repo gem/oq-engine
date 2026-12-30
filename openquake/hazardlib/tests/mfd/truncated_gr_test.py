@@ -23,6 +23,12 @@ from openquake.hazardlib.mfd import TruncatedGRMFD
 from openquake.hazardlib.tests.mfd.base_test import BaseMFDTestCase
 
 
+def total_moment(mfd):
+    # moment per year, summed over the magnitude bins
+    return sum(rate * 10 ** (1.5 * mag + 9.05)
+               for mag, rate in mfd.get_annual_occurrence_rates())
+
+
 class TruncatedGRMFDFromMomentTestCase(unittest.TestCase):
 
     def test_instantiation(self):
@@ -141,7 +147,7 @@ class TruncatedGRMFDModificationsTestCase(BaseMFDTestCase):
         # pylint: disable=invalid-name
         mfd = TruncatedGRMFD(min_mag=6.0, max_mag=8.0, bin_width=0.1,
                              a_val=-9.4, b_val=1.5)
-        self.assertAlmostEqual(mfd._get_total_moment_rate(), 1.3400508)
+        self.assertAlmostEqual(mfd._get_total_moment_rate(), 3.0855809)
 
     def test_set_a(self):
         mfd = TruncatedGRMFD(min_mag=6.0, max_mag=8.0, bin_width=0.1,
@@ -153,7 +159,7 @@ class TruncatedGRMFDModificationsTestCase(BaseMFDTestCase):
         mfd = TruncatedGRMFD(min_mag=6.0, max_mag=8.0, bin_width=0.1,
                              a_val=1.5, b_val=1.5)
         mfd._set_a(12.45)
-        self.assertAlmostEqual(mfd.a_val, -8.4319519)
+        self.assertAlmostEqual(mfd.a_val, -8.7941676)
 
     def test_set_a_and_get_total_moment_rate(self):
         # pylint: disable=invalid-name
@@ -172,6 +178,16 @@ class TruncatedGRMFDModificationsTestCase(BaseMFDTestCase):
         mfd._set_a(tmr)
         self.assertAlmostEqual(mfd.a_val, -0.44)
         self.assertEqual(mfd._get_total_moment_rate(), tmr)
+
+    def test_increment_b_when_b_equal_to_1_5(self):
+        # the total moment rate must be preserved when b starts from 1.5
+        # or arrives at 1.5
+        for b_val, value in [(1.5, -0.25), (1.25, 0.25)]:
+            mfd = TruncatedGRMFD(min_mag=5.0, max_mag=7.0, bin_width=0.01,
+                                 a_val=4.0, b_val=b_val)
+            before = total_moment(mfd)
+            mfd.modify('increment_b', {'value': value})
+            self.assertAlmostEqual(total_moment(mfd) / before, 1, places=4)
 
     def test_increment_max_mag(self):
         mfd = TruncatedGRMFD(min_mag=6.0, max_mag=7.0, bin_width=0.1,
