@@ -19,6 +19,8 @@ Module :mod:`openquake.hazardlib.mfd.base` defines base class for MFD --
 """
 import abc
 
+from openquake.baselib.general import round
+
 
 class BaseMFD(metaclass=abc.ABCMeta):
     """
@@ -91,6 +93,30 @@ class BaseMFD(metaclass=abc.ABCMeta):
         :return:
             Magnitude value, float number.
         """
+
+    def _get_min_mag_and_num_bins(self):
+        """
+        Estimate the number of bins in the histogram and return it
+        along with the first bin center abscissa (magnitude) value.
+
+        Rounds ``min_mag`` and ``max_mag`` with respect to ``bin_width``
+        to make the distance between them include integer number of bins.
+
+        :returns:
+            A tuple of two items: first bin center and total number of bins.
+        """
+        min_mag = round(self.min_mag / self.bin_width) * self.bin_width
+        max_mag = round(self.max_mag / self.bin_width) * self.bin_width
+        if min_mag != max_mag:
+            min_mag += self.bin_width / 2.0
+            max_mag -= self.bin_width / 2.0
+        # here we use math round on the result of division and not just
+        # cast it to integer because for some magnitude values that can't
+        # be represented as an IEEE 754 double precisely the result can
+        # look like 7.999999999999 which would become 7 instead of 8
+        # being naively casted to int so we would lose the last bin.
+        num_bins = int(round((max_mag - min_mag) / self.bin_width)) + 1
+        return min_mag, num_bins
 
     def __repr__(self):
         """
