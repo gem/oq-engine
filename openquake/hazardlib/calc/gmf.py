@@ -37,7 +37,7 @@ from openquake.hazardlib.correlation_models.base import (
     CorrelationContext, CrossIMTCorrelationModel, ResidualComponent,
     SpatialCorrelationModel)
 from openquake.hazardlib.correlation_models.circulant_embedding import (
-    CirculantEmbeddingFactor, RegularGridLayout)
+    CirculantEmbeddingFactor, FLOAT64_BYTES, RegularGridLayout)
 from openquake.hazardlib.correlation_models.local_kriging import (
     IrregularGridFactor, LocalKrigingFactor)
 from openquake.hazardlib.contexts import ContextMaker
@@ -53,16 +53,37 @@ TRUNCATION_THRESHOLD = 1E-9
 # For small irregular subsets a single dense solve is cheaper than an FFT
 # with the padding needed by the long-range Du-Ning components.
 DENSE_DIMENSION = 1024
-DENSE_BYTES_PER_ENTRY = 32
+# Validation and Cholesky need fewer arrays than covariance repair,
+# which also holds a normalized copy, eigenvectors and LAPACK workspace.
+DENSE_ARRAYS = 4
+REPAIR_ARRAYS = 8
+
+
+def dense_factor_bytes(model, num_sites, num_imts, repair=False):
+    """Estimate the peak for a joint factor on just the selected sites."""
+    dimension = num_sites * num_imts
+    # The model's site-pair intermediates need not scale with the IMTs.
+    covariance = model.DENSE_SITE_ARRAYS * num_sites ** 2 + dimension ** 2
+    arrays = REPAIR_ARRAYS if repair else DENSE_ARRAYS
+    return max(covariance, arrays * dimension ** 2) * FLOAT64_BYTES
 
 
 class _DenseSubset:
     # Normalize before applying site-specific phi, just as for CE.
-    def __init__(self, computer):
+    def __init__(self, computer, budget):
         self.input_size = self.output_size = computer.M * computer.N
-        self.factor = computer.within_event_model.factor(
-            computer.sites, computer.imts, ResidualComponent.WITHIN_EVENT,
-            computer.correlation_context)
+        model = computer.within_event_model
+        repair = dense_factor_bytes(model, computer.N, computer.M, True)
+        try:
+            self.factor = model.factor(
+                computer.sites, computer.imts, ResidualComponent.WITHIN_EVENT,
+                computer.correlation_context, ensure_psd=repair <= budget)
+        except np.linalg.LinAlgError as exc:
+            if repair <= budget:
+                raise
+            raise ValueError(
+                f'Covariance repair requires {repair:,} bytes but the '
+                f'correlation budget is {budget:,} bytes') from exc
 
     def batch_size(self, memory_budget):
         available = memory_budget - self.factor.lower_triangle.nbytes
@@ -85,8 +106,7 @@ def _dense_correlation_bytes(model, sites, num_imts):
         num_sites = len(sites.complete)
         matrices = num_imts + 2
         return matrices * num_sites ** 2 * 8
-    dimension = num_imts * len(sites)
-    return 3 * dimension ** 2 * 8
+    return dense_factor_bytes(model, len(sites), num_imts, repair=True)
 
 
 def _site_positions(complete, selected):
@@ -678,14 +698,14 @@ class GmfComputer(object):
 
     def _dense_fallback(self, budget, exc):
         # The speed threshold does not apply when the embedding fails.
-        required = DENSE_BYTES_PER_ENTRY * (self.N * self.M) ** 2
+        required = dense_factor_bytes(self.within_event_model, self.N, self.M)
         if required > budget:
             raise ValueError(
                 f'Cannot build the embedding ({exc}). Dense sampling '
                 f'requires {required:,} bytes but the correlation budget '
                 f'is {budget:,} bytes') from exc
         logging.warning('Falling back to dense correlation: %s', exc)
-        return _DenseSubset(self)
+        return _DenseSubset(self, budget)
 
     def _sampling_factor(self, budget):
         # Preserve direct sampling of an existing lattice, including holes.
@@ -697,8 +717,8 @@ class GmfComputer(object):
         except ValueError:
             dimension = self.N * self.M
             if (dimension <= DENSE_DIMENSION and
-                    DENSE_BYTES_PER_ENTRY * dimension ** 2 <= budget):
-                return _DenseSubset(self)
+                    dense_factor_bytes(model, self.N, self.M) <= budget):
+                return _DenseSubset(self, budget)
             layout, points = RegularGridLayout.covering(self.sites, margin=4)
             local = LocalKrigingFactor.from_points(
                 model, self.imts, layout, points, component=component,

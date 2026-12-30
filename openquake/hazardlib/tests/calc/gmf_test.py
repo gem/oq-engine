@@ -25,7 +25,8 @@ from scipy import stats
 
 from openquake.baselib.performance import Monitor
 from openquake.hazardlib.calc.gmf import (
-    F32, GmfComputer, _dense_correlation_bytes, _truncated_normals)
+    F32, GmfComputer, _dense_correlation_bytes, _truncated_normals,
+    dense_factor_bytes)
 from openquake.hazardlib.const import StdDev
 from openquake.hazardlib.correlation_models.base import CorrelationContext
 from openquake.hazardlib.correlation_models.circulant_embedding import (
@@ -285,6 +286,24 @@ def test_memory_guard():
             return_value=1):
         with pytest.raises(ValueError, match='not enabled'):
             computer._get_ce_factor()
+
+
+def test_dense_factor_memory(monkeypatch):
+    # Du and Ning computes all seven components even for PGA alone.
+    model = DuNing2021()
+    assert dense_factor_bytes(model, 1025, 1) > 237 * 1024 ** 2
+    assert dense_factor_bytes(model, 513, 2) > 59 * 1024 ** 2
+    assert dense_factor_bytes(model, 205, 5) < 48 * 1024 ** 2
+
+    # A singular matrix requires more workspace than ordinary Cholesky.
+    computer = build_computer(regular_sites((1, 2)))
+    monkeypatch.setattr(computer.within_event_model, 'covariance',
+                        lambda *args: numpy.ones((10, 10)))
+    computer.imts = [PGA(), SA(.3), SA(.5), SA(1.), SA(2.)]
+    computer.M = len(computer.imts)
+    budget = dense_factor_bytes(model, 2, computer.M)
+    with pytest.raises(ValueError, match='Covariance repair'):
+        computer._sampling_factor(budget)
 
 
 def test_cross_im_memory():

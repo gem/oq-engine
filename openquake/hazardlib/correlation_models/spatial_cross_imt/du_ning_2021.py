@@ -188,6 +188,9 @@ class DuNing2021(SpatialCrossIMTCorrelationModel):
     rows in Table 3 are not.
     """
 
+    # Distances, same-site mask and four live arrays per component
+    # (both decays, partial sum and scaled term).
+    DENSE_SITE_ARRAYS = 2 + 4 * len(_SILLS)
     SUPPORTS_CIRCULANT_EMBEDDING = True
     DEFINED_FOR_RESIDUAL_COMPONENT = ResidualComponent.WITHIN_EVENT
     DEFINED_FOR_INTENSITY_MEASURE_TYPES = {

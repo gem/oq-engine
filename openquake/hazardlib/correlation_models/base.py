@@ -101,6 +101,8 @@ class CorrelationModel:
     """Common metadata and validation for all correlation models."""
 
     SUPPORTS_CIRCULANT_EMBEDDING = False
+    # Distance matrix and temporary site-pair arrays for covariance blocks.
+    DENSE_SITE_ARRAYS = 8
     DEFINED_FOR_RESIDUAL_COMPONENT = None
     DEFINED_FOR_INTENSITY_MEASURE_TYPES = None
     DEFINED_FOR_INTENSITY_MEASURE_COMPONENT = None
