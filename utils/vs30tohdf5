@@ -6,14 +6,16 @@ from openquake.baselib import hdf5, sap
 from openquake.baselib.general import AccumDict
 from openquake.baselib.performance import Monitor
 from openquake.baselib.parallel import Starmap
-from openquake.commonlib.datastore import build_log_dstore
-from openquake.hazardlib.geo.utils import geohash
+from openquake.commonlib.datastore import create_job_dstore
+from openquake.hazardlib.geo.utils import CODE32, geohash
 
 
 def calc_geohash(lon, lats, vs30):
     dic = AccumDict(accum=[])
-    for j, lat in enumerate(lats):
-        dic[geohash(lon, lat, 2)].append([lon, lat, vs30[j]])
+    lons = numpy.full(len(lats), lon)
+    hashes = CODE32[geohash(lons, numpy.float64(lats), numpy.uint8(2))]
+    for row, lat, vs in zip(hashes, lats, vs30, strict=True):
+        dic[row.tobytes().decode('ascii')].append([lon, lat, vs])
     return {h: numpy.float32(dic[h]) for h in dic}
 
 
@@ -27,7 +29,7 @@ def main(vs30world_tif):
     lons = usgs.x.values
     lats = usgs.y.values
     vs30s = usgs.values[0].T
-    _log, h5 = build_log_dstore()
+    _log, h5 = create_job_dstore()
     smap = Starmap(calc_geohash, h5=h5)
     for i, lon in enumerate(lons):
         smap.submit((lon, lats, vs30s[i]))
