@@ -136,31 +136,38 @@ def _side_of_polyline(line_pts, pts):
     return np.where(cross >= 0, 1, -1)
 
 
-def _ray_backarc_fraction(ray, arc):
+def _get_backarc_fractions(rays, arc):
     """
-    Fraction of ray length lying on the backarc side of ``arc`` (right of the
-    directed polyline). Each sub-segment between intersections is classified
-    using its midpoint, so tangential contacts do not spuriously change the
-    propagation region. Linear intersection pieces (ray exactly overlapping
-    the arc) are skipped rather than allocated. Assumes the ray crosses the
-    arc at least once; callers filter by ``shapely.crosses``.
+    Fractions of the ray lengths lying on the backarc side of ``arc`` (right
+    of the directed polyline). Each sub-segment between intersections is
+    classified using its midpoint, so tangential contacts do not spuriously
+    change the propagation region. Linear intersection pieces (ray exactly
+    overlapping the arc) are skipped rather than allocated. Assumes that the
+    rays cross the arc at least once; callers filter by ``shapely.crosses``.
     """
-    arc_pts = np.asarray(arc.coords)
-    isect = ray.intersection(arc)
-    if isect.geom_type == 'Point':
-        points = [isect]
-    else:
-        points = [g for g in isect.geoms if g.geom_type == 'Point']
-    dists = sorted(ray.project(p) for p in points)
-    length = ray.length
-    breaks = [0.0] + list(dists) + [length]
-    total_back = 0.0
-    for a, b in zip(breaks[:-1], breaks[1:]):
-        mid = ray.interpolate(0.5 * (a + b))
-        side = _side_of_polyline(arc_pts, np.array([[mid.x, mid.y]]))[0]
-        if side < 0:
-            total_back += b - a
-    return total_back / length
+    rays = np.asarray(rays)
+    points, idx = shapely.get_parts(
+        shapely.intersection(rays, arc), return_index=True)
+    ok = shapely.get_type_id(points) == shapely.GeometryType.POINT
+    points, crossed = points[ok], idx[ok]
+    lengths = shapely.length(rays)
+    # breaks of the rays: the start, the intersections and the end
+    n = np.arange(len(rays))
+    idx = np.concatenate([n, crossed, n])
+    dists = np.concatenate([
+        np.zeros(len(rays)),
+        shapely.line_locate_point(rays[crossed], points),
+        lengths])
+    order = np.lexsort([dists, idx])
+    idx, dists = idx[order], dists[order]
+    # sub-segments between consecutive breaks of the same ray
+    same = idx[1:] == idx[:-1]
+    idx, start, stop = idx[1:][same], dists[:-1][same], dists[1:][same]
+    mids = shapely.line_interpolate_point(rays[idx], 0.5 * (start + stop))
+    side = _side_of_polyline(
+        shapely.get_coordinates(arc), shapely.get_coordinates(mids))
+    back = np.where(side < 0, stop - start, 0.)
+    return np.bincount(idx, back, len(rays)) / lengths
 
 
 def _compute_volcanic_distances(ctx):
@@ -190,10 +197,11 @@ def _compute_volcanic_distances(ctx):
     on_back = (mid_side < 0).astype(float)
     rrup_b = on_back * ctx.rrup
     rrup_f = (1.0 - on_back) * ctx.rrup
-    for i in np.flatnonzero(cm):
-        f_back = _ray_backarc_fraction(rays[i], HONSHU_KM)
-        rrup_b[i] = f_back * ctx.rrup[i]
-        rrup_f[i] = (1.0 - f_back) * ctx.rrup[i]
+    ok = cm == 1
+    if ok.any():
+        f_back = _get_backarc_fractions(rays[ok], HONSHU_KM)
+        rrup_b[ok] = f_back * ctx.rrup[ok]
+        rrup_f[ok] = (1.0 - f_back) * ctx.rrup[ok]
     return rrup_f, rrup_b, cm, ck
 
 

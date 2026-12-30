@@ -74,37 +74,6 @@ def rbf(ra, coeff, mag):
     return np.exp((term1 - term2) / a2cc) - term3
 
 
-def fnc(ra, *args):
-    """
-    Function used in the minimisation problem.
-
-    :param ra:
-        Semi-axis of the ellipses used in the Yu et al.
-    :returns:
-        The absolute difference between the epicentral distance and the
-        adjusted distance
-    """
-    #
-    # epicentral distance
-    repi = args[0]
-    #
-    # azimuth
-    theta = args[1]
-    #
-    # magnitude
-    mag = args[2]
-    #
-    # coefficients
-    coeff = args[3]
-    #
-    # compute the difference between epicentral distances
-    rb = rbf(ra, coeff, mag)
-    t1 = ra**2 * (np.sin(np.radians(theta)))**2
-    t2 = rb**2 * (np.cos(np.radians(theta)))**2
-    xx = ra * rb / (t1+t2)**0.5
-    return xx-repi
-
-
 def get_ras(repi, theta, mag, coeff):
     """
     Computes equivalent distance, for all the sites at once
@@ -118,27 +87,74 @@ def get_ras(repi, theta, mag, coeff):
     :param coeff:
         GMPE coefficients
     :returns:
-        an array of equivalent distances
+        an array of equivalent distances, i.e. the semi-axes of the ellipses
     """
-    repi = np.asarray(repi, float)
+    a1ca, a1cb, a1cc, a1cd, a1ce, a2ca, a2cb, a2cc, a2cd, a2ce = gc(coeff, mag)
+    # terms independent from the distance, computed once
+    t1 = a1ca + a1cb * mag
+    h1 = a1cd * np.exp(a1ce * mag)
+    t2 = a2ca + a2cb * mag
+    h2 = a2cd * np.exp(a2ce * mag)
+    sin2 = np.sin(np.radians(theta))**2
+    cos2 = np.cos(np.radians(theta))**2
+
+    def diff(ra):
+        # difference between the adjusted distance and the epicentral one
+        rb = np.exp((t1 + a1cc * np.log(ra + h1) - t2) / a2cc) - h2
+        return ra * rb / np.sqrt(ra**2 * sin2 + rb**2 * cos2) - repi
+
     rx = 100.
     ras = np.full(repi.shape, 200.)
-    #
-    # calculate the difference between epicentral distances
-    dff = fnc(ras, repi, theta, mag, coeff)
+    dff = diff(ras)
     # the step is the same for all the sites, while each site stops
     # as soon as its difference is small enough
     active = np.abs(dff) > 1e-3
     while active.any():
         # update the value of distance computed
-        step = np.where(dff > 0., -rx, rx)
-        ras = np.where(active, ras + step, ras)
-        dff = fnc(ras, repi, theta, mag, coeff)
+        ras = np.where(active, ras + np.where(dff > 0., -rx, rx), ras)
+        dff = diff(ras)
         rx = rx / 2.
         active &= np.abs(dff) > 1e-3
         if rx < 1e-3:
             break
     return ras
+
+
+def _compute(COEFFS, mag, ctx, imts, mean, sig):
+    # mag is the surface wave magnitude Ms
+    for m, imt in enumerate(imts):
+        coeff = COEFFS[imt]
+        a1ca, a1cb, a1cc, a1cd, a1ce, a2ca, a2cb, a2cc, a2cd, a2ce = gc(
+            coeff, mag)
+
+        # Get correction coefficients. Here for each site we find the
+        # the geometry of the ellipses
+        ras = get_ras(ctx.repi, ctx.azimuth, mag, coeff)
+        rbs = rbf(ras, coeff, mag)
+
+        # Compute values of ground motion for the two cases. The value of
+        # 225 is hardcoded under the assumption that the hypocentral depth
+        # corresponds to 15 km (i.e. 15**2)
+        mean1 = (a1ca + a1cb * mag +
+                 a1cc * np.log((ras**2 + 225)**0.5 +
+                               a1cd * np.exp(a1ce * mag)))
+        mean2 = (a2ca + a2cb * mag +
+                 a2cc * np.log((rbs**2 + 225)**0.5 +
+                               a2cd * np.exp(a2ce * mag)))
+
+        # Get distances
+        x = (mean1 * np.sin(np.radians(ctx.azimuth)))**2
+        y = (mean2 * np.cos(np.radians(ctx.azimuth)))**2
+        mean_ = mean1 * mean2 / np.sqrt(x+y)
+        if imt.string == "PGA":
+            mean_ = np.exp(mean_)/g/100
+        elif imt.string == "PGV":
+            mean_ = np.exp(mean_)
+        else:
+            raise ValueError('Unsupported IMT')
+
+        mean[m] = np.log(mean_)
+        sig[m] = coeff['sigma']
 
 
 class YuEtAl2013Ms(GMPE):
@@ -176,40 +192,7 @@ class YuEtAl2013Ms(GMPE):
         <.base.GroundShakingIntensityModel.compute>`
         for spec of input and result values.
         """
-        mag = ctx.mag
-        for m, imt in enumerate(imts):
-            coeff = self.COEFFS[imt]
-            a1ca, a1cb, a1cc, a1cd, a1ce, a2ca, a2cb, a2cc, a2cd, a2ce = gc(
-                coeff, mag)
-
-            # Get correction coefficients. Here for each site we find the
-            # the geometry of the ellipses
-            ras = get_ras(ctx.repi, ctx.azimuth, mag, coeff)
-            rbs = rbf(ras, coeff, ctx.mag)
-
-            # Compute values of ground motion for the two cases. The value of
-            # 225 is hardcoded under the assumption that the hypocentral depth
-            # corresponds to 15 km (i.e. 15**2)
-            mean1 = (a1ca + a1cb * mag +
-                     a1cc * np.log((ras**2 + 225)**0.5 +
-                                   a1cd * np.exp(a1ce * mag)))
-            mean2 = (a2ca + a2cb * mag +
-                     a2cc * np.log((rbs**2 + 225)**0.5 +
-                                   a2cd * np.exp(a2ce * mag)))
-
-            # Get distances
-            x = (mean1 * np.sin(np.radians(ctx.azimuth)))**2
-            y = (mean2 * np.cos(np.radians(ctx.azimuth)))**2
-            mean_ = mean1 * mean2 / np.sqrt(x+y)
-            if imt.string == "PGA":
-                mean_ = np.exp(mean_)/g/100
-            elif imt.string == "PGV":
-                mean_ = np.exp(mean_)
-            else:
-                raise ValueError('Unsupported IMT')
-
-            mean[m] = np.log(mean_)
-            sig[m] = coeff['sigma']
+        _compute(self.COEFFS, ctx.mag, ctx, imts, mean, sig)
 
     #: Coefficient table
     COEFFS = CoeffsTable(sa_damping=5, table="""\
@@ -270,38 +253,7 @@ class YuEtAl2013Mw(YuEtAl2013Ms):
         mag = np.where(ctx.mag < 6.58,
                        (ctx.mag - 0.59) / 0.86,
                        (ctx.mag + 2.42) / 1.28)
-        for m, imt in enumerate(imts):
-            coeff = self.COEFFS[imt]
-            a1ca, a1cb, a1cc, a1cd, a1ce, a2ca, a2cb, a2cc, a2cd, a2ce = gc(
-                coeff, mag)
-
-            # Get correction coefficients. Here for each site we find the
-            # the geometry of the ellipses
-            ras = get_ras(ctx.repi, ctx.azimuth, mag, coeff)
-            rbs = rbf(ras, coeff, mag)
-
-            # Compute values of ground motion for the two cases. The value of
-            # 225 is hardcoded under the assumption that the hypocentral depth
-            # corresponds to 15 km (i.e. 15**2)
-            mean1 = (a1ca + a1cb * mag +
-                     a1cc * np.log((ras**2 + 225)**0.5 +
-                                   a1cd * np.exp(a1ce * mag)))
-            mean2 = (a2ca + a2cb * mag +
-                     a2cc * np.log((rbs**2 + 225)**0.5 +
-                                   a2cd * np.exp(a2ce * mag)))
-            #
-            # Get distances
-            x = (mean1 * np.sin(np.radians(ctx.azimuth)))**2
-            y = (mean2 * np.cos(np.radians(ctx.azimuth)))**2
-            mean_ = mean1 * mean2 / np.sqrt(x+y)
-            if imt.string == "PGA":
-                mean_ = np.exp(mean_)/g/100
-            elif imt.string == "PGV":
-                mean_ = np.exp(mean_)
-            else:
-                raise ValueError('Unsupported IMT')
-            mean[m] = np.log(mean_)
-            sig[m] = coeff['sigma']
+        _compute(self.COEFFS, mag, ctx, imts, mean, sig)
 
 
 class YuEtAl2013MwTibet(YuEtAl2013Mw):

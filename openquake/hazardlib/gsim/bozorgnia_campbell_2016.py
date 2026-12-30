@@ -29,8 +29,8 @@ import numpy as np
 from openquake.hazardlib.gsim.base import GMPE, CoeffsTable, add_alias
 from openquake.hazardlib.gsim.campbell_bozorgnia_2014 import (
     _get_z2pt5_ref, _get_magnitude_term, _get_geometric_attenuation_term,
-    _get_hanging_wall_term, _get_fault_dip_term,
-    _get_hypocentral_depth_term, _get_taulny, _get_philny)
+    _get_hanging_wall_term, _get_style_of_faulting_term,
+    _get_hypocentral_depth_term, _get_taulny, _get_philny, get_params)
 from openquake.hazardlib import const
 from openquake.hazardlib.imt import PGA, PGV, SA
 
@@ -128,32 +128,18 @@ def _get_stddevs(C, ctx):
     return [np.sqrt(tau ** 2 + phi ** 2), tau, phi]
 
 
-def _get_style_of_faulting_term(C, ctx):
-    """
-    Returns the style-of-faulting scaling term, f_flt, defined in
-    equations 4 to 6
-    """
-    frv = np.where((ctx.rake > 30.) & (ctx.rake < 150.), 1., 0.)
-    fnm = np.where((ctx.rake > -150.) & (ctx.rake < -30.0), 1., 0.)
-    # Re-defined this method to replace c8, which is now
-    # IMT-dependent in BC15
-    fflt_f = C["c8"] * frv + C["c9"] * fnm
-    fflt_m = np.clip(ctx.mag - 4.5, 0., 1.)
-    return fflt_f * fflt_m
-
-
-def get_mean_values(SJ, sgn, C, ctx):
+def get_mean_values(SJ, sgn, C, ctx, p):
     """
     Returns the mean values for a specific IMT
     """
     return (_get_magnitude_term(C, ctx.mag) +
             _get_geometric_attenuation_term(C, ctx.mag, ctx.rrup) +
-            _get_style_of_faulting_term(C, ctx) +
-            _get_hanging_wall_term(C, ctx) +
+            _get_style_of_faulting_term(C, p) +
+            _get_hanging_wall_term(C, ctx, p) +
             _get_shallow_site_response_term(SJ, C, ctx.vs30) +
             _get_basin_term(C, ctx, None, SJ) +
-            _get_hypocentral_depth_term(C, ctx) +
-            _get_fault_dip_term(C, ctx) +
+            _get_hypocentral_depth_term(C, p) +
+            C["c19"] * p.fdip +
             _get_anelastic_attenuation_term(sgn, C, ctx.rrup))
 
 
@@ -222,11 +208,12 @@ class BozorgniaCampbell2016(GMPE):
         # Extract dictionary of coefficients specific to required IMT and PGA
         C_PGA = self.COEFFS[PGA()]
         # Get PGA on given ctx
-        pga = get_mean_values(self.SJ, self.sgn, C_PGA, ctx)
+        p = get_params(ctx)
+        pga = get_mean_values(self.SJ, self.sgn, C_PGA, ctx, p)
         for m, imt in enumerate(imts):
             C = self.COEFFS[imt]
             # Get mean and standard deviations for IMT
-            mean[m] = get_mean_values(self.SJ, self.sgn, C, ctx)
+            mean[m] = get_mean_values(self.SJ, self.sgn, C, ctx, p)
             if imt.string[:2] == "SA" and imt.period < 0.25:
                 # If Sa (T) < PGA for T < 0.25 then set mean Sa(T) to mean PGA
                 idx = mean[m] < pga

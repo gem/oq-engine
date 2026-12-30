@@ -21,6 +21,7 @@ Module exports :class:`CampbellBozorgnia2014`
                :class:`CampbellBozorgnia2014HighQ`
                :class:`CampbellBozorgnia2014LowQ`
 """
+import types
 import numpy as np
 
 from openquake.hazardlib.gsim.base import GMPE, CoeffsTable, add_alias
@@ -143,33 +144,11 @@ def _get_basin_term(C, ctx, region, imt, SJ, a1100,
     return z2pt5_term
 
 
-def _get_f1rx(C, r_x, r_1):
+def _get_fault_dip_factor(ctx):
     """
-    Defines the f1 scaling coefficient defined in equation 9
+    Returns the fault dip term, defined in equation 24, divided by c19
     """
-    rxr1 = r_x / r_1
-    return C["h1"] + C["h2"] * rxr1 + C["h3"] * rxr1 ** 2
-
-
-def _get_f2rx(C, r_x, r_1, r_2):
-    """
-    Defines the f2 scaling coefficient defined in equation 10
-    """
-    drx = (r_x - r_1) / (r_2 - r_1)
-    return CONSTS["h4"] + C["h5"] * drx + C["h6"] * drx ** 2
-
-
-def _get_fault_dip_term(C, ctx):
-    """
-    Returns the fault dip term, defined in equation 24
-    """
-    return np.where(
-        ctx.mag < 4.5,
-        C["c19"] * ctx.dip,
-        np.where(
-            ctx.mag > 5.5,
-            0.,
-            C["c19"] * (5.5 - ctx.mag) * ctx.dip))
+    return np.clip(5.5 - ctx.mag, 0., 1.) * ctx.dip
 
 
 def _get_geometric_attenuation_term(C, mag, rrup):
@@ -210,23 +189,16 @@ def _get_hanging_wall_coeffs_rrup(ctx):
     return fhngrrup
 
 
-def _get_hanging_wall_coeffs_rx(C, ctx):
+def _get_hanging_wall_coeffs_rx(C, p):
     """
     Returns the hanging wall r-x caling term defined in equation 7 to 12
     """
-    r_x = ctx.rx
-    # Define coefficients R1 and R2
-    r_1 = ctx.width * np.cos(np.radians(ctx.dip))
-    r_2 = 62.0 * ctx.mag - 350.0
-    fhngrx = np.zeros(len(r_x))
+    fhngrx = np.zeros(len(p.near))
     # Case when 0 <= Rx <= R1
-    idx = np.logical_and(r_x >= 0., r_x < r_1)
-    fhngrx[idx] = _get_f1rx(C, r_x[idx], r_1[idx])
+    fhngrx[p.near] = C["h1"] + C["h2"] * p.rxr1 + C["h3"] * p.rxr1_2
     # Case when Rx > R1
-    idx = r_x >= r_1
-    f2rx = _get_f2rx(C, r_x[idx], r_1[idx], r_2[idx])
-    f2rx[f2rx < 0.0] = 0.0
-    fhngrx[idx] = f2rx
+    fhngrx[p.far] = np.maximum(
+        CONSTS["h4"] + C["h5"] * p.drx + C["h6"] * p.drx_2, 0.)
     return fhngrx
 
 
@@ -239,29 +211,21 @@ def _get_hanging_wall_coeffs_ztor(ztor):
     return res
 
 
-def _get_hanging_wall_term(C, ctx):
+def _get_hanging_wall_term(C, ctx, p):
     """
     Returns the hanging wall scaling term defined in equations 7 to 16
     """
     if (ctx.dip == 90.).all():  # zero for vertical faults, see equation 16
         return np.zeros(len(ctx.rx))
-    return (C["c10"] *
-            _get_hanging_wall_coeffs_rx(C, ctx) *
-            _get_hanging_wall_coeffs_rrup(ctx) *
-            _get_hanging_wall_coeffs_mag(C, ctx.mag) *
-            _get_hanging_wall_coeffs_ztor(ctx.ztor) *
-            _get_hanging_wall_coeffs_dip(ctx.dip))
+    return (C["c10"] * _get_hanging_wall_coeffs_rx(C, p) *
+            _get_hanging_wall_coeffs_mag(C, ctx.mag) * p.fhng)
 
 
-def _get_hypocentral_depth_term(C, ctx):
+def _get_hypocentral_depth_term(C, p):
     """
     Returns the hypocentral depth scaling term defined in equations 21 - 23
     """
-    fhyp_h = np.clip(ctx.hypo_depth - 7.0, 0., 13.)
-    fhyp_m = C["c17"] + (C["c18"] - C["c17"]) * (ctx.mag - 5.5)
-    fhyp_m[ctx.mag <= 5.5] = C["c17"]
-    fhyp_m[ctx.mag > 6.5] = C["c18"]
-    return fhyp_h * fhyp_m
+    return p.fhyp_h * (C["c17"] + (C["c18"] - C["c17"]) * p.fhyp_m)
 
 
 def _get_magnitude_term(C, mag):
@@ -331,18 +295,40 @@ def _get_shallow_site_response_term(SJ, C, vs30, pga_rock):
         return f_site_g
 
 
-def _get_style_of_faulting_term(C, ctx):
+def _get_style_of_faulting_term(C, p):
     """
     Returns the style-of-faulting scaling term defined in equations 4 to 6
     """
-    frv = np.where((ctx.rake > 30.) & (ctx.rake < 150.), 1., 0.)
-    fnm = np.where((ctx.rake > -150.) & (ctx.rake < -30.), 1., 0.)
-    fflt_f = C["c8"] * frv + C["c9"] * fnm
+    return C["c8"] * p.frv + C["c9"] * p.fnm
 
-    # Magnitude-dependent scaling
-    fflt_m = np.where(ctx.mag <= 4.5, 0.,
-                      np.where(ctx.mag > 5.5, 1., ctx.mag - 4.5))
-    return fflt_f * fflt_m
+
+def get_params(ctx):
+    """
+    Returns the parameters of the ruptures and of the distances which do not
+    depend on the IMT, so that they are computed only once
+    """
+    p = types.SimpleNamespace()
+    # style of faulting, including the magnitude-dependent scaling
+    fflt_m = np.clip(ctx.mag - 4.5, 0., 1.)
+    p.frv = ((ctx.rake > 30.) & (ctx.rake < 150.)) * fflt_m
+    p.fnm = ((ctx.rake > -150.) & (ctx.rake < -30.)) * fflt_m
+    # hanging wall, with the coefficients R1 and R2
+    r_1 = ctx.width * np.cos(np.radians(ctx.dip))
+    r_2 = 62.0 * ctx.mag - 350.0
+    p.near = (ctx.rx >= 0.) & (ctx.rx < r_1)
+    p.far = ctx.rx >= r_1
+    p.rxr1 = ctx.rx[p.near] / r_1[p.near]
+    p.rxr1_2 = p.rxr1 ** 2
+    p.drx = (ctx.rx[p.far] - r_1[p.far]) / (r_2[p.far] - r_1[p.far])
+    p.drx_2 = p.drx ** 2
+    p.fhng = (_get_hanging_wall_coeffs_rrup(ctx) *
+              _get_hanging_wall_coeffs_ztor(ctx.ztor) *
+              _get_hanging_wall_coeffs_dip(ctx.dip))
+    # hypocentral depth and dip
+    p.fhyp_h = np.clip(ctx.hypo_depth - 7.0, 0., 13.)
+    p.fhyp_m = np.clip(ctx.mag - 5.5, 0., 1.)
+    p.fdip = _get_fault_dip_factor(ctx)
+    return p
 
 
 def _get_taulny(C, mag):
@@ -356,7 +342,7 @@ def _get_taulny(C, mag):
     return res
 
 
-def get_mean_values(SJ, C, ctx, imt, usgs_bs=False, cy=False, a1100=None):
+def get_mean_values(SJ, C, ctx, p, imt, usgs_bs=False, cy=False, a1100=None):
     """
     Returns the mean values for a specific IMT
     """
@@ -368,12 +354,12 @@ def get_mean_values(SJ, C, ctx, imt, usgs_bs=False, cy=False, a1100=None):
         temp_vs30 = 1100.0 * np.ones(len(ctx))
     return (_get_magnitude_term(C, ctx.mag) +
             _get_geometric_attenuation_term(C, ctx.mag, ctx.rrup) +
-            _get_style_of_faulting_term(C, ctx) +
-            _get_hanging_wall_term(C, ctx) +
+            _get_style_of_faulting_term(C, p) +
+            _get_hanging_wall_term(C, ctx, p) +
             _get_shallow_site_response_term(SJ, C, temp_vs30, a1100) +
             _get_basin_term(C, ctx, None, imt, SJ, a1100, usgs_bs, cy) +
-            _get_hypocentral_depth_term(C, ctx) +
-            _get_fault_dip_term(C, ctx) +
+            _get_hypocentral_depth_term(C, p) +
+            C["c19"] * p.fdip +
             _get_anelastic_attenuation_term(C, ctx.rrup))
 
 
@@ -538,9 +524,10 @@ class CampbellBozorgnia2014(GMPE):
             _update_ctx(self, ctx)
 
         C_PGA = self.COEFFS[PGA()]
+        p = get_params(ctx)
 
         # Get mean and standard deviation of PGA on rock (Vs30 1100 m/s^2)
-        pga1100 = np.exp(get_mean_values(self.SJ, C_PGA, ctx, PGA(),
+        pga1100 = np.exp(get_mean_values(self.SJ, C_PGA, ctx, p, PGA(),
                                          self.usgs_basin_scaling,
                                          self.cybershake_basin_adj))
 
@@ -555,7 +542,7 @@ class CampbellBozorgnia2014(GMPE):
         for m, imt in enumerate(imts):
             C = self.COEFFS[imt]
             # Get mean and standard deviations for IMT
-            mean[m] = get_mean_values(self.SJ, C, ctx, imt,
+            mean[m] = get_mean_values(self.SJ, C, ctx, p, imt,
                                       self.usgs_basin_scaling,
                                       self.cybershake_basin_adj,
                                       pga1100)
@@ -565,7 +552,7 @@ class CampbellBozorgnia2014(GMPE):
                 # If Sa (T) < PGA for T < 0.25 then set mean Sa(T) to mean PGA
                 if pga is None:
                     # NB: it is the same for all the periods under 0.25 s
-                    pga = get_mean_values(self.SJ, C_PGA, ctx, imt,
+                    pga = get_mean_values(self.SJ, C_PGA, ctx, p, imt,
                                           self.usgs_basin_scaling,
                                           self.cybershake_basin_adj,
                                           pga1100)
