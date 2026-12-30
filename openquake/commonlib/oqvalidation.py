@@ -603,9 +603,6 @@ max:
   Example: *max = true*.
   Default: False
 
-max_data_transfer:
-  INTERNAL. Restrict the maximum data transfer in disaggregation calculations.
-
 max_nodes_network:
    Restrict the maximum number of nodes in a network
    Example: *max_nodes_network = 100*
@@ -995,9 +992,6 @@ source_nodes:
 specific_assets:
   INTERNAL
 
-split_by_gsim:
-  INTERNAL
-
 split_sources:
   INTERNAL
 
@@ -1329,7 +1323,6 @@ class OqParam(valid.ParamSet):
     asset_hazard_distance = valid.Param(valid.floatdict, {'default': 15})  # km
     make_impact_reports = valid.Param(valid.boolean, False)
     max = valid.Param(valid.boolean, False)
-    max_data_transfer = valid.Param(valid.positivefloat, 2E11)
     max_nodes_network = valid.Param(valid.positiveint, 1000)
     max_potential_paths = valid.Param(valid.positiveint, 15_000)
     max_sites_disagg = valid.Param(valid.positiveint, 10)
@@ -1416,7 +1409,6 @@ class OqParam(valid.ParamSet):
     specific_assets = valid.Param(valid.namelist, [])
     split_sources = valid.Param(valid.boolean, True)
     split_time = valid.Param(valid.positiveint, 60)
-    split_by_gsim = valid.Param(valid.positiveint, 0)
     strict = valid.Param(valid.boolean, True)
     tectonic_region_type = valid.Param(valid.utf8, '*')
     time_event = valid.Param(
