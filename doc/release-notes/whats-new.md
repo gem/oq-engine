@@ -135,6 +135,9 @@ Importing ground-motion fields from several HDF5 files now keeps the event
 IDs distinct. Previously, different earthquakes could get the same ID when
 the files contained only some of the events.
 
+Moreover, the site IDs are now remapped correctly and the ground motion is no
+longer lost at the sites missing from the previous files.
+
 Exports and inspection commands now correctly handle each model's
 realizations and logic-tree views.
 
@@ -160,8 +163,17 @@ rather than m/s. Thanks to [Ozan Bilal](https://github.com/ozanbilal)
 and [Kyle Smith](https://github.com/kslytherin) for reporting it.
 
 CampbellBozorgnia models now apply the epistemic adjustment
-correctly. Thanks to [Mohsen Kohrangi](https://github.com/Mohsen-Kohrangi) 
-for the report.
+correctly. Thanks to [Claudio Schill](https://github.com/claudio525)
+for the report. The same contributor fixed the adjustment `sigma_mu_epsilon` for
+magnitudes below 5 in the models `AbrahamsonEtAl2014`, `BooreEtAl2014`,
+`CampbellBozorgnia2014`, `ChiouYoungs2014` and `Bradley2013`, which were using
+the value for magnitudes above 7. For small magnitudes the change can exceed
+30%.
+
+The basin term of `CampbellBozorgnia2014` was wrong with
+`usgs_basin_scaling`, in some cases by more than a factor of 2. Thanks to
+[Mohsen Kohrangi](https://github.com/Mohsen-Kohrangi) for the report and the
+correction.
 
 The `GridAdjustedGMPE` ground motion model now supports epsilon
 scaling, allowing users to specify the epsilon used by the
@@ -198,6 +210,10 @@ tabulated by Beyer & Bommer (2006) and Boore & Kishida (2017). The old
 `horiz_comp_to_geom_mean` boolean is still accepted as an alias for
 `horiz_comp_to = geometric_mean`, but it should be considered deprecated.
 
+The conversion to the geometric mean has changed for the models predicting
+GMRotI50, such as `PezeshkEtAl2011NEHRPBC`, since the engine was using the ratio
+of a different component. The change is small (-1.9% in our test).
+
 Planar rupture contexts now supply the closest-point coordinates
 requested by ground-motion models, including the combined `clon_clat`
 parameter used by the nonergodic Zhao et al. (2016) slab model.
@@ -216,8 +232,15 @@ more robust. The regression cases showed minor changes in Türkiye.
 The GC2 distances have been corrected for bent fault traces that have to be
 reversed: the lengths of the segments were not reversed with the vertices.
 
+The Joyner-Boore distances from ruptures with a 2D mesh can change by a few
+meters for sites within 40 km, due to the new and faster algorithm.
+
 Simple fault rupture floating now preserves the intended weights of the
 hypocentral depth distribution.
+
+Area, point and multi-point sources now discard the hypocentral depths outside
+the seismogenic layer and renormalise the remaining weights. This changes the
+hazard of the models containing such depths.
 
 The signature of the `MultiPointSource` class has been changed to be
 consistent with all the other parametric sources. If your code
@@ -240,13 +263,17 @@ results change as follows.
 Mean values:
 
 - `ParkerEtAl2020`: the basin term mixed metres and kilometres for `z2pt5`.
-  In the 2023 US model the long-period motion was underestimated in deep
-  basins, such as the Seattle basin. Moreover, `sigma_mu_epsilon` no longer
-  changes PGV, for which the adjustment is not defined
+  The change affects the variants for Cascadia and Japan, including the ones
+  in the 2022 New Zealand model. In the 2023 US model the long-period motion
+  was underestimated in deep basins, such as the Seattle basin. Moreover,
+  `sigma_mu_epsilon` no longer changes PGV, for which the adjustment is not
+  defined
 - `YenierAtkinson2015BSSA` and `YenierAtkinson2015ACME2019`: the nonlinear
   site term used a PGA on rock computed with the wrong coefficients
 - `AtkinsonBoore2006Modified2011`: same issue, with small differences (up to
   about 10%) for Vs30 below 760 m/s
+- `EMME24BB_*`: the site term was applied before the scaling factors of the
+  backbone model instead of after. The change can reach 50%
 - `EasternCan15Low`, `EasternCan15Mid` and `EasternCan15Upp`: the depth used
   for the small magnitudes was also applied to the large ones
 - `ChaoEtAl2020SSlab`: the finite-fault term ignored the magnitude scaling
@@ -266,6 +293,8 @@ Mean values:
 - `MegawatiEtAl2003`, `DowrickRhoades2005`, `Zhang_Zhao2005Crust` and
   `SgobbaEtAl2020`: the value of one site or rupture could be used for all
   the others computed together
+- `YuEtAl2013Ms` and its variants: ruptures of different magnitudes computed
+  together all used the magnitude of the last one
 - `TromansEtAl2019`: with several IMTs, the adjustments of each IMT were
   applied to all of them
 - `AbrahamsonSilva1997`: PGA depended on the order of the IMTs. Engine
@@ -304,6 +333,18 @@ IMT-specific weight, fixing a long standing regression in Canada's national haza
 model. Thanks to Mathieu Primeau for reporting the issue.
 Moreover, IMT-dependent logic-tree weights are now used correctly when computing
 hazard-curve statistics.
+
+The logic-tree uncertainties on the magnitude and the b-value were ignored
+for multi-point sources with more than 1000 points. For instance, some hazard
+curves for West Africa change by 2.5%.
+
+The `applyToSources` option was ignored for different sources sharing the
+same ID in different source models. The change is below 1% on the quantiles
+for the Arabian Peninsula.
+
+The `mean_rates_by_src` output now uses the weights of each IMT, when they
+are IMT-dependent, and the mean rate distribution no longer uses the
+weights of the wrong ground-motion model.
 
 Mean curves computed with `use_rates` are now correct when a probability of
 exceedance rounds to 1.0, which happens for integrated rates above about 37,
@@ -392,6 +433,17 @@ The conditioned GMF calculator now supports memory-efficient circulant
 embedding on large regular grids, local Kriging for off-grid stations,
 and scalable station-conditioned correlated GMF calculations.
 
+**The results of conditioned GMF calculations with several IMTs change**, in
+some cases a lot: the mean and the standard deviations of the first IMT were
+used for all the others. Moreover, the
+uncertainties of the stations are now assigned correctly, and the PGV
+observations are taken into account if the models support PGV.
+Thanks to Jia-Sheng Hung for reporting the first issue.
+
+The correlations of PGA in the Baker and Jayaram (2008) model are now computed
+at a period of 0.01 seconds instead of 0. The conditional spectra change by
+less than 1%.
+
 The `correlation_strategy` parameter selects either
 `cholesky_decomposition` or `circulant_embedding`. In impact mode, it is
 set automatically to `circulant_embedding`.
@@ -441,6 +493,11 @@ with `make_impact_reports = true`. The report includes the input `notes`
 and the selected time of day, specified with the `report_time_event`
 parameter. The impact form defaults to a `region_grid_spacing` of 1 km.
 
+The results of impact calculations change with respect to the previous version:
+the ground-motion fields are now spatially correlated, and the default
+maximum distance and truncation level depend on the magnitude, going from
+50 km and 0 for magnitudes up to 5.5 to 300 km and 3 above 7.5.
+
 # Risk: new optimizations and fixes
 
 Scenario damage calculations can use JMA intensity in fragility functions
@@ -450,6 +507,10 @@ when importing ground-motion fields. Contributed by
 One change doubled the speed of Global Risk Model calculations:
 vectorizing random-number generation for unique events (the `rng.beta` function).
 This operation had been the main performance bottleneck.
+
+Event-based risk calculations now split the assets by region and not by
+taxonomy. As a consequence, the random numbers are slightly different and so
+are the losses, while remaining statistically consistent.
 
 Scenario aggregate risk quantiles are now correctly computed from the
 total portfolio losses per event.
