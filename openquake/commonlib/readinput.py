@@ -37,7 +37,6 @@ import tempfile
 import functools
 import traceback
 import configparser
-import collections
 import itertools
 
 import numpy
@@ -59,7 +58,7 @@ from openquake.hazardlib.shakemap.maps import get_sitecol_shakemap
 from openquake.hazardlib.calc.filters import getdefault, RuptureFilter
 from openquake.hazardlib.calc.gmf import CorrelationButNoInterIntraStdDevs
 from openquake.hazardlib import (
-    source, geo, site, imt, valid, sourceconverter, source_reader, nrml,
+    source, geo, site, valid, sourceconverter, source_reader, nrml,
     pmf, logictree, gsim_lt, pfd_lt, get_smlt, amp_lt)
 from openquake.hazardlib.site_amplification import (
     AmplificationFunction, Amplifier)
@@ -79,12 +78,7 @@ from openquake.commonlib.db.dispatch import dbcmd
 from openquake.qa_tests_data import mosaic
 
 F32 = numpy.float32
-F64 = numpy.float64
-U8 = numpy.uint8
-U16 = numpy.uint16
 U32 = numpy.uint32
-U64 = numpy.uint64
-Site = collections.namedtuple('Site', 'sid lon lat')
 
 
 # True if word occurs in path not surrounded by letters or digits; NB: \b
@@ -132,12 +126,6 @@ def oqdict(params={}, **kw):
     if not params.get('mosaic_model', ''):
         params['mosaic_model'] = get_country_or_model(inputs['job_ini'])
     return params
-
-
-class DuplicatedPoint(Exception):
-    """
-    Raised when reading a CSV file with duplicated (lon, lat) pairs
-    """
 
 
 def get_close_mosaic_models(lon, lat, buffer_radius):
@@ -628,19 +616,6 @@ def get_oqparam(job_ini, pkg=None, kw={}, validate=True, allowed_dir=None):
     return oqparam
 
 
-def get_csv_header(fname, sep=','):
-    """
-    :param fname: a CSV file
-    :param sep: the separator (default comma)
-    :returns: the first non-commented line of fname and the file object
-    """
-    f = open(fname, encoding='utf-8-sig')
-    first = next(f).strip().split(sep)
-    while first[0].startswith('#'):
-        first = next(f).strip().split(sep)
-    return first, f
-
-
 def get_mesh_exp(oqparam, h5=None):
     """
     Extract the mesh of points from the sites, the sites file, the region,
@@ -910,13 +885,6 @@ def debug_site(oqparam, haz_sitecol):
         sids = numpy.union1d(sids, sdata.site_id.to_numpy())
     oqparam.concurrent_tasks = 0
     return haz_sitecol.select_sids(sids)
-
-
-def _vs30(dic):
-    # dic is a dictionary key -> pathnames
-    if 'site_model' in dic:
-        files = hdf5.sniff(dic['site_model'])
-        return any('vs30' in csv.fields for csv in files)
 
 
 def get_site_collection(oqparam, h5=None):
@@ -1352,29 +1320,6 @@ def get_composite_source_model(oqparam, dstore=None):
     return csm
 
 
-def get_imts(oqparam):
-    """
-    Return a sorted list of IMTs as hazardlib objects
-    """
-    return list(map(imt.from_string, sorted(oqparam.imtls)))
-
-
-def _cons_coeffs(df, perils, loss_dt, limit_states):
-    # returns composite array peril -> loss_type -> coeffs
-    dtlist = [(peril, loss_dt) for peril in perils]
-    coeffs = numpy.zeros(len(limit_states), dtlist)
-    for loss_type in loss_dt.names:
-        for peril in perils:
-            the_df = df[(df.peril == peril) & (df.loss_type == loss_type)]
-            if len(the_df) == 1:
-                coeffs[peril][loss_type] = the_df[limit_states].to_numpy()[0]
-            elif len(the_df) > 1:
-                raise ValueError(
-                    f'Multiple consequences for {loss_type=}, {peril=}\n%s' %
-                    the_df)
-    return coeffs
-
-
 def get_crmodel(oqparam):
     """
     Return a :class:`openquake.risklib.riskinput.CompositeRiskModel` instance
@@ -1386,14 +1331,7 @@ def get_crmodel(oqparam):
         hypo = get_rupture(oqparam).hypocenter
         country = get_closest_country(hypo.x, hypo.y, 5)
         with hdf5.File(oqparam.inputs['exposure'][0], 'r') as exp:
-            try:
-                crm = riskmodels.CompositeRiskModel.read(
-                    exp, oqparam, country)
-            except KeyError:
-                raise
-                pass  # missing crm in exposure.hdf5 in mosaic/case_01
-            else:
-                return crm
+            return riskmodels.CompositeRiskModel.read(exp, oqparam, country)
 
     risklist = get_risk_functions(oqparam)
     limit_states = risklist.limit_states
