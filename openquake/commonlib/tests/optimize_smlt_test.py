@@ -143,6 +143,7 @@ class BetterSmltTestCase(unittest.TestCase):
     def test_case_7(self):
         with tempfile.TemporaryDirectory() as tmp:
             dname = shutil.copytree(CASE7, os.path.join(tmp, 'case_7'))
+            before = set(os.listdir(dname))
             # an existing job.zip is overwritten
             with open(os.path.join(dname, 'job.zip'), 'w') as f:
                 f.write('old')
@@ -160,8 +161,7 @@ class BetterSmltTestCase(unittest.TestCase):
             # NRML 0.4 is flattened too: the MFD branches share one file.
             self.assertNotIn('source_model2.xml', names)
             # nothing else is written in the folder of the job
-            self.assertEqual(sorted(os.listdir(dname)),
-                             sorted(set(os.listdir(CASE7)) | {'job.zip'}))
+            self.assertEqual(set(os.listdir(dname)), before | {'job.zip'})
 
 
 def test_existing_nested_uncertainty(tmp_path):
