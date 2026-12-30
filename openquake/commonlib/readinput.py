@@ -31,13 +31,11 @@ import base64
 import hashlib
 import shutil
 import zipfile
-import pathlib
 import logging
 import tempfile
 import functools
 import traceback
 import configparser
-import collections
 import itertools
 
 import numpy
@@ -59,7 +57,7 @@ from openquake.hazardlib.shakemap.maps import get_sitecol_shakemap
 from openquake.hazardlib.calc.filters import getdefault, RuptureFilter
 from openquake.hazardlib.calc.gmf import CorrelationButNoInterIntraStdDevs
 from openquake.hazardlib import (
-    source, geo, site, imt, valid, sourceconverter, source_reader, nrml,
+    source, geo, site, valid, sourceconverter, source_reader, nrml,
     pmf, logictree, gsim_lt, pfd_lt, get_smlt, amp_lt)
 from openquake.hazardlib.site_amplification import (
     AmplificationFunction, Amplifier)
@@ -79,12 +77,7 @@ from openquake.commonlib.db.dispatch import dbcmd
 from openquake.qa_tests_data import mosaic
 
 F32 = numpy.float32
-F64 = numpy.float64
-U8 = numpy.uint8
-U16 = numpy.uint16
 U32 = numpy.uint32
-U64 = numpy.uint64
-Site = collections.namedtuple('Site', 'sid lon lat')
 
 
 # True if word occurs in path not surrounded by letters or digits; NB: \b
@@ -132,12 +125,6 @@ def oqdict(params={}, **kw):
     if not params.get('mosaic_model', ''):
         params['mosaic_model'] = get_country_or_model(inputs['job_ini'])
     return params
-
-
-class DuplicatedPoint(Exception):
-    """
-    Raised when reading a CSV file with duplicated (lon, lat) pairs
-    """
 
 
 def get_close_mosaic_models(lon, lat, buffer_radius):
@@ -202,25 +189,6 @@ def get_closest_country(lon, lat, buffer_radius):
     return close_countries[0]
 
 
-# used in extract_fom_zip
-def collect_files(dirpath, cond=lambda fullname: True):
-    """
-    Recursively collect the files contained inside dirpath.
-
-    :param dirpath: path to a readable directory
-    :param cond: condition on the path to collect the file
-    """
-    files = set()
-    for fname in os.listdir(dirpath):
-        fullname = os.path.join(dirpath, fname)
-        if os.path.isdir(fullname):  # navigate inside
-            files.update(collect_files(fullname))
-        else:  # collect files
-            if cond(fullname):
-                files.add(fullname)
-    return sorted(files)  # job_haz before job_risk
-
-
 def extract_from_zip(path, ext='.ini', targetdir=None):
     """
     Given a zip archive and an extension (by default .ini), unzip the archive
@@ -234,9 +202,9 @@ def extract_from_zip(path, ext='.ini', targetdir=None):
         dir=config.directory.custom_tmp or None)
     with zipfile.ZipFile(path) as archive:
         archive.extractall(targetdir)
-    return [f for f in collect_files(targetdir)
-            if os.path.basename(f).endswith(ext)
-            and '__MACOSX' not in f]
+    files = [os.path.join(cwd, f) for cwd, _dirs, fnames in os.walk(targetdir)
+             for f in fnames if f.endswith(ext)]
+    return sorted(f for f in files if '__MACOSX' not in f)  # haz before risk
 
 
 def unzip_rename(zpath, name):
@@ -408,12 +376,7 @@ def update(params, items, base_path, allowed_dir=None):
                             'syntax')
             fname = os.path.normpath(os.path.join(base_path, value))
             check_inside(fname, allowed_dir)
-            try:
-                reqv = params['inputs']['reqv']
-            except KeyError:
-                params['inputs']['reqv'] = {key: fname}
-            else:
-                reqv.update({key: fname})
+            params['inputs'].setdefault('reqv', {})[key] = fname
         else:
             params[key] = value
 
@@ -458,16 +421,13 @@ def get_params(job_ini, kw={}, allowed_dir=None):
     :returns:
         A dictionary of parameters
     """
-    if isinstance(job_ini, pathlib.Path):
-        job_ini = str(job_ini)
+    job_ini = str(job_ini)  # it can be a Path
     if job_ini.startswith(('http://', 'https://')):
         resp = requests.get(job_ini)
         job_ini = gettemp(suffix='.zip')
         with open(job_ini, 'wb') as f:
             f.write(resp.content)
-    # directory containing the config files we're parsing
     job_ini = os.path.abspath(job_ini)
-    base_path = os.path.dirname(job_ini)
     input_zip = None
     if job_ini.endswith('.zip'):
         input_zip = job_ini
@@ -479,6 +439,7 @@ def get_params(job_ini, kw={}, allowed_dir=None):
     if not os.path.exists(job_ini):
         raise IOError('File not found: %s' % job_ini)
 
+    # directory containing the config files we're parsing
     base_path = os.path.dirname(job_ini)
     cp = configparser.ConfigParser(interpolation=None)
     cp.read([job_ini], encoding='utf-8-sig')  # skip BOM on Windows
@@ -491,7 +452,7 @@ def get_params(job_ini, kw={}, allowed_dir=None):
         print(f'Error in {job_ini}', file=sys.stderr)
         raise
     if input_zip:
-        params['inputs']['input_zip'] = os.path.abspath(input_zip)
+        params['inputs']['input_zip'] = input_zip
     return params
 
 
@@ -626,19 +587,6 @@ def get_oqparam(job_ini, pkg=None, kw={}, validate=True, allowed_dir=None):
     if validate:  # always true except from oqzip
         oqparam.validate()
     return oqparam
-
-
-def get_csv_header(fname, sep=','):
-    """
-    :param fname: a CSV file
-    :param sep: the separator (default comma)
-    :returns: the first non-commented line of fname and the file object
-    """
-    f = open(fname, encoding='utf-8-sig')
-    first = next(f).strip().split(sep)
-    while first[0].startswith('#'):
-        first = next(f).strip().split(sep)
-    return first, f
 
 
 def get_mesh_exp(oqparam, h5=None):
@@ -803,6 +751,10 @@ def check_site_param(oqparam, name):
     return value
 
 
+# values used when the parameters are missing in the site_model.xml file
+SITE_DEFAULTS = {'vs30measured': False, 'backarc': False, 'ampcode': b''}
+
+
 def get_site_model(oqparam, h5=None):
     """
     :param oqparam:
@@ -834,18 +786,11 @@ def get_site_model(oqparam, h5=None):
         nodes = nrml.read(fname).siteModel
         params = [valid.site_param(node.attrib) for node in nodes]
         missing = set(oqparam.req_site_params) - set(params[0])
-        if 'vs30measured' in missing:  # use a default of False
-            missing -= {'vs30measured'}
-            for param in params:
-                param['vs30measured'] = False
-        if 'backarc' in missing:  # use a default of False
-            missing -= {'backarc'}
-            for param in params:
-                param['backarc'] = False
-        if 'ampcode' in missing:  # use a default of b''
-            missing -= {'ampcode'}
-            for param in params:
-                param['ampcode'] = b''
+        for name, default in SITE_DEFAULTS.items():
+            if name in missing:
+                missing.remove(name)
+                for param in params:
+                    param[name] = default
         if missing:
             raise InvalidFile('%s: missing parameter %s' %
                               (oqparam.inputs['site_model'],
@@ -865,17 +810,12 @@ def get_site_model(oqparam, h5=None):
         arrays.append(sm)
 
     # all source model input files must have the same fields
-    for this_sm_fname in sm_fieldsets:
-        for other_sm_fname in sm_fieldsets:
-            if other_sm_fname == this_sm_fname:
-                continue
-            this_fieldset = sm_fieldsets[this_sm_fname]
-            other_fieldset = sm_fieldsets[other_sm_fname]
-            fieldsets_diff = this_fieldset - other_fieldset
-            if fieldsets_diff:
-                raise InvalidFile(
-                    f'Fields {fieldsets_diff} present in'
-                    f' {this_sm_fname} were not found in {other_sm_fname}')
+    for fname1, fname2 in itertools.permutations(sm_fieldsets, 2):
+        diff = sm_fieldsets[fname1] - sm_fieldsets[fname2]
+        if diff:
+            raise InvalidFile(
+                f'Fields {diff} present in {fname1}'
+                f' were not found in {fname2}')
 
     sm = numpy.concatenate(arrays, dtype=arrays[0].dtype)
     if oqparam.site_labels:
@@ -912,13 +852,6 @@ def debug_site(oqparam, haz_sitecol):
     return haz_sitecol.select_sids(sids)
 
 
-def _vs30(dic):
-    # dic is a dictionary key -> pathnames
-    if 'site_model' in dic:
-        files = hdf5.sniff(dic['site_model'])
-        return any('vs30' in csv.fields for csv in files)
-
-
 def get_site_collection(oqparam, h5=None):
     """
     Returns a SiteCollection instance by looking at the points and the
@@ -930,46 +863,44 @@ def get_site_collection(oqparam, h5=None):
     if h5 and 'sitecol' in h5:
         return h5['sitecol']
     mesh, exp = get_mesh_exp(oqparam, h5)
-    if mesh is None and oqparam.ground_motion_fields:
-        if (oqparam.hazard_calculation_id is None and
+    if mesh is None:
+        # a None sitecol is okay in preclassical or when computing the
+        # ruptures only
+        if (oqparam.ground_motion_fields and
+                oqparam.hazard_calculation_id is None and
                 oqparam.calculation_mode != 'preclassical'):
             raise InvalidFile(
                 'You are missing sites.csv or site_model.csv in %s'
                 % oqparam.inputs['job_ini'])
-        # a None sitecol is okay in preclassical
         return None
-    elif mesh is None:
-        # a None sitecol is okay when computing the ruptures only
-        return None
-    else:  # use the default site params
-        if ('gmfs' in oqparam.inputs or 'hazard_curves' in oqparam.inputs
-                or 'shakemap' in oqparam.inputs):
-            req_site_params = set()   # no parameters are required
-        else:
-            req_site_params = oqparam.req_site_params
-        if oqparam.impact:
-            # the grid is not the site model: the parameters are associated
-            # to the sites in base.py
-            sm = None
-        elif h5 and 'site_model' in h5:
-            sm = h5['site_model'][:]
-        elif (not h5 and 'site_model' in oqparam.inputs and
-              'exposure' not in oqparam.inputs):
-            # tested in test_with_site_model
-            sm = get_site_model(oqparam, h5)
-            if len(sm) > len(mesh):  # the association will happen in base.py
-                sm = oqparam
-        elif 'site_model' not in oqparam.inputs:
-            # check the required site parameters are not NaN
+
+    if ('gmfs' in oqparam.inputs or 'hazard_curves' in oqparam.inputs
+            or 'shakemap' in oqparam.inputs):
+        req_site_params = set()   # no parameters are required
+    else:
+        req_site_params = oqparam.req_site_params
+    if oqparam.impact:
+        # the grid is not the site model: the parameters are associated
+        # to the sites in base.py
+        sm = None
+    elif h5 and 'site_model' in h5:
+        sm = h5['site_model'][:]
+    elif (not h5 and 'site_model' in oqparam.inputs and
+          'exposure' not in oqparam.inputs):
+        # tested in test_with_site_model
+        sm = get_site_model(oqparam, h5)
+        if len(sm) > len(mesh):  # the association will happen in base.py
             sm = oqparam
+    else:  # use the default site params
+        sm = oqparam
+        if 'site_model' not in oqparam.inputs:
+            # check the required site parameters are not NaN
             for req_site_param in req_site_params:
                 if req_site_param in site.param:
                     check_site_param(oqparam, req_site_param)
-        else:
-            sm = oqparam
-        sitecol = site.SiteCollection.from_points(
-            mesh.lons, mesh.lats, mesh.depths, sm, req_site_params)
-        return _get_sitecol(sitecol, exp, oqparam, h5)
+    sitecol = site.SiteCollection.from_points(
+        mesh.lons, mesh.lats, mesh.depths, sm, req_site_params)
+    return _get_sitecol(sitecol, exp, oqparam, h5)
 
 
 def _get_sitecol(sitecol, exp, oqparam, h5):
@@ -1018,7 +949,7 @@ def _get_sitecol(sitecol, exp, oqparam, h5):
     return sitecol
 
 
-# rebuild the GSIMs with a VS30_RANGE (i.e. Allen 2022) with
+# remove the vs30 range constraint on Allen 2022, by rebuilding the GSIMs with
 # vs30_strict=False; setting the attribute on the instance is not enough,
 # since it is lost when the logic tree is stored (via the TOML repr) and
 # read back, for instance by the risk calculations using a SES file
@@ -1063,9 +994,6 @@ def get_gsim_lt(oqparam, trts=()):
     spatial_model = oqparam.get_within_event_correlation_model()
     for trt, gsims in gsim_lt.values.items():
         for gsim in gsims:
-            if not oqparam.strict and hasattr(gsim, 'VS30_RANGE'):
-                # remove the vs30 range constraint on Allen 2022
-                gsim.vs30_strict = False
             # NB: gsim.DEFINED_FOR_TECTONIC_REGION_TYPE can be != trt,
             # but it is not an error, it is actually the most common case!
             if spatial_model and (gsim.DEFINED_FOR_STANDARD_DEVIATION_TYPES ==
@@ -1293,13 +1221,8 @@ def check_min_mag(sources, minimum_magnitude):
     Raise an error if all sources are below the minimum_magnitude
     """
     assert sources
-    ok = 0
-    for src in sources:
-        min_mag = getdefault(minimum_magnitude, src.tectonic_region_type)
-        maxmag = src.get_min_max_mag()[1]
-        if min_mag <= maxmag:
-            ok += 1
-    if not ok:
+    if not any(getdefault(minimum_magnitude, src.tectonic_region_type) <=
+               src.get_min_max_mag()[1] for src in sources):
         raise RuntimeError('All sources were discarded by minimum_magnitude')
 
 
@@ -1352,29 +1275,6 @@ def get_composite_source_model(oqparam, dstore=None):
     return csm
 
 
-def get_imts(oqparam):
-    """
-    Return a sorted list of IMTs as hazardlib objects
-    """
-    return list(map(imt.from_string, sorted(oqparam.imtls)))
-
-
-def _cons_coeffs(df, perils, loss_dt, limit_states):
-    # returns composite array peril -> loss_type -> coeffs
-    dtlist = [(peril, loss_dt) for peril in perils]
-    coeffs = numpy.zeros(len(limit_states), dtlist)
-    for loss_type in loss_dt.names:
-        for peril in perils:
-            the_df = df[(df.peril == peril) & (df.loss_type == loss_type)]
-            if len(the_df) == 1:
-                coeffs[peril][loss_type] = the_df[limit_states].to_numpy()[0]
-            elif len(the_df) > 1:
-                raise ValueError(
-                    f'Multiple consequences for {loss_type=}, {peril=}\n%s' %
-                    the_df)
-    return coeffs
-
-
 def get_crmodel(oqparam):
     """
     Return a :class:`openquake.risklib.riskinput.CompositeRiskModel` instance
@@ -1386,14 +1286,7 @@ def get_crmodel(oqparam):
         hypo = get_rupture(oqparam).hypocenter
         country = get_closest_country(hypo.x, hypo.y, 5)
         with hdf5.File(oqparam.inputs['exposure'][0], 'r') as exp:
-            try:
-                crm = riskmodels.CompositeRiskModel.read(
-                    exp, oqparam, country)
-            except KeyError:
-                raise
-                pass  # missing crm in exposure.hdf5 in mosaic/case_01
-            else:
-                return crm
+            return riskmodels.CompositeRiskModel.read(exp, oqparam, country)
 
     risklist = get_risk_functions(oqparam)
     limit_states = risklist.limit_states
@@ -1533,13 +1426,6 @@ def concat_if_different(values):
     return '|'.join(unique_values)
 
 
-def get_interdependencies(oqparam):
-    """
-    Read the interdependencies.csv file used in composite infrastructure risk calculations
-    """
-    return pandas.read_csv(oqparam.inputs['interdependencies'])
-
-
 def read_df(fname, lon, lat, id, duplicates_strategy='error'):
     """
     Read a DataFrame containing lon-lat-id fields.
@@ -1564,11 +1450,10 @@ def read_df(fname, lon, lat, id, duplicates_strategy='error'):
             raise InvalidFile(msg)
         msg += f' (duplicates_strategy: {duplicates_strategy})'
         logging.warning(msg)
-        if duplicates_strategy == 'keep_first':
-            dframe = dframe.drop_duplicates(subset=[lon, lat], keep='first')
-        elif duplicates_strategy == 'keep_last':
-            dframe = dframe.drop_duplicates(subset=[lon, lat], keep='last')
-        elif duplicates_strategy == 'avg':
+        if duplicates_strategy.startswith('keep_'):
+            dframe = dframe.drop_duplicates(
+                subset=[lon, lat], keep=duplicates_strategy[5:])
+        else:  # avg
             string_columns = dframe.select_dtypes(include='object').columns
             numeric_columns = dframe.select_dtypes(include='number').columns
             # group by lon-lat, averaging columns and concatenating by "|"
@@ -1612,16 +1497,13 @@ def get_station_data(oqparam, sitecol, duplicates_strategy='error'):
                 for lon, lat in zip(lons, lats, strict=True)])
 
     # Identify the columns with IM values
-    # Replace replace() with removesuffix() for pandas ≥ 1.4
-    imt_candidates = df.filter(regex="_VALUE$").columns.str.replace(
-        "_VALUE", "")
-    imts = [valid.intensity_measure_type(imt) for imt in imt_candidates]
-    im_cols = [imt + '_' + stat for imt in imts for stat in ["mean", "std"]]
+    imts = [valid.intensity_measure_type(col.removesuffix('_VALUE'))
+            for col in df.columns if col.endswith('_VALUE')]
+    im_cols = [im + '_' + stat for im in imts for stat in ["mean", "std"]]
     cols = []
     for im in imts:
-        stddev_str = "STDDEV" if im == "MMI" else "LN_SIGMA"
         cols.append(im + '_VALUE')
-        cols.append(im + '_' + stddev_str)
+        cols.append(im + ('_STDDEV' if im == 'MMI' else '_LN_SIGMA'))
     for im_value_col in [im + '_VALUE' for im in imts]:
         if (df[im_value_col] == 0).any():
             file_basename = os.path.basename(oqparam.inputs['station_data'])
@@ -1728,14 +1610,6 @@ def get_sitecol_assetcol(oqparam, haz_sitecol=None, inp_types=(), h5=None):
     return sitecol, assetcol, discarded, exp
 
 
-def levels_from(header):
-    levels = []
-    for field in header:
-        if field.startswith('poe-'):
-            levels.append(float(field[4:]))
-    return levels
-
-
 def impact_tmap(oqparam, taxidx):
     """
     :returns: a taxonomy mapping dframe
@@ -1771,14 +1645,12 @@ def taxonomy_mapping(oqparam, taxidx):
         return impact_tmap(oqparam, taxidx)
     elif 'taxonomy_mapping' not in oqparam.inputs:  # trivial mapping
         nt = len(taxidx)  # number of taxonomies
-        df = pandas.DataFrame(dict(weight=numpy.ones(nt),
-                                   taxi=taxidx.values(),
-                                   risk_id=list(taxidx),
-                                   peril=['*']*nt,
-                                   country=['?']*nt))
-        return df
-    fname = oqparam.inputs['taxonomy_mapping']
-    return _taxonomy_mapping(fname, taxidx)
+        return pandas.DataFrame(dict(weight=numpy.ones(nt),
+                                     taxi=taxidx.values(),
+                                     risk_id=list(taxidx),
+                                     peril=['*']*nt,
+                                     country=['?']*nt))
+    return _taxonomy_mapping(oqparam.inputs['taxonomy_mapping'], taxidx)
 
 
 def _taxonomy_mapping(filename, taxidx):
@@ -1846,7 +1718,9 @@ def get_pmap_from_csv(oqparam, fnames):
         wrapper = read(fname)
         assert_probabilities(wrapper.array, fname)
         dic[wrapper.imt] = wrapper.array
-        imtls[wrapper.imt] = levels_from(wrapper.dtype.names)
+        imtls[wrapper.imt] = [
+            float(name[4:]) for name in wrapper.dtype.names
+            if name.startswith('poe-')]
     oqparam.hazard_imtls = imtls
     oqparam.investigation_time = wrapper.investigation_time
     array = wrapper.array
@@ -2015,12 +1889,8 @@ def get_shapefiles(dirname):
     :param dirname: directory containing the shapefiles
     :returns: list of shapefiles
     """
-    out = []
-    extensions = ('.shp', '.dbf', '.prj', '.shx')
-    for fname in os.listdir(dirname):
-        if fname.endswith(extensions):
-            out.append(os.path.join(dirname, fname))
-    return out
+    return [os.path.join(dirname, fname) for fname in os.listdir(dirname)
+            if fname.endswith(('.shp', '.dbf', '.prj', '.shx'))]
 
 
 def get_reinsurance(oqparam, assetcol=None):
@@ -2029,12 +1899,11 @@ def get_reinsurance(oqparam, assetcol=None):
     """
     if assetcol is None:
         _sitecol, assetcol, _discarded, _exp = get_sitecol_assetcol(oqparam)
-    [(_loss_type, fname)] = oqparam.inputs['reinsurance'].items()
+    [fname] = oqparam.inputs['reinsurance'].values()
     # make sure the first aggregate by is policy
     if oqparam.aggregate_by[0] != ['policy']:
         raise InvalidFile('%s: aggregate_by=%s' %
                           (fname, oqparam.aggregate_by))
-    [(_key, fname)] = oqparam.inputs['reinsurance'].items()
     p, t, f = reinsurance.parse(fname, assetcol.tagcol.policy_idx)
 
     # check ideductible
@@ -2052,7 +1921,6 @@ def get_reinsurance(oqparam, assetcol=None):
 def get_input_files(oqparam):
     """
     :param oqparam: an OqParam instance
-    :param hazard: if True, consider only the hazard files
     :returns: input path names in a specific order
     """
     fnames = set()  # files entering in the checksum
@@ -2071,21 +1939,16 @@ def get_input_files(oqparam):
         if uri['kind'] == 'shapefile' and not uri['fname'].endswith('.zip'):
             fnames.update(get_shapefiles(os.path.dirname(fname)))
 
-    for key in oqparam.inputs:
-        fname = oqparam.inputs[key]
+    for key, fname in oqparam.inputs.items():
         # collect .hdf5 tables for the GSIMs, if any
         if key == 'gsim_logic_tree':
             fnames.update(gsim_lt.collect_files(fname))
-            fnames.add(fname)
-        elif key == 'pfd_logic_tree':
             fnames.add(fname)
         elif key == 'ampl_logic_tree':
             fnames.add(fname)
             tree = _read_amp_lt(oqparam)
             if tree is not None:
                 fnames.update(tree.filenames)
-        elif key == 'source_model':
-            fnames.update(oqparam.inputs['source_model'])
         elif key == 'exposure':  # fname is a list
             fnames.update(fname)
             if any(f.endswith(('.xml', '.nrml')) for f in fnames):
@@ -2097,19 +1960,16 @@ def get_input_files(oqparam):
             csv = ~node.reinsuranceModel.policies
             fnames.add(xml)
             fnames.add(os.path.join(os.path.dirname(xml), csv))
-        elif key == 'geometry':
-            fnames.add(fname)
         elif isinstance(fname, dict):
-            for key, val in fname.items():
+            for val in fname.values():
                 if isinstance(val, list):  # list of files
                     fnames.update(val)
                 else:
                     fnames.add(val)
         elif isinstance(fname, list):
-            for f in fname:
-                if f == oqparam.input_dir:
-                    raise InvalidFile('%s there is an empty path in %s' %
-                                      (oqparam.inputs['job_ini'], key))
+            if oqparam.input_dir in fname:
+                raise InvalidFile('%s there is an empty path in %s' %
+                                  (oqparam.inputs['job_ini'], key))
             fnames.update(fname)
         elif key == 'source_model_logic_tree':
             info = logictree.collect_info(fname)

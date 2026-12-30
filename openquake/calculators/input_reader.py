@@ -47,6 +47,14 @@ ASSOC_DIST = 8  # acceptable distance to associate the site params to the site
 # NB: event_based/case_27 is sensitive to ASSOC_DIST
 
 
+def get_assoc_dist(oq):
+    """
+    :returns: distance in km used to associate the site parameters
+    """
+    return (oq.region_grid_spacing * 1.414 if oq.region_grid_spacing
+            else ASSOC_DIST)
+
+
 def check_time_event(oqparam, occupancy_periods):
     """
     Check the `time_event` parameter in the datastore, by comparing
@@ -338,34 +346,26 @@ class InputReader:
         self.datastore['sitecol'] = self.sitecol
         if len(discarded):
             self.datastore['discarded'] = discarded
-            if 'scenario' in oq.calculation_mode:
-                # this is normal for the case of scenario from rupture
-                if not oq.calculation_mode.startswith('scenario'):
-                    logging.info('%d assets were discarded because too far '
-                                 'from the rupture; use `oq show discarded` '
-                                 'to show them and `oq plot_assets` to plot '
-                                 'them' % len(discarded))
-            elif not oq.discard_assets:  # raise an error
+            # discarding is normal in the scenario from rupture calculations
+            if 'scenario' not in oq.calculation_mode and (
+                    not oq.discard_assets):
                 self.datastore['assetcol'] = self.assetcol
                 raise RuntimeError(
                     '%d assets were discarded; use `oq show discarded` to'
                     ' show them and `oq plot_assets` to plot them' %
                     len(discarded))
-        if 'insurance' in oq.inputs:
-            self.load_insurance_data(oq.inputs['insurance'].items())
-        elif 'reinsurance' in oq.inputs:
-            self.load_insurance_data(oq.inputs['reinsurance'].items())
+        if 'insurance' in oq.inputs or 'reinsurance' in oq.inputs:
+            self.load_insurance_data()
         return exposure
 
-    def load_insurance_data(self, lt_fnames):
+    def load_insurance_data(self):
         """
         Read the insurance files and populate the policy_df
         """
         oq = self.oqparam
-        policy_acc = general.AccumDict(accum=[])
         # here is an example of policy_idx: {'?': 0, 'B': 1, 'A': 2}
         if 'reinsurance' in oq.inputs:
-            loss_type = list(lt_fnames)[0][0]
+            [loss_type] = oq.inputs['reinsurance']
             policy_df, treaty_df, fieldmap = readinput.get_reinsurance(
                 oq, self.assetcol)
             treaties = set(treaty_df.id)
@@ -373,16 +373,15 @@ class InputReader:
             self.datastore.create_df('treaty_df', treaty_df,
                                      field_map=json.dumps(fieldmap))
             self.treaty_df = treaty_df
-            # add policy_grp column
-            for _, pol in policy_df.iterrows():
-                grp = reinsurance.build_policy_grp(pol, treaty_df)
-                policy_acc['policy_grp'].append(grp)
-            for col in policy_df.columns:
-                policy_acc[col].extend(policy_df[col])
-            policy_acc['loss_type'].extend([loss_type] * len(policy_df))
+            policy_df.insert(0, 'policy_grp', [
+                reinsurance.build_policy_grp(pol, treaty_df)
+                for _, pol in policy_df.iterrows()])
+            policy_df['loss_type'] = loss_type
+            self.policy_df = policy_df
         else:  # insurance
             policy_idx = self.assetcol.tagcol.policy_idx
-            for loss_type, fname in lt_fnames:
+            dframes = []
+            for loss_type, fname in oq.inputs['insurance'].items():
                 #  `deductible` and `insurance_limit` as fractions
                 policy_df = pandas.read_csv(fname, keep_default_na=False)
                 policy_df['policy'] = [
@@ -390,11 +389,9 @@ class InputReader:
                 for col in ['deductible', 'insurance_limit']:
                     reinsurance.check_fractions(
                         [col], [policy_df[col].to_numpy()], fname)
-                for col in policy_df.columns:
-                    policy_acc[col].extend(policy_df[col])
-                policy_acc['loss_type'].extend([loss_type] * len(policy_df))
-        assert policy_acc
-        self.policy_df = pandas.DataFrame(policy_acc)
+                policy_df['loss_type'] = loss_type
+                dframes.append(policy_df)
+            self.policy_df = pandas.concat(dframes, ignore_index=True)
         self.datastore.create_df('policy', self.policy_df)
 
     def _reuse_exposure(self):
@@ -432,12 +429,10 @@ class InputReader:
             check_child_sites(oq, child, self.datastore.parent)
             # associate the child sitecol (if any) to the parent sitecol
             # NB: this is tested in event_based case_27 and case_31
-            assoc_dist = (oq.region_grid_spacing * 1.414
-                          if oq.region_grid_spacing else ASSOC_DIST)
             # keep the sites of the parent close to the sites of the child
             # this is called by mosaic_for_ses/job_sites.csv
             if 'site_model' not in oq.inputs:
-                child.assoc(haz_sitecol.array, assoc_dist, 'warn')
+                child.assoc(haz_sitecol.array, get_assoc_dist(oq), 'warn')
             self.sitecol = child
             self.datastore['sitecol'] = child
         else:  # base case
@@ -504,9 +499,10 @@ class InputReader:
 
     def _read_interdependencies(self):
         oq = self.oqparam
-        self.interdep_df = readinput.get_interdependencies(oq)
+        fname = oq.inputs['interdependencies']
+        self.interdep_df = pandas.read_csv(fname)
         _check_interdependencies(
-            self.interdep_df, oq.inputs['interdependencies'],
+            self.interdep_df, fname,
             self.crmodel.damage_states,
             self.datastore.parent['assetcol']['id'], self.assetcol['id'])
 
@@ -526,11 +522,10 @@ class InputReader:
                 oq.reference_vs30_value):
             complete.set_global_params(oq, oq.req_site_params)
         else:
-            dist = (oq.region_grid_spacing * 1.414
-                    if oq.region_grid_spacing else ASSOC_DIST)
             # AELO may also associate distant parameters.
             mode = 'warn' if oq.region_grid_spacing or oq.siteid else 'strict'
-            complete.assoc(sm, dist, mode, station_sids=station_sids)
+            complete.assoc(sm, get_assoc_dist(oq), mode,
+                           station_sids=station_sids)
         self.sitecol = sitecol.select_sids(sitecol.sids)
 
     # Override vs30, z1pt0 and z2pt5. A single value is set on the complete
@@ -570,8 +565,7 @@ class InputReader:
             station_data, oq.observed_imts = readinput.get_station_data(
                 oq, self.sitecol, duplicates_strategy='avg')
             self.datastore.create_df('station_data', station_data)
-            if hasattr(station_data, 'site_id'):
-                station_sids = set(station_data['site_id'].values)
+            station_sids = set(station_data['site_id'])
 
         if self.sitecol:
             if 'site_model' in oq.inputs or oq.impact:
