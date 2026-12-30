@@ -940,18 +940,6 @@ def make_figure_sites(dstore, oq, locs, sitecol, notifications):
         make_figure_disagg_by_src(plt, sids_to_plot, dstore, vs30s)
 
 
-def define_unique_csi(custom_ids):
-    unique_custom_ids = []
-    seen = set()
-
-    for item in custom_ids:
-        key = item.split(':')[0]
-        if key not in seen:
-            seen.add(key)
-            unique_custom_ids.append(key)
-    return unique_custom_ids
-
-
 def compute_asce07(dstore, mce_df, sitecol, custom_ids):
     # FIXME: in case of multiple sites on the same location
     # there will be duplications

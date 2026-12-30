@@ -420,21 +420,6 @@ def cleanup_graph(G_original, event_damage_df, g_type):
     return G
 
 
-def calc_weighted_connectivity_loss(
-        graph, att, nodes_from, nodes_to, wcl_table, pcl_table, ws, ns):
-    # For calculating weighted connectivity loss
-    nodes_to = list(nodes_to)
-    _, reciprocal_distance_sum, _ = _source_target_metrics(
-        graph, att, nodes_from, nodes_to)
-
-    for target in nodes_to:
-        wcl_table.at[target, ws] = (
-            reciprocal_distance_sum[target] * pcl_table.at[target, ns])
-
-    return wcl_table
-
-
-
 def _efficiency_values(graph, N, att, max_nodes_network,
                        precomputed=None):
     """Return nodal efficiency values without calculating efficiency loss."""

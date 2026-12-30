@@ -259,21 +259,6 @@ def calculate_strike_and_dip(vertices):
     return strike, dip
 
 
-def add_point_elements(nrml, metadata, coordinates):
-    rupture = SubElement(nrml, "pointRupture")
-    magnitude = SubElement(rupture, "magnitude")
-    magnitude.text = str(metadata["mag"])
-    SubElement(
-        rupture,
-        "hypocenter",
-        {
-            "lon": str(coordinates[0]),
-            "lat": str(coordinates[1]),
-            "depth": str(coordinates[2]),
-        },
-    )
-
-
 def add_single_and_multi_plane_elements(nrml, metadata, polygons):
     rupture_tag = (
         "singlePlaneRupture" if len(polygons) == 1 else "multiPlanesRupture"
@@ -725,30 +710,6 @@ def load_rupdic_from_origin(usgs_id, products):
     rupdic = _build_base_rupdic(
         usgs_id, lon, lat, dep, mag, 0., p['eventtime'])
     return rupdic, {}
-
-
-# NB: not used right now
-def get_shakemap_version(usgs_id):
-    # USGS event page to get ShakeMap details
-    product_url = US_GOV + f"/earthquakes/feed/v1.0/detail/{usgs_id}.geojson"
-    # Get the JSON data for the earthquake event
-    try:
-        event_data = json.loads(_download_url(product_url).decode())
-    except Exception as e:
-        logging.error(f"Error: Unable to fetch data for event {usgs_id} - {e}")
-        return None
-    if ("properties" in event_data
-            and "products" in event_data["properties"]
-            and "shakemap" in event_data["properties"]["products"]):
-        shakemap_data = event_data["properties"]["products"]["shakemap"][0]
-        # e.g.: 'https://earthquake.usgs.gov/product/shakemap/'
-        #       'us7000n7n8/us/1726699735514/download/intensity.jpg'
-        version_id = shakemap_data["contents"][
-            "download/intensity.jpg"]["url"].split('/')[-3]
-        return version_id
-    else:
-        logging.error(f"No ShakeMap found for event {usgs_id}")
-        return None
 
 
 # NB: this is always available but sometimes the geometry is Point

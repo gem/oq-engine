@@ -28,7 +28,6 @@ import math
 import time
 import pickle
 import socket
-import random
 import atexit
 import signal
 import zipfile
@@ -949,16 +948,6 @@ class AccumDict(dict):
                                for key, value in self.items()})
 
 
-def copyobj(obj, **kwargs):
-    """
-    :returns: a shallow copy of obj with some changed attributes
-    """
-    new = copy.copy(obj)
-    for k, v in kwargs.items():
-        setattr(new, k, v)
-    return new
-
-
 class DictArray(Mapping):
     """
     A small wrapper over a dictionary of arrays with the same lenghts.
@@ -1082,40 +1071,6 @@ def get_bins(values, nbins, key=None, minval=None, maxval=None):
     else:
         bins = numpy.arange(minval, maxval, (maxval-minval) / nbins)
     return numpy.searchsorted(bins, values, side='right'), bins
-
-
-def groupby_grid(xs, ys, deltax, deltay):
-    """
-    :param xs: an array of P abscissas
-    :param ys: an array of P ordinates
-    :param deltax: grid spacing on the x-axis
-    :param deltay: grid spacing on the y-axis
-    :returns:
-        dictionary centroid -> indices (of the points around each centroid)
-    """
-    lx, ly = len(xs), len(ys)
-    assert lx == ly, (lx, ly)
-    assert lx > 1, lx
-    assert deltax > 0, deltax
-    assert deltay > 0, deltay
-    xmin = xs.min()
-    xmax = xs.max()
-    ymin = ys.min()
-    ymax = ys.max()
-    nx = numpy.ceil((xmax - xmin) / deltax)
-    ny = numpy.ceil((ymax - ymin) / deltay)
-    assert nx > 0, nx
-    assert ny > 0, ny
-    xbins = get_bins(xs, nx, None, xmin, xmax)[0]
-    ybins = get_bins(ys, ny, None, ymin, ymax)[0]
-    acc = AccumDict(accum=[])
-    for k, ij in enumerate(zip(xbins, ybins)):
-        acc[ij].append(k)
-    dic = {}
-    for ks in acc.values():
-        ks = numpy.array(ks)
-        dic[xs[ks].mean(), ys[ks].mean()] = ks
-    return dic
 
 
 def groupby_bin(values, nbins, key=None, minval=None, maxval=None):
@@ -1523,24 +1478,6 @@ def socket_ready(hostport):
     return False if exc else True
 
 
-port_candidates = list(range(1920, 2000))
-
-
-def _get_free_port():
-    # extracts a free port in the range 1920:2000 and raises a RuntimeError if
-    # there are no free ports. NB: the port is free when extracted, but another
-    # process may take it immediately, so this function is not safe against
-    # race conditions. Moreover, once a port is taken, it is taken forever and
-    # never considered free again, even if it is. These restrictions as
-    # acceptable for usage in the tests, but only in that case.
-    while port_candidates:
-        port = random.choice(port_candidates)
-        port_candidates.remove(port)
-        if not socket_ready(('127.0.0.1', port)):  # no server listening
-            return port  # the port is free
-    raise RuntimeError('No free ports in the range 1920:2000')
-
-
 def zipfiles(fnames, archive, mode='w', log=lambda msg: None, cleanup=False):
     """
     Build a zip archive from the given file names.
@@ -1557,22 +1494,6 @@ def zipfiles(fnames, archive, mode='w', log=lambda msg: None, cleanup=False):
             if cleanup:  # remove the zipped file
                 os.remove(f)
     return archive
-
-
-def detach_process():
-    """
-    Detach the current process from the controlling terminal by using a
-    double fork. Can be used only on platforms with fork (no Windows).
-    """
-    # see https://pagure.io/python-daemon/blob/master/f/daemon/daemon.py and
-    # https://stackoverflow.com/questions/45911705/why-use-os-setsid-in-python
-    def fork_then_exit_parent():
-        pid = os.fork()
-        if pid:  # in parent
-            os._exit(0)
-    fork_then_exit_parent()
-    os.setsid()
-    fork_then_exit_parent()
 
 
 def shortlist(lst):
@@ -1843,39 +1764,6 @@ def rmsdiff(a, b):
     axis = tuple(range(1, len(a.shape)))
     rms = numpy.sqrt(((a - b)**2).mean(axis=axis))
     return rms
-
-
-def sqrscale(x_min, x_max, n):
-    """
-    :param x_min: minumum value
-    :param x_max: maximum value
-    :param n: number of steps
-    :returns: an array of n values from x_min to x_max in a quadratic scale
-    """
-    if not (isinstance(n, int) and n > 0):
-        raise ValueError('n must be a positive integer, got %s' % n)
-    if x_min < 0:
-        raise ValueError('x_min must be positive, got %s' % x_min)
-    if x_max <= x_min:
-        raise ValueError('x_max (%s) must be bigger than x_min (%s)' %
-                         (x_max, x_min))
-    delta = numpy.sqrt(x_max - x_min) / (n - 1)
-    return x_min + (delta * numpy.arange(n))**2
-
-
-def smart_concat(arrays):
-    """
-    Concatenated structured arrays by considering only the common fields
-    """
-    if len(arrays) == 0:
-        return ()
-    common = set(arrays[0].dtype.names)
-    for array in arrays[1:]:
-        common &= set(array.dtype.names)
-    assert common, 'There are no common field names'
-    common = sorted(common)
-    dt = arrays[0][common].dtype
-    return numpy.concatenate([arr[common] for arr in arrays], dtype=dt)
 
 
 def around(vec, value, delta):

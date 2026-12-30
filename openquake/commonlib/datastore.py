@@ -26,7 +26,7 @@ from contextlib import contextmanager
 import numpy
 import h5py
 
-from openquake.baselib import hdf5, performance, general
+from openquake.baselib import hdf5, performance
 from openquake.commonlib import get_datadir, logs
 from openquake.commonlib.db.dispatch import dbcmd, get_job
 
@@ -539,21 +539,6 @@ class DataStore(collections.abc.MutableMapping):
         if self.parent:
             return self.parent.read_df(key, index, sel, slc)
         raise KeyError(key)
-
-    def read_unique(self, key, field):
-        """
-        :param key: key to a dataset containing a structured array
-        :param field: a field in the structured array
-        :returns: sorted, unique values
-
-        Works with chunks of 1M records
-        """
-        unique = set()
-        dset = self.getitem(key)
-        for slc in general.gen_slices(0, len(dset), 10_000_000):
-            arr = numpy.unique(dset[slc][field])
-            unique.update(arr)
-        return sorted(unique)
 
     def sel(self, key, **kw):
         """

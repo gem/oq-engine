@@ -25,7 +25,7 @@ import pandas
 
 from openquake.baselib import hdf5
 from openquake.baselib.node import Node
-from openquake.baselib.general import AccumDict, cached_property, decode
+from openquake.baselib.general import AccumDict, decode
 from openquake.hazardlib import nrml, InvalidFile
 from openquake.hazardlib.sourcewriter import obj_to_node
 from openquake.sep.classes import corresponds
@@ -98,10 +98,6 @@ def get_xml_consequence_files(inputs):
 
 
 # ########################### vulnerability ############################## #
-
-def filter_vset(elem):
-    return elem.tag.endswith('discreteVulnerabilitySet')
-
 
 @obj_to_node.add('VulnerabilityFunction')
 def build_vf_node(vf):
@@ -571,10 +567,6 @@ def get_riskcomputer(dic, limit_states=()):
 
 # ######################## CompositeRiskModel #########################
 
-class ValidationError(Exception):
-    pass
-
-
 class CompositeRiskModel(collections.abc.Mapping):
     """
     A container (riskid, kind) -> riskmodel
@@ -829,32 +821,6 @@ class CompositeRiskModel(collections.abc.Mapping):
             pass  # don't set minimum_intensity
         elif sum(oq.minimum_intensity.values()) == 0 and iml:
             oq.minimum_intensity = {imt: min(ls) for imt, ls in iml.items()}
-
-    def eid_dmg_dt(self):
-        """
-        :returns: a dtype (eid, dmg)
-        """
-        L = len(self.lti)
-        D = len(self.damage_states)
-        return numpy.dtype([('eid', U32), ('dmg', (F32, (L, D)))])
-
-    def asset_damage_dt(self, float_dmg_dist):
-        """
-        :returns: a composite dtype with damages and consequences
-        """
-        dt = F32 if float_dmg_dist else U32
-        descr = ([('agg_id', U32), ('event_id', U32), ('loss_id', U8)] +
-                 [(dc, dt) for dc in self.get_dmg_csq()])
-        return numpy.dtype(descr)
-
-    @cached_property
-    def taxonomy_dict(self):
-        """
-        :returns: a dict taxonomy string -> taxonomy index
-        """
-        # .taxonomy must be set by the engine
-        tdict = {taxo: idx for idx, taxo in enumerate(self.taxonomy)}
-        return tdict
 
     def get_consequences(self):
         """

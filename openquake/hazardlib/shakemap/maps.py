@@ -168,18 +168,3 @@ def check_required_imts(required_imts, available_imts, mode='strict'):
         elif mode == 'warn':
             logging.warning(msg)
     return filtered_imts
-
-
-def apply_bounding_box(sitecol, bbox):
-    """
-    Filter out sites which are not in the bounding box.
-
-    :param sitecol: SiteCollection of sites from exposed assets
-    :param bbox: Bounding Box (lon.min, lat.min, lon.max, lat.max)
-    :raises RuntimeError: if no sites are found within the Bounding Box
-    """
-    sids = sitecol.within_bbox(bbox)
-    if len(sids) == 0:
-        raise RuntimeError('There are no sites within '
-                           'the bounding box %s' % str(bbox))
-    return sitecol.select_sids(sids)

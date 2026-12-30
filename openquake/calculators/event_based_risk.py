@@ -539,16 +539,6 @@ class EventBasedRiskCalculator(event_based.EventBasedCalculator):
             assert self.parent_events == len(self.datastore['events'])
         return 1
 
-    def log_info(self, eids):
-        """
-        Printing some information about the risk calculation
-        """
-        logging.info('Processing {:_d} rows of gmf_data'.format(len(eids)))
-        E = len(numpy.unique(eids))
-        K = self.oqparam.K
-        logging.info('Risk parameters (rel_E={:_d}, K={:_d}, X={})'.
-                     format(E, K, self.X))
-
     def agg_dicts(self, dummy, dic):
         """
         :param dummy: unused parameter

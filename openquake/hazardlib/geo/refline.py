@@ -113,19 +113,6 @@ def rup_avg_strike_xy(x, y):
     return float(np.average(ang, weights=seg_len))
 
 
-def _d2_central(u, f):
-    """Central 2nd derivative on a non-uniform grid (R lag-2 difference)."""
-    d2f = np.diff(f[1:]) - np.diff(f[:-1])
-    du2 = ((u[2:] - u[:-2]) / 2.0) ** 2
-    inner = d2f / du2
-    return np.concatenate([[inner[0]], inner, [np.nan]])
-
-
-def compute_curvature(u, x, y):
-    """Curvature magnitude sqrt((x'')^2 + (y'')^2)."""
-    return np.sqrt(_d2_central(u, x) ** 2 + _d2_central(u, y) ** 2)
-
-
 # ---------------------------------------------------------------------------
 # GC2 (u, t) via the engine MultiLine, with the 50 km end-extension
 # ---------------------------------------------------------------------------
@@ -243,13 +230,6 @@ def fit_spline_xy(u, x, y, sp, k=TP_K):
         return xy[:, 0], xy[:, 1]
 
     return predict, beta
-
-
-def _pca_strike(x, y, wt):
-    xy = np.column_stack([x, y]) * wt[:, None]
-    xy = xy - xy.mean(axis=0)
-    _, _, vt = np.linalg.svd(xy, full_matrices=False)
-    return float(-np.arctan2(vt[0, 1], vt[0, 0]))
 
 
 def _mrs_strike(traces, utm):

@@ -227,16 +227,6 @@ def view_inputs(token, dstore):
     return numpy.array(build_links(inputs), dt('Name File'))
 
 
-def _humansize(literal):
-    dic = ast.literal_eval(decode(literal))
-    if isinstance(dic, dict):
-        items = sorted(dic.items(), key=operator.itemgetter(1), reverse=True)
-        lst = ['%s %s' % (k, humansize(v)) for k, v in items]
-        return ', '.join(lst)
-    else:
-        return str(dic)
-
-
 @view.add('job_info')
 def view_job_info(token, dstore):
     """

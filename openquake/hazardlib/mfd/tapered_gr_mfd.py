@@ -255,13 +255,3 @@ def mag_to_mo(mag, c=9.05):
         The computed scalar seismic moment
     """
     return 10**(1.5 * mag + c)
-
-
-def mo_to_mag(mo, c=9.05):
-    """
-    From moment magnitude to scalar moment [in Nm]
-
-    :return:
-        The computed magnitude
-    """
-    return (math.log10(mo) - c) / 1.5

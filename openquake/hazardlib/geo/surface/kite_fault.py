@@ -799,26 +799,6 @@ def profile_node(points):
     return node
 
 
-def _check_distances(coo, sampling_dist):
-    # Check the distances along the profile
-    for i in range(coo.shape[0] - 1):
-        dst = distance(coo[i, 0], coo[i, 1], coo[i, 2],
-                       coo[i + 1, 0], coo[i + 1, 1], coo[i + 1, 2])
-        if abs(dst - sampling_dist) > 0.1 * sampling_dist:
-            msg = 'Distance between points along the profile larger than 10%'
-
-            fmt = '\n   Expected {:.2f} Computed {:.2f}'
-            msg += fmt.format(sampling_dist, dst)
-
-            fmt = '\n   Point {:.2f} {:.2f} {:.2f}'
-            msg += fmt.format(*[coo[i, j] for j in range(3)])
-            msg += fmt.format(*[coo[i + 1, j] for j in range(3)])
-
-            msg += '\n   Please, change the sampling distance or the'
-            msg += ' points along the profile'
-            raise ValueError(msg)
-
-
 def _get_proj_from_profiles(rprof):
     # Compute information needed for the geographic projection
     west = 1e10

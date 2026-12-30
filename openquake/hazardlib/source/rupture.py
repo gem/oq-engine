@@ -649,94 +649,6 @@ class PointRupture(ParametricProbabilisticRupture):
         self.zbot = zbot  # bottom edge depth, used in Campbell-Bozorgnia
 
 
-def get_geom(surface, is_from_fault_source, is_multi_surface,
-             is_gridded_surface):
-    """
-    The following fields can be interpreted different ways,
-    depending on the value of `is_from_fault_source`. If
-    `is_from_fault_source` is True, each of these fields should
-    contain a 2D numpy array (all of the same shape). Each triple
-    of (lon, lat, depth) for a given index represents the node of
-    a rectangular mesh. If `is_from_fault_source` is False, each
-    of these fields should contain a sequence (tuple, list, or
-    numpy array, for example) of 4 values. In order, the triples
-    of (lon, lat, depth) represent top left, top right, bottom
-    left, and bottom right corners of the the rupture's planar
-    surface. Update: There is now a third case. If the rupture
-    originated from a characteristic fault source with a
-    multi-planar-surface geometry, `lons`, `lats`, and `depths`
-    will contain one or more sets of 4 points, similar to how
-    planar surface geometry is stored (see above).
-
-    :param surface: a Surface instance
-    :param is_from_fault_source: a boolean
-    :param is_multi_surface: a boolean
-    """
-    if is_from_fault_source:
-        # for simple and complex fault sources,
-        # rupture surface geometry is represented by a mesh
-        surf_mesh = surface.mesh
-        lons = surf_mesh.lons
-        lats = surf_mesh.lats
-        depths = surf_mesh.depths
-    else:
-        if is_multi_surface:
-            # `list` of
-            # openquake.hazardlib.geo.surface.planar.PlanarSurface
-            # objects:
-            surfaces = surface.surfaces
-
-            # lons, lats, and depths are arrays with len == 4*N,
-            # where N is the number of surfaces in the
-            # multisurface for each `corner_*`, the ordering is:
-            #   - top left
-            #   - top right
-            #   - bottom left
-            #   - bottom right
-            lons = numpy.concatenate([x.corner_lons for x in surfaces])
-            lats = numpy.concatenate([x.corner_lats for x in surfaces])
-            depths = numpy.concatenate([x.corner_depths for x in surfaces])
-        elif is_gridded_surface:
-            # the surface mesh has shape (1, N)
-            lons = surface.mesh.lons[0]
-            lats = surface.mesh.lats[0]
-            depths = surface.mesh.depths[0]
-        else:
-            # For area or point source,
-            # rupture geometry is represented by a planar surface,
-            # defined by 3D corner points
-            lons = numpy.zeros((4))
-            lats = numpy.zeros((4))
-            depths = numpy.zeros((4))
-
-            # NOTE: It is important to maintain the order of these
-            # corner points. TODO: check the ordering
-            for i, corner in enumerate((surface.top_left,
-                                        surface.top_right,
-                                        surface.bottom_left,
-                                        surface.bottom_right)):
-                lons[i] = corner.longitude
-                lats[i] = corner.latitude
-                depths[i] = corner.depth
-    return lons, lats, depths
-
-
-class ExportedRupture(object):
-    """
-    Simplified Rupture class with attributes rupid, events_by_ses, indices
-    and others, used in export.
-
-    :param rupid: rupture ID
-    :param events_by_ses: dictionary ses_idx -> event records
-    :param indices: site indices
-    """
-    def __init__(self, rupid, n_occ, events_by_ses, indices=None):
-        self.rupid = rupid
-        self.n_occ = n_occ
-        self.events_by_ses = events_by_ses
-        self.indices = indices
-
-
 class EBRupture(object):
     """
     An event based rupture. It is a wrapper over a hazardlib rupture
@@ -770,12 +682,6 @@ class EBRupture(object):
     @property
     def mag(self):
         return self.rupture.mag
-
-    def get_eids(self):
-        """
-        :returns: an array of event IDs
-        """
-        return numpy.arange(self.n_occ, dtype=U32)
 
     def __repr__(self):
         return '<%s %d[%d]>' % (
@@ -923,14 +829,6 @@ def fix_vertices_order(array43):
     bottom_left = array43[3]
     bottom_right = array43[2]
     return numpy.array([top_left, top_right, bottom_left, bottom_right])
-
-
-def is_matrix(rows):
-    """
-    :returns: False if the rows have different lenghts
-    """
-    lens = [len(row) for row in rows]
-    return len(set(lens)) == 1
 
 
 def get_multiplanar(multipolygon_coords, mag, rake, trt):

@@ -834,18 +834,6 @@ def boolean(value):
         raise ValueError('Not a boolean: %s' % value)
 
 
-def range01(value):
-    """
-    :param value: a string convertible to a float in the range 0..1
-    """
-    val = value.lower()
-    if val == 'true':
-        return 1.
-    elif val == 'false':
-        return 0.
-    return FloatRange(0, 1)(val)
-
-
 probability = FloatRange(0, 1)
 
 
@@ -1228,32 +1216,10 @@ def posList(value):
         raise ValueError('Found a non-float in %s: %s' % (value, exc))
 
 
-def point3d(value, lon, lat, depth):
-    """
-    This is used to convert nodes of the form
-    <hypocenter lon="LON" lat="LAT" depth="DEPTH"/>
-
-    :param value: None
-    :param lon: longitude string
-    :param lat: latitude string
-    :returns: a validated triple (lon, lat, depth)
-    """
-    return longitude(lon), latitude(lat), positivefloat(depth)
-
-
 strike_range = FloatRange(0, 360, 'strike')
 slip_range = FloatRange(0, 360, 'slip')
 dip_range = FloatRange(0, 90, 'dip')
 rake_range = FloatRange(-180, 180, 'rake', 'undefined')
-
-
-def ab_values(value):
-    """
-    a and b values of the GR magniture-scaling relation.
-    a is a positive float, b is just a float.
-    """
-    a, b = value.split()
-    return positivefloat(a), float_(b)
 
 
 def integers(value):

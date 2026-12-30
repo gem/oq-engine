@@ -286,12 +286,6 @@ def build_aggcurves(items, builder, num_events, aggregate_loss_curves_types,
     return dic
 
 
-def get_loss_id(ext_loss_types):
-    if 'structural' in ext_loss_types:
-        return scientific.LOSSID['structural']
-    return scientific.LOSSID[ext_loss_types[0]]
-
-
 # launch Starmap building the aggcurves and store them
 def store_aggcurves(oq, rbe_df, builder, loss_cols,
                     events, num_events, dstore):

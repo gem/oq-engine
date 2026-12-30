@@ -142,12 +142,6 @@ class TileGetter:
         self.tileno = tileno
         self.ntiles = ntiles
 
-    def get_tile_size(self, complete):
-        """
-        :returns: how many sites per tile (at max)
-        """
-        return int(numpy.ceil(len(complete) / self.ntiles))
-
     def __call__(self, sites, ilabel=None):
         if self.ntiles == 1 and ilabel is None:
             return sites
@@ -1088,13 +1082,6 @@ class SiteCollection(object):
         ln = numpy.uint8(length)
         arr = CODE32[geohash(self['lon'], self['lat'], ln)]
         return [row.tobytes() for row in arr]
-
-    def num_geohashes(self, length):
-        """
-        :param length: length of the geohash in the range 1..8
-        :returns: number of distinct geohashes in the site collection
-        """
-        return len(numpy.unique(self.geohash(length)))
 
     def calculate_z1pt0(self):
         """

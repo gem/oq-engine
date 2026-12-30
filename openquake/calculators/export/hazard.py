@@ -20,7 +20,6 @@ import re
 import os
 import sys
 import json
-import itertools
 import collections
 import numpy
 import pandas
@@ -45,11 +44,6 @@ U32 = numpy.uint32
 
 # with compression you can save 60% of space by losing only 10% of saving time
 savez = numpy.savez_compressed
-
-
-def add_quotes(values):
-    # used to source names in CSV files
-    return ['"%s"' % val for val in values]
 
 
 @export.add(('ruptures', 'csv'))
@@ -349,35 +343,6 @@ def export_workflow_hmaps_csv(ekey, dstore):
 UHS = collections.namedtuple('UHS', 'imls location')
 
 
-def get_metadata(rlzs, kind):
-    """
-    :param rlzs:
-        realization array with field 'branch_path'
-    :param str kind:
-        kind of data, i.e. a key in the datastore
-    :returns:
-        a dictionary with smlt_path, gsimlt_path, statistics, quantile_value
-    """
-    metadata = {}
-    if kind.startswith('rlz-'):
-        # SSC~GMM or SSC~GMM~AMPL when an amplification LT is active
-        parts = rlzs[int(kind[4:])]['branch_path'].split('~')
-        metadata['smlt_path'] = parts[0]
-        metadata['gsimlt_path'] = parts[1]
-        if len(parts) > 2:
-            metadata['amp_lt_path'] = parts[2]
-    elif kind.startswith('quantile-'):
-        metadata['statistics'] = 'quantile'
-        metadata['quantile_value'] = float(kind[9:])
-    elif kind == 'mean':
-        metadata['statistics'] = 'mean'
-    elif kind == 'max':
-        metadata['statistics'] = 'max'
-    elif kind == 'std':
-        metadata['statistics'] = 'std'
-    return metadata
-
-
 @export.add(('cs-stats', 'csv'))
 def export_cond_spectra(ekey, dstore):
     sitecol = dstore['sitecol']
@@ -609,37 +574,8 @@ def export_avg_gmf_csv(ekey, dstore):
     return [fname]
 
 
-def _expand_gmv(array, imts):
-    # the array-field gmv becomes a set of scalar fields gmv_<imt>
-    dtype = array.dtype
-    assert dtype['gmv'].shape[0] == len(imts)
-    dtlist = []
-    for name in dtype.names:
-        dt = dtype[name]
-        if name == 'gmv':
-            for imt in imts:
-                dtlist.append(('gmv_' + imt, F32))
-        elif name in ('sid', 'eid'):
-            dtlist.append((name, dt))
-        else:  # secondary perils
-            dtlist.append((name, dt))
-    new = numpy.zeros(len(array), dtlist)
-    imti = {imt: i for i, imt in enumerate(imts)}
-    for name, _dt in dtlist:
-        if name.startswith('gmv_'):
-            new[name] = array['gmv'][:, imti[name[4:]]]
-        else:
-            new[name] = array[name]
-    return new
-
-
 DisaggMatrix = collections.namedtuple(
     'DisaggMatrix', 'poe iml dim_labels matrix')
-
-
-def iproduct(*sizes):
-    ranges = [range(size) for size in sizes]
-    return itertools.product(*ranges)
 
 
 def _add_iml(df, imtls):

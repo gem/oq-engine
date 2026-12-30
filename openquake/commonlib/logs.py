@@ -60,14 +60,6 @@ def get_job_info(job_id):
     return job_info
 
 
-def dblog(level: str, job_id: int, task_no: int, msg: str):
-    """
-    Log on the database
-    """
-    task = 'task #%d' % task_no
-    return dbcmd('log', job_id, datetime.now(UTC), level, task, msg)
-
-
 def get_calc_ids(datadir=None):
     """
     Extract the available calculation IDs from the datadir, in order.
@@ -81,18 +73,6 @@ def get_calc_ids(datadir=None):
         if mo:
             calc_ids.add(int(mo.group(2)))
     return sorted(calc_ids)
-
-
-def get_last_calc_id(datadir=None):
-    """
-    Extract the latest calculation ID from the given directory.
-    If none is found, return 0.
-    """
-    datadir = datadir or get_datadir()
-    calcs = get_calc_ids(datadir)
-    if not calcs:
-        return 0
-    return calcs[-1]
 
 
 def _update_log_record(self, record):

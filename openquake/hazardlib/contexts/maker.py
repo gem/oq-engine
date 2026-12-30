@@ -126,16 +126,6 @@ class FarAwayRupture(Exception):
     """Raised if the rupture is outside the maximum distance for all sites"""
 
 
-def get_num_distances(gsims):
-    """
-    :returns: the number of distances required for the given GSIMs
-    """
-    dists = set()
-    for gsim in gsims:
-        dists.update(gsim.REQUIRES_DISTANCES)
-    return len(dists)
-
-
 # NB: minimum_magnitude is ignored
 def _interp(param, name, trt):
     try:
@@ -552,17 +542,6 @@ class ContextMaker(object):
             ra.sids[slc] = ctx.sids
             start = slc.stop
         return ra
-
-    def get_ctx_params(self):
-        """
-        :returns: the interesting attributes of the context
-        """
-        params = {'occurrence_rate', 'sids', 'src_id',
-                  'probs_occur', 'clon', 'clat', 'cdep', 'rrup'}
-        params.update(self.REQUIRES_RUPTURE_PARAMETERS)
-        for dparam in self.REQUIRES_DISTANCES:
-            params.add(dparam + '_')
-        return params
 
     def from_planar(self, rup, hdist, step, point='TC', toward_azimuth=90.,
                     direction='positive'):
