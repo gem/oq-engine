@@ -19,7 +19,6 @@ defines an alternative characteristic MFD.
 """
 import numpy as np
 
-from openquake.baselib.general import round
 from openquake.hazardlib.mfd.base import BaseMFD
 
 
@@ -225,30 +224,6 @@ class AlternativeCharacteristicMFD(BaseMFD):
             -self.b_AC * m_c) - 10.0 ** (-self.b_AC * self.max_mag)))
 
         return a_GR, a_AC
-
-    def _get_min_mag_and_num_bins(self):
-        """
-        Estimate the number of bins in the histogram and return it
-        along with the first bin center abscissa (magnitude) value.
-
-        Rounds ``min_mag`` and ``max_mag`` with respect to ``bin_width``
-        to make the distance between them include integer number of bins.
-
-        :returns:
-            A tuple of two items: first bin center and total number of bins.
-        """
-        min_mag = round(self.min_mag / self.bin_width) * self.bin_width
-        max_mag = round(self.max_mag / self.bin_width) * self.bin_width
-        if min_mag != max_mag:
-            min_mag += self.bin_width / 2.0
-            max_mag -= self.bin_width / 2.0
-        # here we use math round on the result of division and not just
-        # cast it to integer because for some magnitude values that can't
-        # be represented as an IEEE 754 double precisely the result can
-        # look like 7.999999999999 which would become 7 instead of 8
-        # being naively casted to int so we would lose the last bin.
-        num_bins = int(round((max_mag - min_mag) / self.bin_width)) + 1
-        return min_mag, num_bins
 
     def get_min_max_mag(self):
         """
