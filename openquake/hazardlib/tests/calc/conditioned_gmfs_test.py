@@ -659,6 +659,61 @@ def test_ce_conditioned_batches(monkeypatch, irregular):
         assert numpy.isfinite(table[['PGA', 'SA(0.3)']]).all().all()
 
 
+def test_conditioned_fallback(monkeypatch):
+    # The first irregular target is also an exact PGA observation.
+    y, x = numpy.indices((5, 41))
+    lon = test_data.LON + .01 * x.ravel()
+    lon[0] += .0003
+    sites = SiteCollection.from_points(lon, test_data.LAT + .01 * y.ravel())
+    stations = sites.filtered([0])
+    data = pandas.DataFrame({'PGA_mean': [.5], 'PGA_std': [0.]})
+    imts = [PGA(), SA(.3), SA(.5), SA(1.), SA(2.)]
+    cmaker = simple_cmaker(
+        [test_data.ZeroMeanGMM()], [str(imt) for imt in imts],
+        maximum_distance=test_data.MAX_DIST, truncation_level=99)
+    cmaker.oq.truncated_mvn = False
+    cmaker.oq.correlation_cutoff = 0
+    cmaker.oq.calculation_mode = 'scenario'
+    cmaker.oq.correlation_strategy = 'circulant_embedding'
+    ebr = EBRupture(test_data.RUP, source_id=0, trt_smr=0, n_occ=2,
+                    id=0, e0=0)
+    ebr.seed = 7
+    computer = ConditionedGmfComputer(
+        ebr, sites, stations, data, [PGA()], cmaker, DuNing2021(),
+        NoCrossCorrelation())
+    computer.init_eid_rlz_sig_eps()
+    computer.conditioning_block_elements = 10_000
+    pre = build_precomputed(test_data.RUP, cmaker, computer.inp, False)
+    branch = pre.conditioners[0]
+    assert pre.YY is pre.YD is None
+    monkeypatch.setattr(config.memory, 'max_gmvs_chunk', str(len(sites)))
+
+    def run(mib):
+        return list(conditioned_ce(
+            computer, branch, mib * 1024 ** 2, performance.Monitor()))
+
+    tables = run(64)
+    assert len(tables) == 2
+    # Compare every output with the dense, geodetic posterior.
+    ref = build_precomputed(test_data.RUP, cmaker, computer.inp)
+    monitor = performance.Monitor()
+    monitor.set_shared(YY=ref.YY, YD=ref.YD, DD=ref.DD)
+    result = conditioned(computer, ref.conditioners[0], monitor)[0]
+    for e, table in enumerate(tables):
+        assert table.eid.unique().tolist() == [e]
+        aac(table.PGA.iloc[0], .5, atol=1E-7)
+        aac(table[computer.gmv_fields], numpy.exp(result[:, :, e].T),
+            rtol=1E-6)
+
+    # Refuse before constructing the target distance matrices.
+    with mock.patch(
+            'openquake.hazardlib.calc.conditioned_gmfs.'
+            'compute_distance_matrix',
+            side_effect=AssertionError('unexpected dense allocation')):
+        with pytest.raises(ValueError, match='dense joint conditioning'):
+            run(8)
+
+
 def test_joint_sampling_path():
     # A joint model must bypass the historical per-IMT calculation.
     imts = [PGA(), SA(0.3)]

@@ -373,12 +373,13 @@ from openquake.baselib import config, performance
 from openquake.baselib.general import humansize
 from openquake.hazardlib.truncated_mvn import TruncatedMVN
 from openquake.hazardlib.calc.gmf import (
-    GmfComputer, TRUNCATION_THRESHOLD)
+    GmfComputer, TRUNCATION_THRESHOLD, dense_factor_bytes)
 from openquake.hazardlib.const import StdDev
 from openquake.hazardlib.correlation_models.base import (
     ResidualComponent, SpatialCorrelationModel)
 from openquake.hazardlib.correlation_models.circulant_embedding import (
-    CirculantEmbeddingFactor, FLOAT64_BYTES, RegularGridLayout, _local_crs)
+    CE_FAILURES, CirculantEmbeddingFactor, EmbeddingError, FLOAT64_BYTES,
+    RegularGridLayout, _local_crs)
 from openquake.hazardlib.correlation_models.cross_imt.baker_jayaram_2008 \
     import BakerJayaram2008
 from openquake.hazardlib.correlation_models.cross_imt.goda_atkinson_2009 \
@@ -472,7 +473,11 @@ def grid_crs(complete, station_sids):
     grid = complete.filter(~numpy.isin(complete.sids, station_sids))
     if grid is None:
         grid = complete
-    return _local_crs(grid.lons, grid.lats)
+    try:
+        return _local_crs(grid.lons, grid.lats)
+    except EmbeddingError:
+        # Let the worker check the affected sites and its dense budget.
+        return None
 
 
 class NoInterIntraStdDevs(Exception):
@@ -1521,7 +1526,7 @@ def _conditioning_batch_size(computer, sampler, weights, memory_budget):
     available = memory_budget - fixed
     if available < per_event:
         required = fixed + per_event
-        raise ValueError(
+        raise EmbeddingError(
             'Circulant conditioning requires at least '
             f'{humansize(required)} of workspace')
     memory_events = max(1, available // per_event)
@@ -1530,8 +1535,8 @@ def _conditioning_batch_size(computer, sampler, weights, memory_budget):
     return min(memory_events, output_events)
 
 
-def conditioned_ce(computer, conditioner, memory_budget, monitor):
-    """Yield scalable station-conditioned GMF tables in bounded batches."""
+def _prepare_conditioning(computer, conditioner, memory_budget):
+    # Keep partial factors and regression arrays out of the generator.
     order = DEFAULT_ORDER
     prior = _prior_sites(conditioner.inp)
     layout = _conditioning_layout(conditioner.inp, order, prior)
@@ -1539,31 +1544,94 @@ def conditioned_ce(computer, conditioner, memory_budget, monitor):
         layout, conditioner.inp.sites_D, conditioner.inp.sites_D)
     station = build_station_conditioning(
         conditioner.inp, conditioner.mean_stds_D, DD)
-    log_event_posterior(conditioner, station)
     sampler = CirculantConditioningSampler.build(
         conditioner.inp, station, order, layout, memory_budget, prior)
     regression = FLOAT64_BYTES * computer.M * computer.N * len(station.zeta_D)
     if sampler.nbytes + regression > memory_budget:
-        raise ValueError('Insufficient memory for CE regression weights')
+        raise EmbeddingError('Insufficient memory for CE regression weights')
     weights = build_ce_weights(
         conditioner.inp, conditioner.mean_stds_Y, station, sampler,
         computer.conditioning_block_elements)
+    batch_size = _conditioning_batch_size(
+        computer, sampler, weights, memory_budget)
+    return sampler, weights, batch_size
 
+
+def _joint_workspace(inp, events):
+    # Count the geodetic distances, model intermediates and the posterior
+    # eigensolve for singular covariances (e.g. exact observations).
+    model = inp.within_event_model
+    n, d = len(inp.sites_Y), len(inp.sites_D)
+    m, k = len(inp.imts_Y), len(inp.imts_D)
+    t, q = m * n, k * d
+    distances = n * n + n * d + d * d
+    station = dense_factor_bytes(model, d, k, repair=True)
+    # Prior, posterior, eigenvectors and eigensolver work arrays.
+    target = max(dense_factor_bytes(model, n, m), 7 * t * t * FLOAT64_BYTES)
+    # The target-station block, its projections and compatibility check.
+    cross = max(6 * t * q, model.DENSE_SITE_ARRAYS * n * d + t * q)
+    samples = t * (3 * events + 1)
+    return station + target + FLOAT64_BYTES * (distances + cross + samples)
+
+
+def _joint_fallback(computer, conditioner, indices, budget, reason):
+    # Rebuild the station system using the same geodetic distances as
+    # conditioned_joint. CE uses projected distances, even for DD.
+    inp = conditioner.inp
+    required = _joint_workspace(inp, len(indices))
+    if required > budget:
+        raise ValueError(
+            f'Cannot build the embedding ({reason}). The dense joint '
+            f'conditioning workspace requires {required:,} bytes but '
+            f'the worker budget is {budget:,} bytes')
+    logging.warning('Falling back to dense joint conditioning: %s', reason)
+    dd = compute_distance_matrix(inp.sites_D, inp.sites_D)
+    station = build_station_conditioning(inp, conditioner.mean_stds_D, dd)
+    log_event_posterior(conditioner, station)
+    yy = compute_distance_matrix(inp.sites_Y, inp.sites_Y)
+    yd = compute_distance_matrix(inp.sites_Y, inp.sites_D)
+    joint = build_joint_conditioning(
+        inp, conditioner.mean_stds_Y, station, yy, yd)
+    mean = joint.posterior_mean().reshape(computer.M, computer.N)
+    samples = joint.sample(numpy.random.default_rng(computer.seed),
+                           len(indices), computer.cmaker.oq.correlation_cutoff)
+    return mean, samples.reshape(computer.M, computer.N, len(indices))
+
+
+def conditioned_ce(computer, conditioner, memory_budget, monitor):
+    """Choose one joint sampler before emitting any fields for this GMM."""
     g = conditioner.g
     _gsim, rlzs = list(computer.cmaker.gsims.items())[g]
     indices, = numpy.where(numpy.isin(computer.rlz, rlzs))
-    batch_size = _conditioning_batch_size(
-        computer, sampler, weights, memory_budget)
+    streams = numpy.random.SeedSequence([computer.seed, g]).spawn(2)
+    amplifier_rng = numpy.random.default_rng(streams[1])
+    try:
+        sampler, weights, batch_size = _prepare_conditioning(
+            computer, conditioner, memory_budget)
+    except CE_FAILURES as exc:
+        # Leave the handler before allocating any dense arrays.
+        reason = str(exc)
+    else:
+        reason = None
+    if reason is not None:
+        mean, fields = _joint_fallback(
+            computer, conditioner, indices, memory_budget, reason)
+        batch_size = max(1, int(config.memory.max_gmvs_chunk) // computer.N)
+        for start in range(0, len(indices), batch_size):
+            slc = slice(start, start + batch_size)
+            yield computer.tabulate_conditioned(
+                fields[:, :, slc], mean, g, indices[slc], amplifier_rng)
+        return
+
+    station = weights.station
+    log_event_posterior(conditioner, station)
     logging.info(
         'Streaming %d conditioned fields in batches of at most %d; '
         'CE factor=%s, regression weights=%s',
         len(indices), batch_size, humansize(sampler.nbytes),
         humansize(weights.nbytes))
 
-    streams = numpy.random.SeedSequence(
-        [computer.seed, g]).spawn(2)
     prior_rng = numpy.random.default_rng(streams[0])
-    amplifier_rng = numpy.random.default_rng(streams[1])
     mean = weights.posterior_mean().reshape(computer.M, computer.N)
     cutoff = computer.cmaker.oq.correlation_cutoff
     cmon = monitor('conditioning gmfs', measuremem=True)
