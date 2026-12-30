@@ -60,14 +60,6 @@ MB = 1024 ** 2
 _PPID = os.getppid()  # the controlling terminal PID
 
 
-def get_zmq_ports():
-    """
-    :returns: an array with the receiver ports
-    """
-    start, stop = config.server.receiver_ports.split('-')
-    return numpy.arange(int(start), int(stop))
-
-
 def set_concurrent_tasks_default(calc, mulfactor):
     """
     Look at the number of available workers and update the parameter

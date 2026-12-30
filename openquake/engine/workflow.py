@@ -79,18 +79,6 @@ def save_workflow(workflow_hdf5, workflow_toml):
         f.write(f'{workflow_hdf5}\n')
 
 
-def load_workflow():
-    """
-    :returns: the last workflow stored
-    """
-    fname = os.path.expanduser("~/.last-workflow")
-    with open(fname) as f:
-        toml, hdf5 = list(f)
-    ds = datastore.read(fname)
-    ds.toml = toml
-    return ds
-
-
 class _Workflow:
     # workflow objects are instantiated by the function `read_many`
     # prefix is empty unless we are in a multi-workflow

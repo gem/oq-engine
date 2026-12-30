@@ -594,21 +594,6 @@ def _zero_source_data(sdata):
     return out
 
 
-def get_src_mutex(srcs):
-    """
-    :param srcs: a list of sources with weights and the same grp_id
-    :returns: a dictionary grp_id -> {'src_id': [...], 'weight': [...]}
-    """
-    grp_ids = [src.grp_id for src in srcs]
-    [grp_id] = set(grp_ids)
-    ok = all(hasattr(src, 'mutex_weight') for src in srcs)
-    if not ok:
-        return {grp_id: {}}
-    dic = dict(src_ids=U32([src.id for src in srcs]),
-               weights=F64([src.mutex_weight for src in srcs]))
-    return {grp_id: dic}
-
-
 def read_ctx_by_grp(dstore):
     """
     :param dstore: DataStore instance

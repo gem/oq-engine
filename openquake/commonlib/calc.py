@@ -342,20 +342,6 @@ def compactify(arrayN2):
     return out
 
 
-# used in event_based_risk
-def compactify3(arrayN3, maxsize=1_000_000):
-    """
-    :param arrayN3: an array with columns (idx, start, stop)
-    :returns: a shorter array with columns (start, stop)
-    """
-    out = []
-    for rows in general.block_splitter(
-            arrayN3, maxsize, weight=lambda row: row[2]-row[1]):
-        arr = numpy.vstack(rows)[:, 1:]
-        out.append(compactify(arr))
-    return numpy.concatenate(out)
-
-
 ##############################################################
 # logic for building the GMF slices used in event_based_risk #
 ##############################################################

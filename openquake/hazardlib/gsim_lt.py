@@ -153,19 +153,6 @@ def keyno(branch_id, bsno, brno, base=BASE183):
     return base[brno] + str(bsno)
 
 
-# currently not used
-def get_trts(gsim_logic_tree_file):
-    """
-    Parse the file and returns the full set of tectonic region types
-    """
-    trts = set()
-    lt = nrml.read(gsim_logic_tree_file).logicTree
-    for nd in lt:
-        for node in bsnodes(gsim_logic_tree_file, nd):
-            trts.add(node['applyToTectonicRegionType'])
-    return trts
-
-
 class IMTWeigher:
     """
     A class to manage IMT-dependent weights in the gsim logic tree
@@ -418,12 +405,6 @@ class GsimLogicTree(lt.AbstractLogicTree):
             for gsim in self.values[trt]:
                 site_params.update(gsim.REQUIRES_SITES_PARAMETERS)
         return site_params
-
-    def has_imt_weights(self):
-        """
-        :returns: True if the logic tree has IMT-dependend weights
-        """
-        return any(len(br.weight.dic) > 1 for br in self.branches)
 
     def check_imts(self, imts):
         """

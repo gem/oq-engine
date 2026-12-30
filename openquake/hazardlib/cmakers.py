@@ -105,26 +105,6 @@ class ContextMakerSequence(Sequence):
                     pmaps[smr].update_indep(poes, ctxt, tom.time_span, orate)
         return [pmap.to_rates() for pmap in pmaps]
 
-    def combine_rates(self, rmap):
-        """
-        :returns: an array of shape (N, L, R) for the given site ID
-        """
-        N, L, G = rmap.array.shape
-        assert self.Gt == G, (self.Gt, G)
-        maxr = 0
-        for cm in self.cmakers:
-            for rlzs in cm.gsims.values():
-                maxr = max(maxr, rlzs[-1])
-        r0 = numpy.zeros((N, L, maxr + 1))
-        g = 0
-        for cm in self.cmakers:
-            for i, rlzs in enumerate(cm.gsims.values()):
-                rates = rmap.array[:, :, g]
-                for rlz in rlzs:
-                    r0[:, :, rlz] += rates
-                g += 1
-        return r0
-
     def __repr__(self):
         name = self.__class__.__name__
         return f'<{name} Gt={self.Gt}, groups={len(self.inverse)}>'
@@ -252,17 +232,3 @@ def read_full_lt_by_label(dstore, full_lt=None):
         gids = dic[label].get_gids(unique_trt_smrs)
         numpy.testing.assert_equal(gids, default_gids)
     return dic
-
-
-# used in event_based
-def read_cmaker(dstore, trt_smr):
-    """
-    :param dstore: a DataStore-like object
-    :returns: a ContextMaker instance
-    """
-    oq = dstore['oqparam']
-    full_lt = dstore['full_lt']
-    trts = list(full_lt.gsim_lt.values)
-    trt = trts[trt_smr // len(full_lt.sm_rlzs)]
-    rlzs_by_gsim = full_lt._rlzs_by_gsim(trt_smr)
-    return ContextMaker(trt, rlzs_by_gsim, oq)

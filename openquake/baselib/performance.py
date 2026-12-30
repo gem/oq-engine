@@ -31,7 +31,6 @@ import collections
 import tracemalloc
 from datetime import datetime
 from contextlib import contextmanager
-from decorator import decorator
 import psutil
 import numpy
 import numba
@@ -470,23 +469,6 @@ class Monitor(object):
                 msg, self.duration, self.counts)
         else:
             return '<%s>' % msg
-
-
-def vectorize_arg(idx):
-    """
-    Vectorize a function efficiently, if the argument with index `idx` contains
-    many repetitions.
-    """
-    def caller(func, *args):
-        args = list(args)
-        uniq, inv = numpy.unique(args[idx], return_inverse=True)
-        res = []
-        for arg in uniq:
-            args[idx] = arg
-            res.append(func(*args))
-        return numpy.array(res)[inv]
-
-    return decorator(caller)
 
 
 # numba helpers

@@ -45,35 +45,7 @@ U32 = numpy.uint32
 stat_dt = numpy.dtype([('mean', F32), ('stddev', F32)])
 
 
-def get_rup_data(ebruptures):
-    dic = {}
-    for ebr in ebruptures:
-        point = ebr.rupture.surface.get_middle_point()
-        dic[ebr.id] = (ebr.rupture.mag, point.x, point.y, point.z)
-    return dic
-
 # ############################### exporters ############################## #
-
-
-def tag2idx(tags):
-    return {tag: i for i, tag in enumerate(tags)}
-
-
-def _loss_type(ln):
-    if ln[-4:] == '_ins':
-        return ln[:-4]
-    return ln
-
-
-def get_aggtags(dstore):
-    # returns a list of tag tuples
-    if 'agg_keys' in dstore:  # there was an aggregate_by
-        aggtags = [ln.decode('utf8').split(',')
-                   for ln in dstore['agg_keys'][:]]
-        aggtags += [('*total*',) * len(aggtags[0])]
-    else:  # np aggregate_by
-        aggtags = [()]
-    return aggtags
 
 
 def _aggrisk(oq, aggids, aggtags, agg_values, aggrisk, md, dest):
@@ -349,16 +321,6 @@ def export_event_loss_table(ekey, dstore):
     return writer.getsaved()
 
 
-def _compact(array):
-    # convert an array of shape (a, e) into an array of shape (a,)
-    dt = array.dtype
-    a, e = array.shape
-    lst = []
-    for name in dt.names:
-        lst.append((name, (dt[name], e)))
-    return array.view(numpy.dtype(lst)).reshape(a)
-
-
 # this is used by classical_risk
 @export.add(('loss_curves-rlzs', 'csv'), ('loss_curves-stats', 'csv'),
             ('loss_curves', 'csv'))
@@ -521,23 +483,6 @@ def get_loss_maps(dstore, kind):
             scientific.loss_maps, loss_curves, oq.conditional_loss_poes)
         return loss_maps
     raise KeyError('loss_maps/loss_curves missing in %s' % dstore)
-
-
-def get_paths(rlz):
-    """
-    :param rlz:
-        a logic tree realization (composite or simple)
-    :returns:
-        a dict {'source_model_tree_path': string, 'gsim_tree_path': string}
-    """
-    dic = {}
-    if hasattr(rlz, 'sm_lt_path'):  # composite realization
-        dic['source_model_tree_path'] = '_'.join(rlz.sm_lt_path)
-        dic['gsim_tree_path'] = '_'.join(rlz.gsim_lt_path)
-    else:  # simple GSIM realization
-        dic['source_model_tree_path'] = ''
-        dic['gsim_tree_path'] = '_'.join(rlz.lt_path)
-    return dic
 
 
 @export.add(('bcr-rlzs', 'csv'), ('bcr-stats', 'csv'))

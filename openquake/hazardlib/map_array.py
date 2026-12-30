@@ -26,7 +26,7 @@ from openquake.baselib.performance import compile
 from openquake.hazardlib.tom import get_pnes, PoissonTOM
 from openquake.hazardlib.contexts.computer import gen_poes, gen_poes_by_mag
 from openquake.hazardlib.hazard_maps import (
-    EPSILON as EPSILON, compute_hazard_maps, compute_hmaps as compute_hmaps,
+    EPSILON as EPSILON, compute_hmaps as compute_hmaps,
     get_mean_curve as get_mean_curve, check_hmaps as check_hmaps,
     get_lvl as get_lvl, get_poe_from_mean_curve as get_poe_from_mean_curve)
 
@@ -48,24 +48,6 @@ def combine_probs(array, other, rlzs):
             if other[li] != 0.:
                 array[li, ri] = (
                     1. - (1. - array[li, ri]) * (1. - other[li]))
-
-
-def gen_chunks(sids, num_chunks):
-    """
-    :yields: chunkno, mask
-    """
-    if num_chunks == 1:
-        yield 0, slice(None)
-    else:
-        idxs = sids % num_chunks  # indices in the range 0..num_chunks-1
-        idx = numpy.unique(idxs)
-        if len(idx) == 1:  # there is a single chunk
-            yield idx[0], slice(None)
-        else:
-            for i in idx:
-                ok = idxs == i
-                if ok.any():
-                    yield i, ok
 
 
 def size(imtls):
@@ -358,25 +340,6 @@ class MapArray(object):
             rates = to_rates(self.array, self.sids, g, i, 0)
             outs.append(rates)
         return numpy.concatenate(outs, dtype=rates_dt)
-
-    def interp4D(self, imtls, poes):
-        """
-        :param imtls: a dictionary imt->imls with M items
-        :param poes: a list of P PoEs
-        :returns: an array of shape (N, M, P, Z)
-        """
-        poes3 = self.array
-        N, _L, Z = poes3.shape
-        M = len(imtls)
-        P = len(poes)
-        L1 = len(imtls[next(iter(imtls))])
-        hmap4 = numpy.zeros((N, M, P, Z))
-        for m, imt in enumerate(imtls):
-            slc = slice(m*L1, m*L1 + L1)
-            for z in range(Z):
-                hmap4[:, m, :, z] = compute_hazard_maps(
-                    poes3[:, slc, z], imtls[imt], poes)
-        return hmap4
 
     # dangerous since it changes the shape by removing sites
     def remove_zeros(self):

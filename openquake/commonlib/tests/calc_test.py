@@ -2,7 +2,7 @@ import unittest
 import numpy
 from openquake.baselib import general
 from openquake.hazardlib.sourceconverter import SourceConverter
-from openquake.hazardlib.map_array import compute_hazard_maps
+from openquake.hazardlib.hazard_maps import compute_hazard_maps
 
 converter = SourceConverter(
     investigation_time=50.,

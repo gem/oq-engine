@@ -100,18 +100,6 @@ def compute_disagg(dstore, ctxt, sitecol, cmaker, bin_edges, src_mutex, rwdic,
     return out
 
 
-def get_outputs_size(shapedic, disagg_outputs, Z):
-    """
-    :returns: the total size of the outputs
-    """
-    tot = AccumDict(accum=0)
-    for out in disagg_outputs:
-        tot[out] = 8
-        for key in out.lower().split('_'):
-            tot[out] *= shapedic[key]
-    return tot * shapedic['N'] * shapedic['M'] * shapedic['P'] * Z
-
-
 def output_dict(shapedic, disagg_outputs, Z):
     N, M, P = shapedic['N'], shapedic['M'], shapedic['P']
     dic = {}

@@ -239,14 +239,6 @@ class TagCollection(object):
         """
         return '%s=%s' % (tagname, decode(getattr(self, tagname)[tagidx]))
 
-    def get_tagvalues(self, tagnames, tagidxs):
-        """
-        :returns: the tag associated to the given tagname and tag index
-        """
-        values = tuple(getattr(self, tagname)[tagidx + 1]
-                       for tagidx, tagname in zip(tagidxs, tagnames))
-        return values
-
     def get_aggkey(self, alltagnames):
         """
         :param alltagnames: array of (Ag, T) tag names
@@ -388,16 +380,6 @@ class AssetCollection(object):
         :returns: the tagnames
         """
         return self.tagcol.tagnames
-
-    def num_taxonomies_by_site(self):
-        """
-        :returns: an array with the number of assets per each site
-        """
-        dic = general.group_array(self.array, 'site_id')
-        num_taxonomies = numpy.zeros(self.tot_sites, U32)
-        for sid, arr in dic.items():
-            num_taxonomies[sid] = len(numpy.unique(arr['taxonomy']))
-        return num_taxonomies
 
     def get_aids_by_tag(self):
         """
