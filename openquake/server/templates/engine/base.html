@@ -6,7 +6,6 @@
   <link href="{{ STATIC_URL }}img/favicon.png" rel="shortcut icon" type="image/png"/>
   <link href="{{ STATIC_URL }}css/base.css" rel="stylesheet" type="text/css" />
   <link href="{{ STATIC_URL }}font/lato_font.css" rel="stylesheet" type="text/css" />
-  <link href="{{ STATIC_URL }}css/assets.min.css" rel="stylesheet" type="text/css" />
   <link href="{{ STATIC_URL }}css/engine.css" rel="stylesheet" type="text/css" />
   {% if application_mode == 'AELO' %}
   <link href="{{ STATIC_URL }}css/aelo.css" rel="stylesheet" type="text/css" />
@@ -106,13 +105,14 @@
   {% endblock footer %}
   {% block scripts %}
   <script type="text/javascript" src="{{ STATIC_URL }}lib/html5shiv/js/html5shiv.min.js"></script>
-  <script type="text/javascript" src="{{ STATIC_URL }}lib/jquery/js/jquery-1.9.1.js"></script>
-  <script type="text/javascript" src="{{ STATIC_URL }}lib/jquery/js/jquery-ui-1.10.3.custom.js"></script>
-  <script type="text/javascript" src="{{ STATIC_URL }}js/assets.min.js"></script>
+  <script type="text/javascript" src="{{ STATIC_URL }}lib/jquery/js/jquery-3.7.1.min.js"></script>
+  {# of Bootstrap 2, the pages use only the modal dialogs #}
+  <script type="text/javascript" src="{{ STATIC_URL }}lib/bootstrap/js/bootstrap-transition-2.3.2.js"></script>
+  <script type="text/javascript" src="{{ STATIC_URL }}lib/bootstrap/js/bootstrap-modal-2.3.2.js"></script>
   <script type="text/javascript" src="{{ STATIC_URL }}lib/bootstrap-extend/js/jasny-bootstrap.min.js"></script>
   <script type="text/javascript" src="{{ STATIC_URL }}lib/underscore/js/underscore-min.js"></script>
   <script type="text/javascript" src="{{ STATIC_URL }}lib/backbone/js/backbone-min.js"></script>
-  <script type="text/javascript" src="{{ STATIC_URL }}lib/jquery/js/jquery.form-3.44.0.js"></script>
+  <script type="text/javascript" src="{{ STATIC_URL }}lib/jquery/js/jquery.form-4.3.0.min.js"></script>
   <script type="text/javascript" src="{{ STATIC_URL }}lib/outdatedbrowser/outdatedbrowser.min.js"></script>
   {% endblock scripts %}
 

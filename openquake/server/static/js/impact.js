@@ -571,7 +571,11 @@ window.initImpactForm = function() {
             $('#strike').val('strike' in data ? data.strike : '0');
             $('#local_timestamp').val(data.local_timestamp);
             show_local_weekday(data.local_timestamp);
-            $('#time_event').val(data.time_event);
+            // without a local time (e.g. for a rupture given in NRML) no
+            // time_event is sent: keep the default, since jQuery leaves the
+            // select empty for a value that is not among its options
+            $('#time_event').val(
+                data.time_event || window.IMPACT.impact_form_defaults['time_event']);
             // NOTE: due to security restrictions in web browsers, it is not possible to programmatically
             //       set a specific file in an HTML file input element using JavaScript or jQuery,
             //       therefore we can not pre-populate the rupture_file_input with the rupture_file
