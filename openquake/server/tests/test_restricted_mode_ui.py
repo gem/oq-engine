@@ -19,8 +19,11 @@
 # NB: run these tests with OQ_APPLICATION_MODE=RESTRICTED,
 import json
 import re
+from urllib.parse import urljoin
 
+import h5py
 import pytest
+from openquake.commonlib.logs import dbcmd
 from openquake.server.tests.pages.engine_page import EnginePage
 from openquake.server.tests.pages.login_page import LoginPage
 from playwright.sync_api import Error as PlaywrightError
@@ -383,3 +386,38 @@ class TestCalculationTable:
             'ValueError: x')
         for name in ['ajax', 's']:
             assert page.evaluate(f'typeof window.{name}') == 'undefined'
+
+
+@pytest.mark.parametrize('user', [1], indirect=True)
+@pytest.mark.parametrize('application_mode', ['RESTRICTED'], indirect=True)
+def test_outputs_table(authenticated_page, user, test_credentials,
+                       tmp_path):
+    # the outputs page renders the list of outputs with its template; the
+    # job is in the database, with an empty datastore, while the list of
+    # outputs is served by the test
+    page = authenticated_page
+    username = test_credentials['username']
+    job_id = dbcmd('create_job', str(tmp_path), 'classical', 'Outputs',
+                   username)
+    try:
+        dbcmd('update_job', job_id,
+              {'status': 'complete', 'is_running': False})
+        h5py.File(tmp_path / f'calc_{job_id}.hdf5', 'w').close()
+        outputs = [
+            dict(id=1, name='Hazard Curves', type='hcurves', size_mb=0.5,
+                 outtypes=['csv', 'xml']),
+            dict(id=2, name='Uniform Hazard Spectra', type='uhs',
+                 size_mb=None, outtypes=['csv'])]
+        page.route(f'**/v1/calc/{job_id}/result/list',
+                   lambda route: route.fulfill(json=outputs))
+        page.goto(urljoin(page.url, f'/engine/{job_id}/outputs'))
+        rows = page.locator('#output_table > tbody > tr')
+        expect(rows).to_have_count(2)
+        expect(rows.locator('> td:nth-child(2)')).to_have_text(
+            ['Hazard Curves', 'Uniform Hazard Spectra'])
+        expect(rows.nth(0).get_by_role('link')).to_have_text(
+            ['Download csv', 'Download xml'])
+        expect(rows.nth(1).get_by_role('link')).to_have_text(
+            ['Download csv'])
+    finally:
+        dbcmd('del_calc', job_id, username, False)

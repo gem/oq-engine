@@ -387,8 +387,9 @@ var CalculationTable = Backbone.View.extend({
             this.render_pagination();
             return;
         }
+        // _.template compiles the template into a function of the data
         var table_html = _.template(
-            $('#calculation-table-template').html(), {
+            $('#calculation-table-template').html())({
                 calculations: this.calculations.models
             });
         // Keep row nodes stable across unchanged polls so a refresh cannot

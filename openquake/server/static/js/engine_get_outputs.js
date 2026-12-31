@@ -27,9 +27,7 @@
                 /* whatever happens to any calculation, re-render the table */
                 _.bindAll(this, 'render');
                 this.outputs = options.outputs;
-                this.outputs.bind('reset', this.render);
-                this.outputs.bind('add', this.render);
-                this.outputs.bind('remove', this.render);
+                this.outputs.on('reset add remove', this.render);
 
                 /* if false, it prevents the table to be refreshed */
                 this.can_be_rendered = true;
@@ -41,8 +39,10 @@
                 if (!this.can_be_rendered) {
                     return;
                 };
-                this.$el.html(_.template($('#output-table-template').html(),
-                                         { outputs: this.outputs.models }));
+                // _.template compiles the template into a function of the
+                // data
+                this.$el.html(_.template($('#output-table-template').html())(
+                    { outputs: this.outputs.models }));
             }
         });
 
