@@ -15,19 +15,6 @@ OpenQuake project. The public repository is available on github:
 http://github.com/gem/oq-engine. A mailing list is available as well:
 http://groups.google.com/group/openquake-users.
 
-Installation
-------------
-
-`openquake.baselib` is currently part of the OpenQuake engine and can be
-installed simply with
-
-```
-$ pip install openquake.engine
-```
-
-or in several other ways, see
-https://github.com/gem/oq-engine/blob/master/README.md
-
 License
 -------
 openquake.baselib is licensed under terms of GNU Affero General Public

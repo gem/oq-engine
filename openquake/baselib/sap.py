@@ -163,7 +163,8 @@ def pkg2dic(pkg):
         for name in os.listdir(path):
             fname = os.path.join(path, name)
             dotname = pkg.__name__ + '.' + name
-            if os.path.isdir(fname) and '__init__.py' in os.listdir(fname):
+            if (os.path.isdir(fname) and name != '__pycache__'
+                and name != 'tests' and '__init__.py' in os.listdir(fname)):
                 subdic = pkg2dic(importlib.import_module(dotname))
                 if subdic:
                     dic[name] = subdic

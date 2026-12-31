@@ -199,6 +199,14 @@ copy of the Engine::
 	$ . /path/to/myvenv/bin/activate
 	$ pip3 install openquake.engine
 
+.. note::
+
+   Geospatial libraries (such as GDAL, PROJ, Shapely, Fiona and GeoPandas)
+   are tricky to install and to keep compatible with each other. Make sure
+   that you are using the exact versions required by the engine, as listed
+   in the geospatial packages section of the ``pyproject.toml`` file in the
+   engine repository. Installing different versions is not supported.
+
 
 ##########################################################
 'The openquake master lost its controlling terminal' error

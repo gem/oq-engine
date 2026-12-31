@@ -22,10 +22,12 @@
     ping:
 
   - name: check OS and get variable
-    debug: msg={{ansible_facts['distribution']}}-{{ansible_facts['distribution']}}-{{ansible_host}}-{{inventory_hostname}}-{{group_names}}
+    debug:
+      msg: "{{ ansible_facts['distribution'] }}-{{ ansible_facts['distribution_version'] }}-{{ ansible_host }}-{{ inventory_hostname }}-{{ group_names }}"
 
   - name: check OS and get eth1 information
-    debug: msg={{ top_nfs }}_{{ ansible_eth1.ipv4.address }}/{{ ansible_eth1.ipv4.netmask }}{{ nfs_serv_opts }}
+    debug:
+      msg: "{{ top_nfs }}_{{ ansible_facts['eth1']['ipv4']['address'] }}/{{ ansible_facts['eth1']['ipv4']['netmask'] }}{{ nfs_serv_opts }}"
   
 # Create Shared for NFS
 #
@@ -72,7 +74,7 @@
       - name: Ensure NFS utilities are installed on Debian master
         apt:
           name: "{{ item }}"
-          state: latest
+          state: present
         loop:  [nfs-kernel-server, netbase, net-tools, vim]
   
       - name: Enable NFS server service on Debian master
@@ -81,7 +83,7 @@
           enabled: yes
           state: started
           masked: no
-        with_items:
+        loop:
            - nfs-kernel-server
 
       - name: Disable rpcbind service on Debian master
@@ -108,10 +110,13 @@
 #          line: "{{ top_nfs }}   {{ ansible_eth1.ipv4.network }}/{{ ansible_eth1.ipv4.netmask }}{{ nfs_serv_opts }}"
           line: "{{ top_nfs }}   {{ ansible_facts['eth1']['ipv4']['network'] }}/{{ ansible_facts['eth1']['ipv4']['netmask'] }}{{ nfs_serv_opts }}"
 
+      - name: Apply the new NFS export immediately
+        command: exportfs -ra
+
   - name: Ensure NFS utilities are installed on Debian worker
     apt:
       name: "{{ item }}"
-      state: latest
+      state: present
     loop:  [nfs-common, netbase, net-tools, vim]
     when: "'worker' in group_names and ansible_facts['distribution'] == 'Debian' "
 
@@ -139,7 +144,7 @@
         dnf:
           name: nfs-utils
           update_cache: yes
-          state: latest  
+          state: present
 
       - name: Enable NFS server service on Rocky master
         systemd:
@@ -147,7 +152,7 @@
           enabled: yes
           state: started
           masked: no
-        with_items:
+        loop:
            - nfs-server
            - rpcbind
 
@@ -167,15 +172,27 @@
           path: /etc/exports
           line: "{{ top_nfs }}  {{ ansible_facts['eth1']['ipv4']['network'] }}/{{ ansible_facts['eth1']['ipv4']['netmask'] }}{{ nfs_serv_opts }}"
 
+      - name: Apply the new NFS export immediately
+        command: exportfs -ra
+
+  - name: Wait for the NFS server to listen on port 2049
+    ansible.builtin.wait_for:
+      host: "{{ server_host }}"
+      port: 2049
+      timeout: 300
+    when: "'worker' in group_names"
+
   - name: Set Mountpoints "{{ shared_nfs }}" for Openquake on Worker Cluster
-    command: mount.nfs4 "{{ server_host }}:" "{{ top_nfs }}"
+    ansible.posix.mount:
+      path: "{{ top_nfs }}"
+      src: "{{ server_host }}:/"
+      fstype: nfs4
+      opts: "{{ nfs_mount_opts }}"
+      state: mounted
     register: mount_share_nfsv4
-    #mount:
-    #  path: "{{ top_nfs }}"
-    #  src: "{{ server_host }}:/"
-    #  fstype: nfs4
-    #  opts: "{{ nfs_mount_opts }}"
-    #  state: mounted
+    until: mount_share_nfsv4 is not failed
+    retries: 6
+    delay: 10
     when: "'worker' in group_names"
 
   - name: Clone github repo only on master node

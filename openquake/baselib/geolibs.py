@@ -5,26 +5,16 @@ heavy and are imported only when they are needed.
 """
 import os
 
-MISSING = ('The geospatial libraries must be installed using our '
-           'requirements.txt files (see https://github.com/gem/oq-engine). '
-           'Only the GEM wheels are tested and guaranteed to work')
-
-try:
-    import fiona  # noqa: F401
-    import pyproj  # noqa: F401
-    from fiona.crs import CRS  # noqa: F401
-except ImportError:
-    raise ImportError(MISSING)
+import fiona  # noqa: F401
+import pyproj  # noqa: F401
+from fiona.crs import CRS  # noqa: F401
 
 
 def get_geopandas():
     """
     :returns: the geopandas module
     """
-    try:
-        import geopandas
-    except ImportError:
-        raise ImportError(MISSING)
+    import geopandas
     return geopandas
 
 
@@ -36,9 +26,6 @@ def get_gdal():
     # 'ERROR 1: PROJ: proj_create_from_name: Cannot find proj.db'
     if 'PROJ_DATA' not in os.environ:
         os.environ['PROJ_DATA'] = pyproj.datadir.get_data_dir()
-    try:
-        from osgeo import gdal
-    except ImportError:
-        raise ImportError(MISSING)
+    from osgeo import gdal
     gdal.UseExceptions()
     return gdal

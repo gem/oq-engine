@@ -323,12 +323,9 @@ def init_worker(title):
     except ValueError:
         # signal only works in the main thread
         pass
-    try:
-        from setproctitle import setproctitle
-    except ImportError:
-        pass
-    else:
-        setproctitle(title)
+    from setproctitle import setproctitle
+    setproctitle(title)
+
     Starmap.on = True
     warnings.filterwarnings('ignore', category=DeprecationWarning)
     warnings.filterwarnings('ignore', category=UserWarning)

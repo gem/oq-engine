@@ -19,15 +19,19 @@
 """
 Test related to code in openquake/utils/general.py
 """
+import os
 import unittest.mock as mock
 import unittest
 import numpy
+import openquake
 from operator import attrgetter
 from collections import namedtuple
 from openquake.baselib.general import (
     block_splitter, split_in_blocks, assert_close, rmsdiff,
     deprecated, DeprecationWarning, cached_property,
-    compress, decompress, random_choice, get_duplicates, check_dependencies)
+    compress, decompress, random_choice, get_duplicates)
+from openquake.baselib.importchecker import (
+    check_imports, KNOWN, DEFAULT_EXCLUDES, LOCAL_MODULES, OPTIONAL)
 
 
 class BlockSplitterTestCase(unittest.TestCase):
@@ -236,4 +240,12 @@ def test_get_duplicates():
 
 
 def test_check_dependencies():
-    check_dependencies()
+    if 'site-packages' in openquake.__path__[0]:
+        raise unittest.SkipTest(
+            'not a development installation: pyproject.toml is not '
+            'available in %s' % openquake.__path__[0])
+    root = os.path.dirname(openquake.__path__[0])
+    r = check_imports(root, excludes=DEFAULT_EXCLUDES, known=KNOWN,
+                      local_modules=LOCAL_MODULES, optional_kw=OPTIONAL)
+    assert not r.missing and not r.guarded_core, (
+        r.missing, list(r.guarded_core))

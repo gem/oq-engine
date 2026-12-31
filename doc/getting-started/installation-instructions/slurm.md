@@ -81,20 +81,22 @@ following, `3.XX` stands for the number of the engine version to install.
 The current documentation was written for engine 3.27.
 
 Here are the installations instructions to create modules for
-engine 3.XX assuming you have python3.11 installed as modules.
+engine 3.XX assuming you have python3.13 installed as modules.
 
 We recommend choosing a base path for openquake and then installing 
 the different versions using the release number, in our example /apps/openquake/3.XX.
 This will create different modules for different releases
 
+Make a user installation with the `install.py` script, which creates the
+virtualenv and installs the engine with all its dependencies: do not install
+the requirements or the engine with `pip` by hand.
+
 ```
-# module load python/3.11
+# module load python/3.13
 # mkdir /apps/openquake
-# python3.11 -m venv /apps/openquake/3.XX
-# source /apps/openquake/3.XX/bin/activate
-# pip install -U pip
-# pip install -r https://github.com/gem/oq-engine/raw/engine-3.XX/requirements-py310-linux64.txt
-# pip install openquake.engine==3.XX
+# curl -L -O https://github.com/gem/oq-engine/raw/engine-3.27/install.py
+# python3.13 install.py user --venv /apps/openquake/3.27 --version=engine-3.27
+```
 ```
 Then you have to define the module file. In our cluster it is located in
 `/apps/Modules/modulefiles/openquake/3.XX`, please use the appropriate
@@ -111,7 +113,7 @@ proc ModulesHelp { } {
 module-whatis   "loads the OpenQuake 3.XX environment"
 
 set     version         3.XX
-set     root    /apps/openquake/3.XX 
+set     root    /apps/openquake/3.XX
 
 prepend-path    LD_LIBRARY_PATH $root/lib64
 prepend-path    MANPATH         $root/share/man

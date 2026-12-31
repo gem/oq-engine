@@ -148,7 +148,12 @@ def add_borders(
             pc = PatchCollection(
                 patches, facecolor=facecolor, edgecolor=edgecolor,
                 linewidth=linewidth, alpha=alpha, zorder=zorder)
-            ax.add_collection(pc)
+            # the borders are clipped to the viewport and must not take
+            # part in the autoscaling: with matplotlib >= 3.11 autolim=True
+            # requests an autoscale, so redraw from xlim_changed during
+            # autoscale_view makes the view limits stale again, causing an
+            # infinite recursion with interactive backends (e.g. macosx)
+            ax.add_collection(pc, autolim=False)
             state['coll'] = pc
 
         # Draw without full GUI refresh for speed

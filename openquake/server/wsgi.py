@@ -18,11 +18,7 @@
 
 import os
 import logging
-try:
-    from setproctitle import setproctitle
-except ImportError:
-    def setproctitle(title):
-        """Do nothing when setproctitle is unavailable."""
+from setproctitle import setproctitle
 
 from openquake.baselib import config, use_server
 from openquake.commonlib import dbapi

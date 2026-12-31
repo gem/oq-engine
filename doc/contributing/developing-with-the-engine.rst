@@ -44,15 +44,9 @@ outputs and the IPT tool to prepare the required input files (except
 the hazard models). Unless you are developing for such tools you can
 safely ignore them.
 
-The first thing to do
----------------------
-
-The first thing to do if you want to develop with the engine is to remove any non-development installation of the engine
-that you may have. While it is perfectly possible to install on the same machine both a development and a production
-instance of the engine (it is enough to configure the port of the WebUI) it is easier to work with a
-single instance. In that way you will have a single code base and no risks of editing the wrong code. A development
-installation the engine works as any other development installation in Python: you should clone the engine repository,
-create and activate a virtualenv and then perform a *pip install -e* . from the engine main directory, as normal. You can
+If you want to develop with the engine, you should clone the engine repository
+and then run ``python3 install.py devel`` from the engine main directory. This creates the development virtualenv
+in ``$HOME/openquake`` and installs the engine in editable mode from the local repository. You can
 find the details here:
 
 :ref:`development page <development>`

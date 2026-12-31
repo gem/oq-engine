@@ -9,25 +9,26 @@ on:
         required: true
   schedule:
     - cron: "33 12 * * *"
-  push:
-    branches: [ ae-upgrade ]
+  pull_request:
 
 jobs:
 
   install_and_upgrade:
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     env:
-      GITHUB_PULL_REQUEST: ${{ github.event.number }}
-      GITHUB_DEF_BR:  ${{ github.event.repository.default_branch }}
-      GITHUB_REF:  ${{ github.ref }}
-      GITHUB_HD_REF:  ${{ github.head_ref }}
-      GITHUB_BS_REF:  ${{ github.base_ref }}
+      # GITHUB_PULL_REQUEST: ${{ github.event.number }}
+      # GITHUB_DEF_BR: ${{ github.event.repository.default_branch }}
+      # GITHUB_BASE_REF: ${{ github.base_ref }}
+      # FROM_FORK: ${{ github.event.pull_request.head.repo.fork }}
+      GITHUB_REF: ${{ github.ref }}
+      GITHUB_HEAD_REF: ${{ github.head_ref }}
       BASELINE_REF: v3.26.2
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-24.04]
-          #os: [macos-latest, windows-latest, ubuntu-latest]
-        python-version: ["3.12"]
+        python-version: ["3.13"]
     #
     steps:
     # This Checkout use git-ref keyword from dispatch
@@ -74,14 +75,32 @@ jobs:
           > "$RUNNER_TEMP/pre-upgrade-jobs"
         test -s "$RUNNER_TEMP/pre-upgrade-jobs"
       shell: bash
-    - name: Upgrade engine to the current master
+    - name: Extract Branch Name
+      shell: bash
+      run: |
+        if [ "${{ github.event.inputs.git-ref }}" ]; then
+            echo "wflow_branch=${GITHUB_HEAD_REF:-${GITHUB_REF#refs/heads/}}"
+            echo "wflow_branch=${GITHUB_HEAD_REF:-${GITHUB_REF#refs/heads/}}" >> $GITHUB_OUTPUT
+            echo "branch=${{ github.event.inputs.git-ref }}"
+            echo "branch=${{ github.event.inputs.git-ref }}" >> $GITHUB_OUTPUT
+        else
+            echo "wflow_branch=${GITHUB_HEAD_REF:-${GITHUB_REF#refs/heads/}}"
+            echo "wflow_branch=${GITHUB_HEAD_REF:-${GITHUB_REF#refs/heads/}}" >> $GITHUB_OUTPUT
+            echo "branch=${GITHUB_HEAD_REF:-${GITHUB_REF#refs/heads/}}"
+            echo "branch=${GITHUB_HEAD_REF:-${GITHUB_REF#refs/heads/}}" >> $GITHUB_OUTPUT
+        fi
+      id: extract_branch
+    - name: Upgrade engine to the current master or use PR branch
       env:
+          WFLOW_BRANCH: ${{ steps.extract_branch.outputs.wflow_branch }}
+          BRANCH: ${{ steps.extract_branch.outputs.branch }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
         # Stop both legacy services while leaving the server database in place.
         sudo env "PATH=$PATH" python "$RUNNER_TEMP/baseline-install.py" server --remove
         sudo test -f /opt/openquake/oqdata/db.sqlite3
-        sudo env "PATH=$PATH" python install.py server --version=master
+        echo "Branch: $BRANCH"
+        sudo env "PATH=$PATH" python install.py server --version=${BRANCH}
         source /opt/openquake/venv/bin/activate
         curl --fail --silent --show-error --max-time 3 --retry 30 \
           --retry-connrefused --retry-delay 1 --retry-max-time 60 \
