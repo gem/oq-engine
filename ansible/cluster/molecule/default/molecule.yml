@@ -52,7 +52,7 @@ provisioner:
   name: ansible
   config_options:
     defaults:
-      stdout_callback: yaml
+      callback_result_format: yaml
       ansible_verbosity: 1
   lint:
     ansible-lint

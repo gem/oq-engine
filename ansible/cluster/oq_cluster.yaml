@@ -7,7 +7,6 @@
   gather_facts: yes
   become: yes
   vars:
-    ansible_stdout_callback: yaml
     venv_dir: /opt/openquake
     venv_bin: "{{ venv_dir }}/bin"
     server_host: "{{hostvars['server']['ansible_host']}}"
@@ -45,14 +44,14 @@
     - name: Enable dnf-plugins-core on Rocky
       dnf:
         name: dnf-command(config-manager)
-        state: latest
+        state: present
         update_cache: yes
       when: ansible_facts['distribution'] == 'Rocky'
 
     - name: Enable EPEL Repository on Rocky
       dnf:
         name: epel-release
-        state: latest
+        state: present
         update_cache: yes
       when:
         - ansible_facts['distribution'] == 'Rocky'
@@ -78,7 +77,7 @@
           - strace
           - htop
           - lsof
-        state: latest
+        state: present
         update_cache: yes
       when:
         - ansible_facts['distribution'] == 'Rocky'
@@ -101,20 +100,13 @@
 
     - name: Add IP address of all hosts to all hosts
       lineinfile:
-        dest: /etc/hosts
+        path: /etc/hosts
         regexp: '.*{{ item }}$'
         line: "{{ hostvars[item].ansible_host }} {{item}}"
         state: present
       when: hostvars[item].ansible_host is defined
-      with_items: "{{ groups.all }}"
-
-  tasks:
-
+      loop: "{{ groups.all }}"
 
 - import_playbook: inst_nfs.yaml
-  when: "'master' in group_names"
-
-- import_playbook: inst_nfs.yaml
-  when: "'worker' in group_names"
 
 - import_playbook: oq_zmq.yaml

@@ -100,7 +100,7 @@
         enabled: yes
         state: restarted
         masked: no
-      with_items:
+      loop:
          - openquake-webui.service
 
     - name: Create user to run calculation
