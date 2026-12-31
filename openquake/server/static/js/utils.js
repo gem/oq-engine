@@ -119,7 +119,7 @@ var diaerror = (function () {
               </div>\
             </div>\
         </div>');
-    errorDiv.bind('hide', function () {
+    errorDiv.on('hide', function () {
         $(document).trigger('errorDialog:hidden');
     });
     return {

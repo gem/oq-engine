@@ -233,7 +233,7 @@ window.initImpactForm = function() {
         const request_id = shakemap_versions_request_id;
         let shakemap_selector = $("#shakemap_version");
         shakemap_selector.empty();
-        const usgs_id = $.trim($("#usgs_id").val());
+        const usgs_id = ($("#usgs_id").val() || "").trim();
         if (usgs_id == '') {
             $('input#usgs_id').prop('disabled', false);
             $('input[name="impact_approach"]').prop('disabled', false);
@@ -263,7 +263,7 @@ window.initImpactForm = function() {
         shakemap_versions_request = request;
         request.done(function (data) {
             if (request_id !== shakemap_versions_request_id ||
-                    usgs_id !== $.trim($("#usgs_id").val())) return;
+                    usgs_id !== ($("#usgs_id").val() || "").trim()) return;
             let shakemap_selector = $("#shakemap_version");
             shakemap_selector.empty();
             if (data.shakemap_versions_issue) {
@@ -439,7 +439,7 @@ window.initImpactForm = function() {
             }
             if (selected_approach === 'build_rup_from_usgs') {
                 // retrieve nodal planes only when building rupture from USGS nodal plane solutions
-                const usgs_id = $.trim($("#usgs_id").val());
+                const usgs_id = ($("#usgs_id").val() || "").trim();
                 if (!usgs_id) {
                     return; // guard against empty input
                 }
@@ -524,7 +524,7 @@ window.initImpactForm = function() {
         const selected_approach = get_selected_approach();
         formData.append('approach', selected_approach);
         formData.append('rupture_file', $('#rupture_file_input')[0].files[0]);
-        const usgs_id = $.trim($("#usgs_id").val());
+        const usgs_id = ($("#usgs_id").val() || "").trim();
         if (require_usgs_id() || get_selected_approach() == 'provide_rup_params') {
             // when providing rupture parameters, usgs_id is set to 'UserProvided'
             formData.append('usgs_id', usgs_id);
@@ -691,7 +691,7 @@ window.initImpactForm = function() {
         $('input[name="impact_approach"]').prop('disabled', true);
         $('#station_data_file_loaded').val('');
         var formData = new FormData();
-        const usgs_id = $.trim($("#usgs_id").val());
+        const usgs_id = ($("#usgs_id").val() || "").trim();
         formData.append('usgs_id', usgs_id);
         const shakemap_version = $("#shakemap_version").val();
         if (shakemap_version) {

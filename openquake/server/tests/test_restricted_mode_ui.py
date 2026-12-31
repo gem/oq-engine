@@ -66,6 +66,21 @@ COUNT_URL = re.compile(r'/v1/calc/list/count\?')
 LOG_URL = '**/v1/calc/42/log/*'
 STATUS_URL = '**/v1/calc/42/status'
 
+# record in window.sentFormData the fields of each FormData sent by the
+# page, with the names of the files instead of their contents
+RECORD_FORM_DATA = '''() => {
+    window.sentFormData = [];
+    const send = XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.send = function (body) {
+        if (body instanceof FormData) {
+            window.sentFormData.push(Array.from(body.entries(),
+                ([name, value]) => [
+                    name, value instanceof File ? value.name : value]));
+        }
+        return send.apply(this, arguments);
+    };
+}'''
+
 
 def _job(job_id, status='complete', is_running=False):
     # a calculation as returned by /v1/calc/list
@@ -263,6 +278,35 @@ class TestCalculationTable:
         # one paragraph for each non-empty line
         expect(dialog.locator('.modal-body p')).to_have_text(
             [lines[0], lines[2]])
+
+    # choosing the archives sends the whole form, with the files and the
+    # hidden fields, and the reply adds the new calculation to the table
+    @pytest.mark.parametrize('selector, files, fields', [
+        ('#hazard_archive', ['job.zip', 'other.zip'],
+         [['calculation_type', 'hazard'], ['archive', 'job.zip'],
+          ['archive', 'other.zip'], ['database', 'openquake2']]),
+        ('.btn-file input', ['risk.zip'],
+         [['calculation_type', 'risk'], ['archive', 'risk.zip'],
+          ['hazard_job_id', '42']])])
+    def test_run_upload(self, calc_table, selector, files, fields):
+        page, _ = calc_table
+        # no refresh, so that only the reply to the upload adds the job
+        page.evaluate('closeTimer()')
+        # Playwright does not show the body of a request with files, so
+        # record in the page the fields of the forms sent
+        page.evaluate(RECORD_FORM_DATA)
+        methods = []
+
+        def reply(route):
+            methods.append(route.request.method)
+            route.fulfill(json=_job(43))
+        page.route('**/v1/calc/run', reply)
+        page.locator(selector).set_input_files(files=[
+            {'name': name, 'mimeType': 'application/zip', 'buffer': b'PK'}
+            for name in files])
+        expect(EnginePage(page).get_job_row(43)).to_be_visible()
+        assert methods == ['POST']
+        assert page.evaluate('window.sentFormData') == [fields]
 
     @pytest.mark.parametrize('event', ['cancel', 'focus'])
     def test_continue_dialog_closed(self, calc_table, event):
