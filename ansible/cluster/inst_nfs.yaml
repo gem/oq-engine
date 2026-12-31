@@ -110,6 +110,9 @@
 #          line: "{{ top_nfs }}   {{ ansible_eth1.ipv4.network }}/{{ ansible_eth1.ipv4.netmask }}{{ nfs_serv_opts }}"
           line: "{{ top_nfs }}   {{ ansible_facts['eth1']['ipv4']['network'] }}/{{ ansible_facts['eth1']['ipv4']['netmask'] }}{{ nfs_serv_opts }}"
 
+      - name: Apply the new NFS export immediately
+        command: exportfs -ra
+
   - name: Ensure NFS utilities are installed on Debian worker
     apt:
       name: "{{ item }}"
@@ -169,6 +172,16 @@
           path: /etc/exports
           line: "{{ top_nfs }}  {{ ansible_facts['eth1']['ipv4']['network'] }}/{{ ansible_facts['eth1']['ipv4']['netmask'] }}{{ nfs_serv_opts }}"
 
+      - name: Apply the new NFS export immediately
+        command: exportfs -ra
+
+  - name: Wait for the NFS server to listen on port 2049
+    ansible.builtin.wait_for:
+      host: "{{ server_host }}"
+      port: 2049
+      timeout: 300
+    when: "'worker' in group_names"
+
   - name: Set Mountpoints "{{ shared_nfs }}" for Openquake on Worker Cluster
     ansible.posix.mount:
       path: "{{ top_nfs }}"
@@ -177,6 +190,9 @@
       opts: "{{ nfs_mount_opts }}"
       state: mounted
     register: mount_share_nfsv4
+    until: mount_share_nfsv4 is not failed
+    retries: 6
+    delay: 10
     when: "'worker' in group_names"
 
   - name: Clone github repo only on master node
