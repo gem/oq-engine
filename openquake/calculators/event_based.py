@@ -42,7 +42,8 @@ from openquake.hazardlib.contexts.maker import FarAwayRupture
 from openquake.hazardlib.cmakers import get_cmakers
 from openquake.hazardlib.calc.filters import (
     close_ruptures, nofilter, getdefault, get_distances, SourceFilter)
-from openquake.hazardlib.calc.gmf import GmfComputer, TRUNCATION_THRESHOLD
+from openquake.hazardlib.calc.gmf import (
+    EventSamplingGrid, GmfComputer, TRUNCATION_THRESHOLD)
 from openquake.hazardlib.calc.conditioned_gmfs import (
     ConditionedGmfComputer, build_precomputed, conditionable_imts,
     conditioned, conditioned_ce, grid_crs, use_circulant_conditioning,
@@ -212,7 +213,8 @@ def get_computer(cmaker, ebr, sites, sec_perils=(),
         oq._amplifier, sec_perils)
 
 
-def _event_based(proxies, cmaker, sec_perils, srcfilter, cmon, umon):
+def _event_based(proxies, cmaker, sec_perils, srcfilter, cmon, umon,
+                 event_grid=None):
     oq = cmaker.oq
     se_dt = sig_eps_dt(oq.imtls)
     for proxy in proxies:
@@ -225,6 +227,7 @@ def _event_based(proxies, cmaker, sec_perils, srcfilter, cmon, umon):
         try:
             ebr = proxy.to_ebr(cmaker.trt)
             computer = get_computer(cmaker, ebr, sites, sec_perils)
+            computer.event_grid = event_grid
         except FarAwayRupture:
             continue
         # Unlike sig_eps, mea_tau_phi is not indexed by batch events: it
@@ -305,6 +308,7 @@ def event_based(allrups, cmakers, sids, secperils, dstore, monitor):
         with dstore.borrow():
             sites = dstore['sitecol'].select_sids(sids)
     kdt = KDTree(sites.xyz)  # instantiated once per task
+    grid = EventSamplingGrid(sites)
     for rups, cmaker in zip(allrups, cmakers):
         if not hasattr(cmaker, 'gmf_mon'):  # not already initialized
             cmaker.init_monitoring(monitor)
@@ -318,7 +322,8 @@ def event_based(allrups, cmakers, sids, secperils, dstore, monitor):
             except KeyError:  # search in the parent
                 proxies = get_proxies(dstore.parent.filename, rups)
         yield from buffered(_event_based(
-            proxies, cmaker, secperils, srcfilter, cmon, umon))
+            proxies, cmaker, secperils, srcfilter, cmon, umon,
+            None if cmaker.scenario else grid))
 
 
 def filter_stations(station_df, complete, rup, maxdist):

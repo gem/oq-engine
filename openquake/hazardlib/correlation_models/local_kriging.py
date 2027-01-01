@@ -59,6 +59,7 @@ MAX_GROUP_SIZE = 32
 
 # Allow for group metadata per site and dense work arrays during inversion.
 SITE_OVERHEAD_BYTES = 1024
+CACHE_ENTRY_OVERHEAD_BYTES = 512
 INVERSE_WORK_ARRAYS = 6
 INDEX_BYTES = numpy.dtype(numpy.int64).itemsize
 
@@ -173,6 +174,68 @@ def _build_group(model, imts, layout, station_points, station_indices,
         slice(error_start, error_stop))
 
 
+class KrigingCache:
+    """Bounded weights for one model, IMT sequence and fixed lattice."""
+
+    def __init__(self, budget):
+        self.remaining = budget
+        self.weights = {}
+        self.inverse = None
+
+    def remember(self, key, group):
+        """Store only translation-invariant arrays, never sampled fields."""
+        size = (group.weights.nbytes + group.conditional_root.nbytes +
+                len(key) + CACHE_ENTRY_OVERHEAD_BYTES)
+        if size <= self.remaining:
+            self.weights[key] = group.weights, group.conditional_root
+            self.remaining -= size
+
+
+def _local_groups(model, imts, layout, points, boxes, order,
+                  component, context, cache, sids):
+    # A translated window changes grid indices, but the weights of an
+    # ordered group of sites are the same in every window on this lattice.
+    groups = []
+    error_start = 0
+    inverse = cache.inverse if cache is not None else None
+    offsets = None
+    for box, indices in boxes:
+        selected = numpy.asarray(indices, dtype=numpy.int64)
+        if offsets is None:
+            width = layout.grid_shape[1]
+            axis = numpy.arange(1 - order, order + 1)
+            offsets = (axis[:, None] * width + axis).ravel()
+        if cache is not None:
+            key = sids[selected].tobytes()
+            cached = cache.weights.get(key)
+            if cached is not None:
+                weights, root = cached
+                cells = offsets + (box[0] * width + box[1])
+                end = error_start + len(root)
+                groups.append(LocalKrigingGroup(
+                    selected, cells, weights, root, slice(error_start, end)))
+                error_start = end
+                continue
+        if inverse is None:
+            cells = _neighborhood(box, order, layout.grid_shape)
+            grid_points = _grid_points(layout, cells)
+            covariance = model.correlation_block(
+                _distances(grid_points, grid_points), imts,
+                component=component, context=context)
+            inverse = numpy.linalg.pinv(covariance, hermitian=True)
+            if cache is not None and inverse.nbytes <= cache.remaining:
+                cache.inverse = inverse
+                cache.remaining -= inverse.nbytes
+        group = _build_group(
+            model, imts, layout, points, selected, box, order,
+            inverse, component, context, error_start)
+        if cache is not None:
+            cache.remember(key, group)
+        groups.append(group)
+        error_start = group.error_slice.stop
+    return tuple(groups), error_start
+
+
 @dataclass(frozen=True)
 class LocalKrigingFactor:
     """Map regular-grid fields and local errors to station fields."""
@@ -215,7 +278,7 @@ class LocalKrigingFactor:
     @classmethod
     def from_points(cls, model, imts, layout, points, order=DEFAULT_ORDER,
                     component=None, context=None, joint=True,
-                    memory_budget=None):
+                    memory_budget=None, cache=None, sids=None):
         """Build conditionals from fractional row and column coordinates."""
         rows, columns = points.T
         # A rounded station on a supplied grid can be snapped to the grid.
@@ -254,28 +317,13 @@ class LocalKrigingFactor:
                 raise EmbeddingError(
                     f'Local kriging requires about {required} bytes, '
                     'exceeding the correlation budget')
-        groups = []
-        error_start = 0
-        sorted_boxes = _groups(points, off_grid, joint)
-        grid_inverse = None
-        for box, indices in sorted_boxes:
-            if grid_inverse is None:
-                cells = _neighborhood(box, order, layout.grid_shape)
-                grid_points = _grid_points(layout, cells)
-                grid_covariance = model.correlation_block(
-                    _distances(grid_points, grid_points), imts,
-                    component=component, context=context)
-                grid_inverse = numpy.linalg.pinv(
-                    grid_covariance, hermitian=True)
-            station_indices = numpy.asarray(indices, dtype=numpy.int64)
-            group = _build_group(
-                model, imts, layout, station_points, station_indices,
-                box, order, grid_inverse, component, context, error_start)
-            groups.append(group)
-            error_start = group.error_slice.stop
+        boxes = _groups(points, off_grid, joint)
+        groups, error_size = _local_groups(
+            model, imts, layout, station_points, boxes, order,
+            component, context, cache, sids)
         return cls(
             layout, len(imts), len(rows), on_grid_stations,
-            on_grid_cells, tuple(groups), error_start)
+            on_grid_cells, groups, error_size)
 
     def apply(self, grid_fields, errors):
         """Return IMT-major station fields for one or more realizations."""

@@ -145,10 +145,18 @@ def test_read_amplifier():
 def test_check_num_sites():
     oq = SimpleNamespace(
         calculation_mode='event_based', within_event_correlation_model='JB',
+        correlation_strategy='cholesky_decomposition',
         max_sites_correl=2, max_sites_disagg=1, inputs={'job_ini': 'job.ini'})
     check_num_sites(oq, [0, 1])
     with pytest.raises(ValueError, match='with 3 sites'):
         check_num_sites(oq, [0, 1, 2])
+    oq.correlation_strategy = 'circulant_embedding'
+    model = SimpleNamespace(SUPPORTS_CIRCULANT_EMBEDDING=False)
+    oq.get_within_event_correlation_model = lambda: model
+    with pytest.raises(ValueError, match='with 3 sites'):
+        check_num_sites(oq, [0, 1, 2])
+    model.SUPPORTS_CIRCULANT_EMBEDDING = True
+    check_num_sites(oq, [0, 1, 2])
     oq.calculation_mode = 'disaggregation'
     with pytest.raises(ValueError, match='max_sites_disagg=2 in job.ini'):
         check_num_sites(oq, [0, 1])

@@ -43,6 +43,10 @@ MAX_GRID_CELL_RATIO = 4
 DEFAULT_SPACING_KM = 1.
 EPS = 1E-10
 GRID_TOLERANCE = 0.01
+# Starting FFT width including the field itself for the long-range
+# Du-Ning components of PGA and SA(0.3, 0.6, 1.0). Always check the
+# spectrum for the actual IMTs.
+MIN_EMBEDDING_KM = 448.
 
 # Conservative workspace estimates. Construction needs model scratch
 # space even for a single IMT, then scales with the IMT covariance block.
@@ -279,6 +283,12 @@ class RegularGridLayout:
             indices, self.crs, origin, self.maximum_error)
 
     @property
+    def min_embedding(self):
+        """Starting FFT dimensions in cells for each projected spacing."""
+        return tuple(int(numpy.ceil(MIN_EMBEDDING_KM / step))
+                     for step in self.spacing)
+
+    @property
     def occupancy(self):
         """Return the fraction of enclosing grid cells containing a site."""
         return len(self.site_indices) / numpy.prod(self.grid_shape)
@@ -380,6 +390,8 @@ class CirculantEmbeddingFactor:
             raise ValueError('max_multiplier must be positive')
         indices = None
         minimum = numpy.nan
+        if min_embedding:
+            min_embedding = _pair(min_embedding, 'min_embedding', int)
         for multiplier in range(1, max_multiplier + 1):
             # Extending the periodic domain reduces artificial interaction
             # across its boundary while preserving the requested covariance.
@@ -387,9 +399,10 @@ class CirculantEmbeddingFactor:
             if min_embedding:
                 # Small windows can require substantial padding for long
                 # correlation ranges. Increase each axis independently.
-                embedded_shape = tuple(next_fast_len(
-                    max(size, min_embedding) * multiplier)
-                    for size in _embedding_shape(grid_shape, 1))
+                base = _embedding_shape(grid_shape, 1)
+                embedded_shape = tuple(
+                    next_fast_len(max(size, lower) * multiplier)
+                    for size, lower in zip(base, min_embedding))
             # Bound construction too, before allocating even the grid mask.
             # Account for lag blocks, complex eigensystems and model work.
             cells = embedded_shape[0] * embedded_shape[1]

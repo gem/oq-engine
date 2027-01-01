@@ -279,12 +279,33 @@ periodic field recovers the covariance specified by the model on the original
 grid; the embedding does not replace the model with a periodic approximation
 there.
 
-The engine uses this path automatically for sufficiently large compatible
-models and regular grids. Grid cells may be unoccupied, provided the enclosing
+With ``correlation_strategy = circulant_embedding``, the engine can use an
+existing regular grid directly. Grid cells may be unoccupied if the enclosing
 rectangle is not excessively larger than the requested site collection. The
 periodic embedding is enlarged until its spectrum is positive semidefinite;
 the calculation stops with an explanatory error when that cannot be achieved
 within the supported enlargement.
+
+For rupture-based scenario and event-based calculations with irregular
+sites, use for example
+
+.. code-block:: ini
+
+   intensity_measure_types = PGA, SA(0.3), SA(0.6), SA(1.0)
+   within_event_correlation_model = DuNing2021Interpolated
+   correlation_strategy = circulant_embedding
+
+GEM recommends Du and Ning (2021). Use ``DuNing2021`` at published periods
+and the normalized interpolation extension for intermediate periods such
+as 0.6 s. The engine evaluates the ground-motion model at the requested
+sites. Only standardized within-event residuals use the internal 1 km
+lattice. A worker can reuse weights and FFT factors across local windows
+on that lattice. Every event gets fresh random draws.
+
+Small subsets can use dense Cholesky directly. With compatible models,
+the event-based calculator checks the workspace for each rupture under
+``memory.correlated_gmf_gb``. The global ``max_sites_correl`` limit still
+applies to the ordinary dense strategy.
 
 For station-conditioned fields, the OpenQuake engine combines circulant
 embedding with Matheron substitution. If :math:`U_T` and :math:`U_O` are
