@@ -37,7 +37,9 @@ from openquake.hazardlib.correlation_models.base import (
     CorrelationContext, CrossIMTCorrelationModel, ResidualComponent,
     SpatialCorrelationModel)
 from openquake.hazardlib.correlation_models.circulant_embedding import (
-    CirculantEmbeddingFactor, RegularGridLayout)
+    CE_FAILURES, CirculantEmbeddingFactor, FLOAT64_BYTES, RegularGridLayout)
+from openquake.hazardlib.correlation_models.local_kriging import (
+    IrregularGridFactor, LocalKrigingFactor)
 from openquake.hazardlib.contexts import ContextMaker
 from openquake.hazardlib.contexts.maker import FarAwayRupture
 from openquake.hazardlib.imt import from_string
@@ -48,6 +50,47 @@ U32 = np.uint32
 I64 = np.int64
 F32 = np.float32
 TRUNCATION_THRESHOLD = 1E-9
+# For small irregular subsets a single dense solve is cheaper than an FFT
+# with the padding needed by the long-range Du-Ning components.
+DENSE_DIMENSION = 1024
+# Validation and Cholesky need fewer arrays than covariance repair,
+# which also holds a normalized copy, eigenvectors and LAPACK workspace.
+DENSE_ARRAYS = 4
+REPAIR_ARRAYS = 8
+
+
+def dense_factor_bytes(model, num_sites, num_imts, repair=False):
+    """Estimate the peak for a joint factor on just the selected sites."""
+    dimension = num_sites * num_imts
+    # The model's site-pair intermediates need not scale with the IMTs.
+    covariance = model.DENSE_SITE_ARRAYS * num_sites ** 2 + dimension ** 2
+    arrays = REPAIR_ARRAYS if repair else DENSE_ARRAYS
+    return max(covariance, arrays * dimension ** 2) * FLOAT64_BYTES
+
+
+class _DenseSubset:
+    # Normalize before applying site-specific phi, just as for CE.
+    def __init__(self, computer, budget):
+        self.input_size = self.output_size = computer.M * computer.N
+        model = computer.within_event_model
+        repair = dense_factor_bytes(model, computer.N, computer.M, True)
+        try:
+            self.factor = model.factor(
+                computer.sites, computer.imts, ResidualComponent.WITHIN_EVENT,
+                computer.correlation_context, ensure_psd=repair <= budget)
+        except np.linalg.LinAlgError as exc:
+            if repair <= budget:
+                raise
+            raise ValueError(
+                f'Covariance repair requires {repair:,} bytes but the '
+                f'correlation budget is {budget:,} bytes') from exc
+
+    def batch_size(self, memory_budget):
+        available = memory_budget - self.factor.lower_triangle.nbytes
+        return max(1, available // (24 * self.input_size))
+
+    def apply(self, samples):
+        return self.factor.apply(samples)
 
 
 def _correlation_budget():
@@ -63,8 +106,7 @@ def _dense_correlation_bytes(model, sites, num_imts):
         num_sites = len(sites.complete)
         matrices = num_imts + 2
         return matrices * num_sites ** 2 * 8
-    dimension = num_imts * len(sites)
-    return 3 * dimension ** 2 * 8
+    return dense_factor_bytes(model, len(sites), num_imts, repair=True)
 
 
 def _site_positions(complete, selected):
@@ -636,42 +678,78 @@ class GmfComputer(object):
             return self.strip_zeros(data, idxs)
 
     def _get_ce_factor(self):
-        """Return a cached CE factor when the large-grid path is eligible."""
+        # Keep the existing dense strategy and unsupported models unchanged.
         if self._ce_checked:
             return self._ce_factor
-        self._ce_checked = True
         model = self.within_event_model
-        dense_bytes = _dense_correlation_bytes(model, self.sites, self.M)
-        compatible = (model.SUPPORTS_CIRCULANT_EMBEDDING and
-                      self.cmaker.oq.correlation_strategy ==
-                      'circulant_embedding')
-        if not compatible:
-            if dense_bytes > _correlation_budget():
+        budget = _correlation_budget()
+        if (model.SUPPORTS_CIRCULANT_EMBEDDING and
+                self.cmaker.oq.correlation_strategy == 'circulant_embedding'):
+            self._ce_factor = self._sampling_factor(budget)
+        else:
+            dense_bytes = _dense_correlation_bytes(model, self.sites, self.M)
+            if dense_bytes > budget:
                 raise ValueError(
                     f'{model.__class__.__name__} is not enabled for '
                     f'circulant embedding; its dense factorization '
                     f'requires about {humansize(dense_bytes)}')
-            return None
+        self._ce_checked = True
+        return self._ce_factor
 
+    def _sampling_factor(self, budget):
+        # Decide before drawing any fields. Leave the exception handler
+        # first so its traceback cannot retain FFT or kriging work arrays.
+        try:
+            factor = self._build_ce_factor(budget)
+            if factor is not None:
+                factor.batch_size(budget)
+                return factor
+        except CE_FAILURES as exc:
+            reason = str(exc)
+        else:
+            return _DenseSubset(self, budget)
+        factor = None  # batch_size may have failed with a live factor
+        return self._dense_fallback(budget, reason)
+
+    def _dense_fallback(self, budget, reason):
+        # The speed threshold does not apply when the embedding fails.
+        required = dense_factor_bytes(self.within_event_model, self.N, self.M)
+        if required > budget:
+            raise ValueError(
+                f'Cannot build the embedding ({reason}). Dense sampling '
+                f'requires {required:,} bytes but the correlation budget '
+                f'is {budget:,} bytes')
+        logging.warning('Falling back to dense correlation: %s', reason)
+        return _DenseSubset(self, budget)
+
+    def _build_ce_factor(self, budget):
+        # Return None to select dense sampling for a small subset.
+        # Preserve direct sampling of an existing lattice, including holes.
+        model = self.within_event_model
+        component = ResidualComponent.WITHIN_EVENT
+        context = self.correlation_context
         try:
             complete, layout = _ce_layout(self.sites)
-            positions = _site_positions(complete, self.sites)
-            site_indices = layout.site_indices[positions]
-            self._ce_factor = CirculantEmbeddingFactor.build(
+        except ValueError:
+            dimension = self.N * self.M
+            if (dimension <= DENSE_DIMENSION and
+                    dense_factor_bytes(model, self.N, self.M) <= budget):
+                return None
+            layout, points = RegularGridLayout.covering(self.sites, margin=4)
+            local = LocalKrigingFactor.from_points(
+                model, self.imts, layout, points, component=component,
+                context=context, memory_budget=budget)
+            grid = CirculantEmbeddingFactor.build(
                 model, self.imts, layout.grid_shape, layout.spacing,
-                ResidualComponent.WITHIN_EVENT,
-                self.correlation_context, site_indices)
-        except ValueError as exc:
-            if dense_bytes > _correlation_budget():
-                raise ValueError(
-                    f'Cannot sample {model.__class__.__name__} within the '
-                    f'correlation memory budget: {exc}') from exc
-            logging.warning(
-                'Falling back to dense %s correlation: %s',
-                model.__class__.__name__, exc)
-            return None
+                component, context, memory_budget=budget - local.nbytes,
+                min_embedding=448)
+            return IrregularGridFactor(grid, local)
 
-        factor = self._ce_factor
+        positions = _site_positions(complete, self.sites)
+        site_indices = layout.site_indices[positions]
+        factor = CirculantEmbeddingFactor.build(
+            model, self.imts, layout.grid_shape, layout.spacing,
+            component, context, site_indices, memory_budget=budget)
         logging.info(
             'Using circulant embedding for %s: grid=%sx%s, '
             'occupancy=%.1f%%, embedding=%sx%s, factor=%s',

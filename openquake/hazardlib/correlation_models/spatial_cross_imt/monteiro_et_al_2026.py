@@ -324,6 +324,9 @@ class MonteiroEtAl2026(SpatialCrossIMTCorrelationModel):
     this study.
     """
 
+    # Distances, same-site mask and four live arrays per component
+    # (both decays, partial sum and scaled term).
+    DENSE_SITE_ARRAYS = 2 + 4 * len(_SILLS)
     SUPPORTS_CIRCULANT_EMBEDDING = True
     DEFINED_FOR_RESIDUAL_COMPONENT = ResidualComponent.WITHIN_EVENT
     # Note: aside from FIV3, all intensity measures are defined for RotD50
