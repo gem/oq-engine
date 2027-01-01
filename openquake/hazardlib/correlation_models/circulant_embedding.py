@@ -40,10 +40,17 @@ from scipy.spatial import cKDTree
 
 
 MAX_GRID_CELL_RATIO = 4
+DEFAULT_SPACING_KM = 1.
+EPS = 1E-10
 GRID_TOLERANCE = 0.01
 
+# Conservative workspace estimates. Construction needs model scratch
+# space even for a single IMT, then scales with the IMT covariance block.
+MIN_BUILD_BYTES_PER_CELL = 512
+BUILD_BYTES_PER_IMT_PAIR_PER_CELL = 80
+FFT_BYTES_PER_INPUT = 32
+FLOAT64_BYTES = numpy.dtype(numpy.float64).itemsize
 
-EPS = 1E-10
 
 def _pair(value, name, cast):
     """Return a validated pair of grid parameters."""
@@ -141,6 +148,8 @@ class RegularGridLayout:
             (x - x.min()) / initial_spacing).astype(numpy.int64)
         iy = numpy.rint(
             (y - y.min()) / initial_spacing).astype(numpy.int64)
+        if not ix.any() or not iy.any():
+            raise ValueError('Sites do not span a two-dimensional grid')
         spacing_x, x0 = numpy.polyfit(ix, x, 1)
         spacing_y, y0 = numpy.polyfit(iy, y, 1)
         ix = numpy.rint((x - x0) / spacing_x).astype(numpy.int64)
@@ -197,6 +206,28 @@ class RegularGridLayout:
         rows = (numpy.asarray(y) - origin_y) / (spacing_y * 1000)
         columns = (numpy.asarray(x) - origin_x) / (spacing_x * 1000)
         return rows, columns
+
+    @classmethod
+    def covering(cls, sites, margin, spacing=DEFAULT_SPACING_KM, crs=None):
+        """Enclose arbitrary targets without creating geographic grid sites."""
+        crs = crs or _local_crs(sites.lons, sites.lats)
+        lattice = cls((0, 0), (spacing, spacing), numpy.empty(0, int),
+                      crs, (0., 0.), 0.)
+        points = numpy.column_stack(lattice.grid_coordinates(sites))
+        return lattice.window(points, margin)
+
+    def window(self, points, margin, step=1):
+        """Return a padded subgrid and fractional coordinates within it."""
+        if not numpy.isfinite(points).all():
+            raise ValueError('Non-finite projected correlation coordinates')
+        lower = numpy.floor(points.min(axis=0)).astype(int) - margin
+        upper = numpy.ceil(points.max(axis=0)).astype(int) + margin
+        shape = (upper - lower + step) // step * step
+        origin = self.projected_origin + lower * self.spacing * 1000
+        layout = type(self)(
+            tuple(map(int, shape)), self.spacing, numpy.empty(0, int),
+            self.crs, tuple(origin), 0.)
+        return layout, points - lower
 
     def expanded(self, sites, margin):
         """Return a grid enlarged around ``sites`` by ``margin`` cells."""
@@ -326,7 +357,8 @@ class CirculantEmbeddingFactor:
 
     @classmethod
     def build(cls, model, imts, grid_shape, spacing, component=None,
-              context=None, site_indices=None, max_multiplier=8):
+              context=None, site_indices=None, max_multiplier=8,
+              memory_budget=None, min_embedding=0):
         """Build an embedding, enlarging it until its spectrum is PSD."""
         grid_shape = _pair(grid_shape, 'grid_shape', int)
         spacing = _pair(spacing, 'spacing', float)
@@ -334,15 +366,33 @@ class CirculantEmbeddingFactor:
             raise ValueError('At least one IMT is required')
         if max_multiplier < 1:
             raise ValueError('max_multiplier must be positive')
-        indices = cls._validate_indices(site_indices, grid_shape)
+        indices = None
         minimum = numpy.nan
         for multiplier in range(1, max_multiplier + 1):
             # Extending the periodic domain reduces artificial interaction
             # across its boundary while preserving the requested covariance.
             embedded_shape = _embedding_shape(grid_shape, multiplier)
+            if min_embedding:
+                # Small windows can require substantial padding for long
+                # correlation ranges. Increase each axis independently.
+                embedded_shape = tuple(next_fast_len(
+                    max(size, min_embedding) * multiplier)
+                    for size in _embedding_shape(grid_shape, 1))
+            # Bound construction too, before allocating even the grid mask.
+            # Account for lag blocks, complex eigensystems and model work.
+            cells = embedded_shape[0] * embedded_shape[1]
+            block_bytes = BUILD_BYTES_PER_IMT_PAIR_PER_CELL * len(imts) ** 2
+            required = cells * max(MIN_BUILD_BYTES_PER_CELL, block_bytes)
+            if memory_budget is not None and required > memory_budget:
+                raise ValueError(
+                    f'Building CE for {embedded_shape} requires about '
+                    f'{required} bytes, exceeding the correlation budget')
+            if indices is None:
+                indices = cls._validate_indices(site_indices, grid_shape)
             covariance_lags = _covariance_lags(
                 model, imts, embedded_shape, spacing, component, context)
             minimum, root = _spectral_root(covariance_lags)
+            del covariance_lags
             if root is not None:
                 return cls(
                     root, grid_shape, embedded_shape, len(imts), indices,
@@ -382,7 +432,8 @@ class CirculantEmbeddingFactor:
     @property
     def workspace_bytes_per_realization(self):
         """Conservative FFT workspace estimate for one realization."""
-        return 32 * self.input_size + 8 * self.output_size
+        return (FFT_BYTES_PER_INPUT * self.input_size +
+                FLOAT64_BYTES * self.output_size)
 
     def batch_size(self, memory_budget):
         """Return how many realizations fit in the workspace budget."""
