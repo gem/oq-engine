@@ -22,11 +22,13 @@ U.S. Geological Survey. DOI: https://doi.org/10.5066/F7D21VPQ, see
 https://usgs.github.io/shakemap/manual4_0/tg_verification.html`.
 """
 import unittest
+from dataclasses import replace
 from unittest import mock
 from types import SimpleNamespace
 
 import numpy
 import pandas
+import pytest
 from pyproj import Transformer
 
 from openquake.baselib import config, performance
@@ -569,10 +571,53 @@ def test_ce_prior_covariance():
     aac(weights.posterior_mean(), full.posterior_mean())
 
 
-def test_ce_conditioned_batches(monkeypatch):
+@pytest.mark.parametrize("separate", [False, True])
+def test_irregular_posterior(separate):
+    # One local group spans the central meridian. The two observations
+    # are also targets, with different ordering and nonzero uncertainty.
+    sites = _sitecol([-150, -50, 50, 150],
+                     [4200250, 4200230, 4200210, 4200250])
+    stations = sites.filtered([3, 0])
+    if separate:
+        # Independent collections can reuse target IDs at other locations.
+        stations = SiteCollection.from_points(stations.lons, stations.lats)
+    data = pandas.DataFrame({'PGA_mean': [1.2, .8], 'PGA_std': [.1, .2]})
+    imts = [PGA(), SA(.3)]
+    model = DuNing2021()
+    inp = Input(sites, stations, imts, [PGA()], data, model,
+                NoCrossCorrelation(), None)
+    stats = numpy.zeros((4, 1, 2, 4))
+    stats[2] = .3
+    stats[3] = .7
+    dd = _projected_distances(stations, stations, TEST_CRS)
+    station = build_station_conditioning(inp, stats[:, :, :1, :2], dd)
+    sampler = CirculantConditioningSampler.build(inp, station, order=2)
+    weights = build_ce_weights(inp, stats, station, sampler, 16)
+    yy = _projected_distances(sites, sites, TEST_CRS)
+    yd = _projected_distances(sites, stations, TEST_CRS)
+    dense = build_joint_conditioning(inp, stats, station, yy, yd)
+    aac(weights.posterior_mean(), dense.posterior_mean(), atol=1E-8)
+
+    # Use the exact grid covariance as a compact basis, leaving the
+    # independently tested FFT padding out of the identity matrix.
+    grid = numpy.indices(sampler.grid_factor.grid_shape).reshape(2, -1).T
+    dist = numpy.linalg.norm(grid[:, None] - grid[None, :], axis=2)
+    root = numpy.linalg.cholesky(model.correlation_block(dist, imts))
+    grid_factor = SimpleNamespace(input_size=len(root), apply=root.dot)
+    sampler = replace(sampler, grid_factor=grid_factor)
+    size = len(root) + sampler.station_factor.error_size + 2 + 2
+    y, d = sampler.draw_prior(BasisRNG(size), stats, station, size)
+    residuals = weights.condition(y, d) - weights.posterior_mean()[:, None]
+    aac(residuals @ residuals.T, dense.posterior_covariance(), atol=1E-8)
+
+
+@pytest.mark.parametrize('irregular', [False, True])
+def test_ce_conditioned_batches(monkeypatch, irregular):
     # Exercise the production generator above the automatic CE threshold.
     rows, columns = numpy.indices((32, 32))
     x = (columns.ravel() - 15.5) * 1_000
+    if irregular:
+        x[::3] += 230
     y = 4_200_000 + rows.ravel() * 1_000
     targets = _sitecol(x, y)
     station_points = _sitecol(
@@ -612,6 +657,61 @@ def test_ce_conditioned_batches(monkeypatch):
     assert {int(table.eid.iloc[0]) for table in tables} == {0, 1}
     for table in tables:
         assert numpy.isfinite(table[['PGA', 'SA(0.3)']]).all().all()
+
+
+def test_conditioned_fallback(monkeypatch):
+    # The first irregular target is also an exact PGA observation.
+    y, x = numpy.indices((5, 41))
+    lon = test_data.LON + .01 * x.ravel()
+    lon[0] += .0003
+    sites = SiteCollection.from_points(lon, test_data.LAT + .01 * y.ravel())
+    stations = sites.filtered([0])
+    data = pandas.DataFrame({'PGA_mean': [.5], 'PGA_std': [0.]})
+    imts = [PGA(), SA(.3), SA(.5), SA(1.), SA(2.)]
+    cmaker = simple_cmaker(
+        [test_data.ZeroMeanGMM()], [str(imt) for imt in imts],
+        maximum_distance=test_data.MAX_DIST, truncation_level=99)
+    cmaker.oq.truncated_mvn = False
+    cmaker.oq.correlation_cutoff = 0
+    cmaker.oq.calculation_mode = 'scenario'
+    cmaker.oq.correlation_strategy = 'circulant_embedding'
+    ebr = EBRupture(test_data.RUP, source_id=0, trt_smr=0, n_occ=2,
+                    id=0, e0=0)
+    ebr.seed = 7
+    computer = ConditionedGmfComputer(
+        ebr, sites, stations, data, [PGA()], cmaker, DuNing2021(),
+        NoCrossCorrelation())
+    computer.init_eid_rlz_sig_eps()
+    computer.conditioning_block_elements = 10_000
+    pre = build_precomputed(test_data.RUP, cmaker, computer.inp, False)
+    branch = pre.conditioners[0]
+    assert pre.YY is pre.YD is None
+    monkeypatch.setattr(config.memory, 'max_gmvs_chunk', str(len(sites)))
+
+    def run(mib):
+        return list(conditioned_ce(
+            computer, branch, mib * 1024 ** 2, performance.Monitor()))
+
+    tables = run(64)
+    assert len(tables) == 2
+    # Compare every output with the dense, geodetic posterior.
+    ref = build_precomputed(test_data.RUP, cmaker, computer.inp)
+    monitor = performance.Monitor()
+    monitor.set_shared(YY=ref.YY, YD=ref.YD, DD=ref.DD)
+    result = conditioned(computer, ref.conditioners[0], monitor)[0]
+    for e, table in enumerate(tables):
+        assert table.eid.unique().tolist() == [e]
+        aac(table.PGA.iloc[0], .5, atol=1E-7)
+        aac(table[computer.gmv_fields], numpy.exp(result[:, :, e].T),
+            rtol=1E-6)
+
+    # Refuse before constructing the target distance matrices.
+    with mock.patch(
+            'openquake.hazardlib.calc.conditioned_gmfs.'
+            'compute_distance_matrix',
+            side_effect=AssertionError('unexpected dense allocation')):
+        with pytest.raises(ValueError, match='dense joint conditioning'):
+            run(8)
 
 
 def test_joint_sampling_path():

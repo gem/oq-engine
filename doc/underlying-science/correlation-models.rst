@@ -323,12 +323,17 @@ chunks and reused for every realization batch.
 
 Circulant embedding samples directly only on the grid. Observations that
 coincide with grid cells use the same simulated values exactly. Off-grid
-stations follow the local-kriging approximation of Bailey et al. (2022): each
-is sampled conditionally on a fourth-order grid neighborhood, and stations in
-the same grid box are sampled jointly across all IMTs. Conditional errors from
-different grid boxes are assumed independent. The regular-grid field itself
-is exact for the embedded covariance; this conditional-independence assumption
-is the approximation introduced for irregular station locations.
+sites follow the local-kriging approximation of Bailey et al. (2022).
+The sampler uses a fourth-order grid neighborhood and draws all IMTs jointly
+within each local group. On internal lattices, groups include up to 32 sites,
+giving priority to neighbours within half a cell even across cell boundaries.
+Conditional errors are independent between groups. This approximation can
+underestimate correlation between nearby sites in different groups.
+
+For joint Gaussian conditioning, a target and a station at the same
+coordinates use the same simulated prior value. The engine includes
+station uncertainty in the observation system. Finite truncated joint
+conditioning remains unsupported.
 
 Configuration examples are provided in the User Guide for
 :ref:`scenario hazard <scenario-hazard-params>`,

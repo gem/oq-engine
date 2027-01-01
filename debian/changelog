@@ -61,6 +61,7 @@
     fails and the dense factorization fits in memory
   * Enabled correlated event-based GMFs on large site models by sampling
     only the sites affected by each rupture
+  * Extended station-conditioned scenario GMFs to irregular site models
 
   [Christopher Brooks]
   * Added an optional `pga_floor` parameter to GridAdjustedGMPE, raising the

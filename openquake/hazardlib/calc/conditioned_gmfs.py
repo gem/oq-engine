@@ -90,13 +90,13 @@ values ``U_Y`` and ``U_D`` from the same target-and-station prior and forms
 
 ``Y_yD = mu_Y + U_Y + Sigma_Y_YD Sigma_YD_YD^+ (zeta_D - U_D)``.
 
-The large regular target field is generated with circulant embedding. A
+The regular sampling field is generated with circulant embedding. A
 station coinciding with a grid point takes that same simulated value. An
-off-grid station is sampled conditionally on a fourth-order local grid
+off-grid site is sampled conditionally on a fourth-order local grid
 neighborhood following Bailey et al. (2022), Stat, 11(1), e446,
-https://doi.org/10.1002/sta4.446. Stations within one grid box are sampled
-jointly across all IMTs. Conditional errors from different boxes are treated
-as independent; this is the documented local-kriging approximation.
+https://doi.org/10.1002/sta4.446. Irregular targets and stations share
+local groups sampled jointly across all IMTs. Conditional errors are
+independent between groups.
 
 The target-to-station regression weights are constructed once in site
 chunks and retained in float64. Realizations are then generated, conditioned,
@@ -373,21 +373,23 @@ from openquake.baselib import config, performance
 from openquake.baselib.general import humansize
 from openquake.hazardlib.truncated_mvn import TruncatedMVN
 from openquake.hazardlib.calc.gmf import (
-    GmfComputer, TRUNCATION_THRESHOLD)
+    GmfComputer, TRUNCATION_THRESHOLD, dense_factor_bytes)
 from openquake.hazardlib.const import StdDev
 from openquake.hazardlib.correlation_models.base import (
     ResidualComponent, SpatialCorrelationModel)
 from openquake.hazardlib.correlation_models.circulant_embedding import (
-    CirculantEmbeddingFactor, GRID_TOLERANCE, RegularGridLayout, _local_crs)
+    CE_FAILURES, CirculantEmbeddingFactor, EmbeddingError, FLOAT64_BYTES,
+    RegularGridLayout, _local_crs)
 from openquake.hazardlib.correlation_models.cross_imt.baker_jayaram_2008 \
     import BakerJayaram2008
 from openquake.hazardlib.correlation_models.cross_imt.goda_atkinson_2009 \
     import GodaAtkinson2009
 from openquake.hazardlib.correlation_models.local_kriging import (
-    covariance_root, LocalKrigingFactor)
+    covariance_root, DEFAULT_ORDER, LocalKrigingFactor)
 from openquake.hazardlib.correlation_models.spatial.jayaram_baker_2009 \
     import JayaramBaker2009
 from openquake.hazardlib.geo.geodetic import geodetic_distance
+from openquake.hazardlib.geo.mesh import Mesh
 
 U32 = numpy.uint32
 F32 = numpy.float32
@@ -465,11 +467,17 @@ def get_precomputed(rupture, cmaker, inp, compute_covs=True):
 
 def grid_crs(complete, station_sids):
     """
-    :returns: the projection of the target grid, i.e. of the complete sites
-        without the stations, which the grid is regular in
+    Return the projection of the target sites before distance filtering.
+    Use the complete collection when every site is a station.
     """
     grid = complete.filter(~numpy.isin(complete.sids, station_sids))
-    return _local_crs(grid.lons, grid.lats)
+    if grid is None:
+        grid = complete
+    try:
+        return _local_crs(grid.lons, grid.lats)
+    except EmbeddingError:
+        # Let the worker check the affected sites and its dense budget.
+        return None
 
 
 class NoInterIntraStdDevs(Exception):
@@ -744,54 +752,32 @@ def build_station_conditioning(inp, mean_stds_D, DD):
         cov_YD_YD_inv)
 
 
-def _target_grid(inp):
-    """Return the regular target sites after excluding station locations."""
-    is_station = numpy.isin(inp.sites_Y.sids, inp.sites_D.sids)
-    grid_sites = inp.sites_Y.filter(~is_station)
-    if grid_sites is None or len(grid_sites) < 4:
-        raise ValueError(
-            'Circulant conditioning requires at least four non-station '
-            'target grid sites')
-    return grid_sites
+def _prior_sites(inp):
+    # Independent site collections can assign the same ID to different
+    # locations. A shared location must have just one within-event draw.
+    targets, stations = inp.sites_Y, inp.sites_D
+    coords = numpy.column_stack((
+        numpy.concatenate((targets.lons, stations.lons)),
+        numpy.concatenate((targets.lats, stations.lats))))
+    unique, inverse = numpy.unique(coords, axis=0, return_inverse=True)
+    inverse = inverse.ravel()
+    return Mesh(*unique.T), inverse[:len(targets)], inverse[len(targets):]
 
 
-def _conditioning_layout(inp, order):
-    """Fit the target lattice and pad it around the station sites."""
-    layout = RegularGridLayout.from_sites(_target_grid(inp), crs=inp.crs)
-    return layout.expanded(inp.sites_D, order)
-
-
-def _target_locations(inp, layout):
-    """Map target sites to grid cells or matching off-grid stations."""
-    rows, columns = layout.grid_coordinates(inp.sites_Y)
-    rounded_rows = numpy.rint(rows)
-    rounded_columns = numpy.rint(columns)
-    on_grid = (
-        (numpy.abs(rows - rounded_rows) <= GRID_TOLERANCE) &
-        (numpy.abs(columns - rounded_columns) <= GRID_TOLERANCE))
-    on_grid_targets = numpy.flatnonzero(on_grid)
-    on_grid_rows = rounded_rows[on_grid].astype(int)
-    on_grid_columns = rounded_columns[on_grid].astype(int)
-    if (numpy.any(on_grid_rows < 0) or
-            numpy.any(on_grid_rows >= layout.grid_shape[0]) or
-            numpy.any(on_grid_columns < 0) or
-            numpy.any(on_grid_columns >= layout.grid_shape[1])):
-        raise ValueError('An on-grid target lies outside the CE grid')
-    grid_cells = (
-        on_grid_rows * layout.grid_shape[1] + on_grid_columns)
-
-    off_grid_targets = numpy.flatnonzero(~on_grid)
-    station_by_sid = {
-        sid: index for index, sid in enumerate(inp.sites_D.sids)}
-    try:
-        station_indices = numpy.array([
-            station_by_sid[inp.sites_Y.sids[index]]
-            for index in off_grid_targets], dtype=numpy.int64)
-    except KeyError as exc:
-        raise ValueError(
-            'An off-grid target does not correspond to a station') from exc
-    return (on_grid_targets, grid_cells, off_grid_targets,
-            station_indices)
+def _conditioning_layout(inp, order, prior):
+    # Infer a regular target grid without the stations. If that fails,
+    # enclose the entire joint field in a padded internal grid.
+    sites, targets, stations = prior
+    grid = inp.sites_Y.filter(~numpy.isin(targets, stations))
+    if grid is not None and len(grid) >= 4:
+        try:
+            layout = RegularGridLayout.from_sites(grid, crs=inp.crs)
+        except ValueError:
+            pass
+        else:
+            return layout.expanded(inp.sites_D, order)
+    layout, _ = RegularGridLayout.covering(sites, order)
+    return layout
 
 
 @dataclass(frozen=True)
@@ -801,10 +787,7 @@ class CirculantConditioningSampler:
     grid_factor: CirculantEmbeddingFactor
     station_factor: LocalKrigingFactor
     target_imt_indices: numpy.ndarray
-    on_grid_targets: numpy.ndarray
-    target_grid_cells: numpy.ndarray
-    off_grid_targets: numpy.ndarray
-    target_station_indices: numpy.ndarray
+    target_indices: numpy.ndarray
     observation_field_indices: numpy.ndarray
     between_root: numpy.ndarray
 
@@ -815,48 +798,52 @@ class CirculantConditioningSampler:
             self.grid_factor.spectral_root,
             self.grid_factor.site_indices,
             self.target_imt_indices,
-            self.on_grid_targets,
-            self.target_grid_cells,
-            self.off_grid_targets,
-            self.target_station_indices,
+            self.target_indices,
             self.observation_field_indices,
             self.between_root)
         return (sum(array.nbytes for array in arrays) +
                 self.station_factor.nbytes)
 
     @classmethod
-    def build(cls, inp, station, order=4, layout=None):
+    def build(cls, inp, station, order=DEFAULT_ORDER, layout=None,
+              memory_budget=None, prior=None):
         """Build the CE and local-kriging factors for one station system."""
         model = inp.within_event_model
         if not model.SUPPORTS_CIRCULANT_EMBEDDING:
             raise ValueError(
                 f'{model.__class__.__name__} is not enabled for '
                 'circulant embedding')
+        if prior is None:
+            prior = _prior_sites(inp)
         if layout is None:
-            layout = _conditioning_layout(inp, order)
+            layout = _conditioning_layout(inp, order, prior)
+        sites, targets, stations = prior
+        points = numpy.column_stack(layout.grid_coordinates(sites))
+        internal = not len(layout.site_indices)
+        station_factor = LocalKrigingFactor.from_points(
+            model, station.latent_imts, layout, points, order,
+            ResidualComponent.WITHIN_EVENT, inp.correlation_context,
+            joint=internal, memory_budget=memory_budget)
+        if memory_budget is not None:
+            memory_budget -= station_factor.nbytes
         grid_factor = CirculantEmbeddingFactor.build(
             model, station.latent_imts, layout.grid_shape,
             layout.spacing, ResidualComponent.WITHIN_EVENT,
-            inp.correlation_context)
-        station_factor = LocalKrigingFactor.build(
-            model, station.latent_imts, layout, inp.sites_D, order,
-            ResidualComponent.WITHIN_EVENT, inp.correlation_context)
-        locations = _target_locations(inp, layout)
+            inp.correlation_context, memory_budget=memory_budget,
+            min_embedding=layout.min_embedding if internal else 0)
 
         latent_index = {
             imt: index for index, imt in enumerate(station.latent_imts)}
         target_imt_indices = numpy.array([
             latent_index[imt] for imt in inp.imts_Y], dtype=numpy.int64)
-        num_stations = len(inp.sites_D)
-        observation_sites = numpy.tile(
-            numpy.arange(num_stations), len(station.observed_imts))
+        observation_sites = numpy.tile(stations, len(station.observed_imts))
         observation_sites = observation_sites[station.observation_mask]
         observation_fields = (
-            station.observed_imt_indices * num_stations +
+            station.observed_imt_indices * len(sites) +
             observation_sites)
         return cls(
             grid_factor, station_factor, target_imt_indices,
-            *locations, observation_fields,
+            targets, observation_fields,
             covariance_root(station.cov_HD_HD))
 
     def draw_prior(self, rng, mean_stds_Y, station, num_events, cutoff=0):
@@ -867,27 +854,20 @@ class CirculantConditioningSampler:
             self.station_factor.num_imts, -1, num_events)
         local_errors = rng.standard_normal(
             (self.station_factor.error_size, num_events))
-        station_fields = self.station_factor.apply(
-            grid_fields, local_errors)
+        prior = self.station_factor.apply(grid_fields, local_errors)
+        del grid_fields, local_errors, white
 
         M = len(self.target_imt_indices)
         N = mean_stds_Y.shape[-1]
-        within_Y = numpy.empty((M, N, num_events))
-        for m, latent_index in enumerate(self.target_imt_indices):
-            within_Y[m, self.on_grid_targets] = grid_fields[
-                latent_index, self.target_grid_cells]
-            within_Y[m, self.off_grid_targets] = station_fields[
-                latent_index, self.target_station_indices]
+        within_Y = prior[self.target_imt_indices[:, None], self.target_indices]
         phi_Y = numpy.asarray(mean_stds_Y[3, 0], dtype=numpy.float64)
         tau_Y = numpy.asarray(mean_stds_Y[2, 0], dtype=numpy.float64)
         unconditional_Y = phi_Y[:, :, None] * within_Y
 
-        flat_stations = station_fields.reshape(
-            self.station_factor.num_imts *
-            self.station_factor.num_stations, num_events)
+        flat_prior = prior.reshape(-1, num_events)
         unconditional_D = (
             station.phi_D[:, None] *
-            flat_stations[self.observation_field_indices])
+            flat_prior[self.observation_field_indices])
         H = self.between_root @ rng.standard_normal(
             (len(self.between_root), num_events))
         unconditional_Y += (
@@ -1536,13 +1516,17 @@ def _conditioning_batch_size(computer, sampler, weights, memory_budget):
     fixed = sampler.nbytes + weights.nbytes
     T = computer.M * computer.N
     Q = len(weights.station.zeta_D)
+    local = sampler.station_factor
+    # Local errors and the shared prior, plus four target arrays and
+    # three observation arrays for the conditioning update.
+    local_values = local.error_size + local.num_imts * local.num_stations
     per_event = (
         sampler.grid_factor.workspace_bytes_per_realization +
-        32 * T + 24 * Q)
+        FLOAT64_BYTES * (local_values + 4 * T + 3 * Q))
     available = memory_budget - fixed
     if available < per_event:
         required = fixed + per_event
-        raise ValueError(
+        raise EmbeddingError(
             'Circulant conditioning requires at least '
             f'{humansize(required)} of workspace')
     memory_events = max(1, available // per_event)
@@ -1551,36 +1535,103 @@ def _conditioning_batch_size(computer, sampler, weights, memory_budget):
     return min(memory_events, output_events)
 
 
-def conditioned_ce(computer, conditioner, memory_budget, monitor):
-    """Yield scalable station-conditioned GMF tables in bounded batches."""
-    order = 4
-    layout = _conditioning_layout(conditioner.inp, order)
+def _prepare_conditioning(computer, conditioner, memory_budget):
+    # Keep partial factors and regression arrays out of the generator.
+    order = DEFAULT_ORDER
+    prior = _prior_sites(conditioner.inp)
+    layout = _conditioning_layout(conditioner.inp, order, prior)
     DD = _layout_distances(
         layout, conditioner.inp.sites_D, conditioner.inp.sites_D)
     station = build_station_conditioning(
         conditioner.inp, conditioner.mean_stds_D, DD)
-    log_event_posterior(conditioner, station)
     sampler = CirculantConditioningSampler.build(
-        conditioner.inp, station, order, layout)
+        conditioner.inp, station, order, layout, memory_budget, prior)
+    regression = FLOAT64_BYTES * computer.M * computer.N * len(station.zeta_D)
+    if sampler.nbytes + regression > memory_budget:
+        raise EmbeddingError('Insufficient memory for CE regression weights')
     weights = build_ce_weights(
         conditioner.inp, conditioner.mean_stds_Y, station, sampler,
         computer.conditioning_block_elements)
+    batch_size = _conditioning_batch_size(
+        computer, sampler, weights, memory_budget)
+    return sampler, weights, batch_size
 
+
+def _joint_workspace(inp, events):
+    # Count the geodetic distances, model intermediates and the posterior
+    # eigensolve for singular covariances (e.g. exact observations).
+    model = inp.within_event_model
+    n, d = len(inp.sites_Y), len(inp.sites_D)
+    m, k = len(inp.imts_Y), len(inp.imts_D)
+    t, q = m * n, k * d
+    distances = n * n + n * d + d * d
+    station = dense_factor_bytes(model, d, k, repair=True)
+    # Prior, posterior, eigenvectors and eigensolver work arrays.
+    target = max(dense_factor_bytes(model, n, m), 7 * t * t * FLOAT64_BYTES)
+    # The target-station block, its projections and compatibility check.
+    cross = max(6 * t * q, model.DENSE_SITE_ARRAYS * n * d + t * q)
+    samples = t * (3 * events + 1)
+    return station + target + FLOAT64_BYTES * (distances + cross + samples)
+
+
+def _joint_fallback(computer, conditioner, indices, budget, reason):
+    # Rebuild the station system using the same geodetic distances as
+    # conditioned_joint. CE uses projected distances, even for DD.
+    inp = conditioner.inp
+    required = _joint_workspace(inp, len(indices))
+    if required > budget:
+        raise ValueError(
+            f'Cannot build the embedding ({reason}). The dense joint '
+            f'conditioning workspace requires {required:,} bytes but '
+            f'the worker budget is {budget:,} bytes')
+    logging.warning('Falling back to dense joint conditioning: %s', reason)
+    dd = compute_distance_matrix(inp.sites_D, inp.sites_D)
+    station = build_station_conditioning(inp, conditioner.mean_stds_D, dd)
+    log_event_posterior(conditioner, station)
+    yy = compute_distance_matrix(inp.sites_Y, inp.sites_Y)
+    yd = compute_distance_matrix(inp.sites_Y, inp.sites_D)
+    joint = build_joint_conditioning(
+        inp, conditioner.mean_stds_Y, station, yy, yd)
+    mean = joint.posterior_mean().reshape(computer.M, computer.N)
+    samples = joint.sample(numpy.random.default_rng(computer.seed),
+                           len(indices), computer.cmaker.oq.correlation_cutoff)
+    return mean, samples.reshape(computer.M, computer.N, len(indices))
+
+
+def conditioned_ce(computer, conditioner, memory_budget, monitor):
+    """Choose one joint sampler before emitting any fields for this GMM."""
     g = conditioner.g
     _gsim, rlzs = list(computer.cmaker.gsims.items())[g]
     indices, = numpy.where(numpy.isin(computer.rlz, rlzs))
-    batch_size = _conditioning_batch_size(
-        computer, sampler, weights, memory_budget)
+    streams = numpy.random.SeedSequence([computer.seed, g]).spawn(2)
+    amplifier_rng = numpy.random.default_rng(streams[1])
+    try:
+        sampler, weights, batch_size = _prepare_conditioning(
+            computer, conditioner, memory_budget)
+    except CE_FAILURES as exc:
+        # Leave the handler before allocating any dense arrays.
+        reason = str(exc)
+    else:
+        reason = None
+    if reason is not None:
+        mean, fields = _joint_fallback(
+            computer, conditioner, indices, memory_budget, reason)
+        batch_size = max(1, int(config.memory.max_gmvs_chunk) // computer.N)
+        for start in range(0, len(indices), batch_size):
+            slc = slice(start, start + batch_size)
+            yield computer.tabulate_conditioned(
+                fields[:, :, slc], mean, g, indices[slc], amplifier_rng)
+        return
+
+    station = weights.station
+    log_event_posterior(conditioner, station)
     logging.info(
         'Streaming %d conditioned fields in batches of at most %d; '
         'CE factor=%s, regression weights=%s',
         len(indices), batch_size, humansize(sampler.nbytes),
         humansize(weights.nbytes))
 
-    streams = numpy.random.SeedSequence(
-        [computer.seed, g]).spawn(2)
     prior_rng = numpy.random.default_rng(streams[0])
-    amplifier_rng = numpy.random.default_rng(streams[1])
     mean = weights.posterior_mean().reshape(computer.M, computer.N)
     cutoff = computer.cmaker.oq.correlation_cutoff
     cmon = monitor('conditioning gmfs', measuremem=True)
