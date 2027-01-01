@@ -218,10 +218,10 @@ def test_impact_ui_level_2_build_rupture(
     between = authenticated_page.locator(
         'select#between_event_correlation_model')
     # the jobs without ShakeMap can use the models supporting circulant
-    # embedding, LothBaker2013 by default
-    expect(within).to_have_value('LothBaker2013')
+    # embedding, DuNing2021Interpolated by default
+    expect(within).to_have_value('DuNing2021Interpolated')
     expect(within.locator('option')).to_have_count(3)
-    within.select_option('DuNing2021Interpolated')
+    within.select_option('LothBaker2013')
     expect(between).to_have_value('AbrahamsonEtAl2014BetweenEvent')
     between.select_option('GodaAtkinson2009')
     expect(page.rupture_identifier()).to_be_visible()
@@ -244,7 +244,7 @@ def test_impact_ui_level_2_build_rupture(
         page.run_impact_calc()
     assert 'name="nodal_plane"' in request.value.post_data
     assert 'NP2' in request.value.post_data
-    assert 'DuNing2021Interpolated' in request.value.post_data
+    assert 'LothBaker2013' in request.value.post_data
     assert 'GodaAtkinson2009' in request.value.post_data
     if should_abort_job or should_remove_job:
         job_id = page.get_job_id_from_new_job()
@@ -345,7 +345,12 @@ def test_impact_ui_level_2_provide_rupture_nrml_correlation_models(
     within = authenticated_page.locator(
         'select#within_event_correlation_model')
     expect(within.locator('option')).to_have_count(3)
+    page.set_approach('Use ShakeMap fault rupture from the USGS')
+    expect(within).to_have_value('DuNing2021Interpolated')
+    page.set_approach('Use ShakeMap from the USGS')
+    expect(within).to_have_value('LothBaker2013')
     page.set_approach('Provide earthquake rupture in OpenQuake NRML format')
+    expect(within).to_have_value('DuNing2021Interpolated')
     page.choose_rupture_model()
     expect(within).to_be_visible()
     within.select_option('MonteiroEtAl2026')

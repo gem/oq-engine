@@ -56,11 +56,12 @@ class ImpactValidateTestCase(unittest.TestCase):
         # the ShakeMap jobs impose them on the conditional ShakeMap
         # medians and standard deviations
         models = IMPACT_CORRELATION_MODELS
-        for scope in ('shakemap', 'rupture'):
-            self.assertEqual(
-                models['within_event_correlation_model', scope],
-                ['LothBaker2013', 'DuNing2021Interpolated',
-                 'MonteiroEtAl2026'])
+        self.assertEqual(
+            models['within_event_correlation_model', 'shakemap'],
+            ['LothBaker2013', 'DuNing2021Interpolated', 'MonteiroEtAl2026'])
+        self.assertEqual(
+            models['within_event_correlation_model', 'rupture'],
+            ['DuNing2021Interpolated', 'LothBaker2013', 'MonteiroEtAl2026'])
         # GodaAtkinson2009 does not support the PGV of the ShakeMap jobs
         self.assertEqual(
             models['between_event_correlation_model', 'shakemap'],
@@ -89,7 +90,7 @@ class ImpactValidateTestCase(unittest.TestCase):
         self.assertEqual(_check_correlation_models(
             params, user, use_shakemap=False), {})
         self.assertEqual(params['within_event_correlation_model'],
-                         'LothBaker2013')
+                         'DuNing2021Interpolated')
         self.assertEqual(params['between_event_correlation_model'],
                          'GodaAtkinson2009')
         # and cannot use a model not available for their kind of job

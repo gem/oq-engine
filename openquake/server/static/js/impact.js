@@ -50,7 +50,7 @@ window.initImpactForm = function() {
     });
 
     // called when the page is loaded and when the approach changes; the
-    // default model is selected if available, otherwise the first one
+    // server puts the default first for each scope
     function refresh_correlation_options() {
         const scope = use_shakemap() ? 'shakemap' : 'rupture';
         correlation_fields.forEach(function (field) {
@@ -61,12 +61,7 @@ window.initImpactForm = function() {
                     select.append($(this).clone());
                 }
             });
-            const default_model = window.IMPACT.impact_form_defaults[field];
-            if (select.find('option[value="' + default_model + '"]').length) {
-                select.val(default_model);
-            } else {
-                select.prop('selectedIndex', 0);
-            }
+            select.prop('selectedIndex', 0);
         });
     }
 
@@ -350,7 +345,6 @@ window.initImpactForm = function() {
     }
 
     $('input[name="impact_approach"]').change(function () {
-        refresh_correlation_options();
         const selected_approach = $(this).val();
         invalidate_shakemap_versions_request();
         set_retrieve_data_btn_state('initial');
